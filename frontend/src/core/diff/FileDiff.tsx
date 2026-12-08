@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
+// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only, outdated ones listed above the lines; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
 import { ArrowLeftIcon } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import { pairLine } from '@/core/lib/splitRows';
 import type { Thread } from '@/lib/types';
 import { useRoute } from '@/lib/route';
 import { useLineThreads } from '@/features/threads/LineThreads';
+import { ThreadCard } from '@/core/threads/ThreadCard';
 import { useDiffPrefs } from '@/core/state/diffPrefs';
 import type { FileDiffState } from '@/core/state/fileDiff';
 import { Empty, ErrorState, Loading } from '@/core/common/States';
@@ -77,7 +78,8 @@ function FileHeader({ file, onBack, extra, view, options }: { file: DiffFile; on
 
 /**
  * One file's diff: header, hunks with expandable context, inline or split. `extra` sits in the header (e.g. an Open in
- * editor link). `threads`: the file's line threads, shown under their last line (their context opened when collapsed);
+ * editor link). `threads`: the file's line threads, shown under their last line (their context opened when collapsed),
+ * the outdated ones (no line to sit on) listed above the lines;
  * `commentable`: its working-tree lines can be selected to start one.
  */
 export function FileDiff({ diff, onBack, extra, threads = [], commentable = false }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode; threads?: Thread[]; commentable?: boolean }) {
@@ -107,6 +109,7 @@ export function FileDiff({ diff, onBack, extra, threads = [], commentable = fals
   }, [revealKey]);
   // The routed thread beyond the rendered rows widens them.
   const routed = useRoute().thread;
+  const outdated = useMemo(() => threads.filter((t) => t.outdated), [threads]);
   const routedEnd = lt.placed.find((t) => t.id === routed)?.anchor.endLine;
   useEffect(() => {
     if (routedEnd == null) return;
@@ -156,6 +159,11 @@ export function FileDiff({ diff, onBack, extra, threads = [], commentable = fals
     <div ref={diffView.paneRef} aria-busy={switching || undefined} inert={switching || undefined} className={cn('flex min-w-0 flex-col', switching && 'opacity-60')}>
       <FileHeader file={file} onBack={onBack} extra={extra} view={textFile && diffView.available ? diffView : undefined} options={textFile} />
       {!textFile && <p className="p-3 text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>}
+      {outdated.length > 0 && (
+        <section aria-label={`Outdated threads on ${file.path}`} className="flex min-w-0 flex-col gap-2 border-b px-3 py-2 font-sans text-sm">
+          {outdated.map((t) => <ThreadCard key={t.id} thread={t} />)}
+        </section>
+      )}
       {enabled && <CommentHint />}
       {textFile && (
         <div ref={lt.grid} role="grid" aria-label={`Changes in ${file.path}`} aria-multiselectable={enabled || undefined} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5 pointer-coarse:leading-7">

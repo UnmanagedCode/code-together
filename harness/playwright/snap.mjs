@@ -114,6 +114,19 @@ try {
         await page.keyboard.press('c');
         await page.getByRole('form', { name: 'Comment on src/port.js · L5–L6' }).waitFor();
         await shot('whole-composer');
+        // A keyboard jump from the Threads tab lands focus on the card it goes to; an outdated thread's lands on its
+        // file's outdated list.
+        const jumpFocus = async (tid, place) => {
+          await open(q({ session: id, view: 'threads' }), page.getByRole('article', { name: `Thread ${tid}` }));
+          await page.getByRole('article', { name: `Thread ${tid}` }).getByRole('button', { name: place }).focus();
+          await page.keyboard.press('Enter');
+          await page.waitForFunction((t) => document.activeElement?.getAttribute('data-thread') === t, tid, { timeout: 5000 })
+            .catch(() => errors.push(`jump ${tid} ${scheme} ${vp}: focus did not land on the card`));
+        };
+        await jumpFocus(world.threads.replied, 'src/port.js · L8');
+        await jumpFocus(world.threads.outdated, 'README.md · L5');
+        await page.getByRole('region', { name: 'Outdated threads on README.md' }).waitFor();
+        await shot('whole-outdated');
         // The drafting session: the banner, a read-only card, what is not proposed yet.
         await open(q({ session: world.drafting.id }), page.getByRole('region', { name: 'Not proposed' }));
         await shot('round-drafting');

@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/threads/ThreadCard.tsx; adapted: code-together's anchors (lines, spec, proposal, session) and statuses (open, resolved); an outdated badge with the quoted lines it last sat on; no kinds, dispositions, compare, group, guide, jump nav, unread marks or proposed resolutions; the place's jump is the caller's (`onJump`); writes through `useThreads`; imports point into `core/`
+// Copied from code-review frontend/src/features/threads/ThreadCard.tsx; adapted: code-together's anchors (lines, spec, proposal, session) and statuses (open, resolved); an outdated badge with the quoted lines it last sat on; no kinds, dispositions, compare, group, guide, jump nav, unread marks or proposed resolutions; the place's jump is the caller's (`onJump`), and a jump moves focus to the card it lands on (`focusOnArrival`); `routable` off: the card ignores the routed thread; writes through `useThreads`; imports point into `core/`
 import { useEffect, useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,12 @@ export function placeLabel(t: Thread): string {
   return 'The session';
 }
 
+// The thread a user's jump is heading for: its card takes keyboard focus when it shows (the jump's button is gone by
+// then). A route arriving any other way (a link opened cold, history) leaves focus where it is.
+let arriving: string | null = null;
+/** Call before navigating to a thread's place: its card, once routed and shown, takes focus. */
+export const focusOnArrival = (threadId: string) => { arriving = threadId; };
+
 /** The lines a thread sits on (or last sat on), as text: never markup. */
 function Quote({ lines, label }: { lines: string[]; label: string }) {
   return (
@@ -33,16 +39,23 @@ function Quote({ lines, label }: { lines: string[]; label: string }) {
 /**
  * One thread: its status, its place (`showLocation`: as a button to `onJump` there, with its lines quoted), its messages
  * and, while the session is open, the reply box and Resolve / Reopen. An outdated thread says so and quotes the lines
- * it last sat on. The routed thread (`thread=` in the route) is ringed and scrolled into view.
+ * it last sat on. The routed thread (`thread=` in the route) is ringed and scrolled into view, and focused when a jump
+ * led there (`focusOnArrival`); `routable={false}` (a list the jump leaves from) ignores the route.
  */
-export function ThreadCard({ thread, showLocation = false, onJump }: { thread: Thread; showLocation?: boolean; onJump?: () => void }) {
+export function ThreadCard({ thread, showLocation = false, onJump, routable = true }: { thread: Thread; showLocation?: boolean; onJump?: () => void; routable?: boolean }) {
   const { writable } = useThreads();
   const route = useRoute();
   const ref = useRef<HTMLElement>(null);
-  const focused = route.thread === thread.id;
+  const focused = routable && route.thread === thread.id;
   useEffect(() => {
-    if (focused && !ref.current?.closest('[hidden]')) ref.current?.scrollIntoView?.({ block: 'center' });
-  }, [focused]);
+    const el = ref.current;
+    if (!focused || !el || el.closest('[hidden]')) return;
+    el.scrollIntoView?.({ block: 'center' });
+    if (arriving === thread.id) {
+      arriving = null;
+      el.focus({ preventScroll: true });
+    }
+  }, [focused, thread.id]);
   const place = placeLabel(thread);
   const a = thread.anchor;
   return (

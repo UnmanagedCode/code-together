@@ -109,22 +109,78 @@ test('a thread card posts a reply and resolves; a resolved one reopens', async (
   ]));
 });
 
+const outdated = (id: string, file = 'a.js', over: Partial<Thread> = {}): Thread => {
+  const t = linesThread(id, 2, 2, { outdated: { round: 2, seq: 7, at: 'x' }, ...over });
+  return { ...t, anchor: { ...t.anchor, file } as Thread['anchor'] };
+};
+
 test('an outdated thread is never placed on a line: it is listed in Threads, says since when, and quotes its last lines as text', async () => {
   // Invariant: an outdated thread keeps its place in the session (listed, replyable) but has no row in any diff; its
-  // quote and bodies are text, never markup.
-  const gone = linesThread('t2', 2, 2, { outdated: { round: 2, seq: 7, at: 'x' }, quote: ['<img src=x onerror=alert(1)>'], messages: [msg('<script>bad()</script>')] });
-  backend(() => detail({ threads: [gone] }));
+  // quote and bodies are text, never markup; with its file in no view it has no place to jump to.
+  const gone = outdated('t2', 'gone.js', { quote: ['<img src=x onerror=alert(1)>'], messages: [msg('<script>bad()</script>')] });
+  backend(() => detail({ threads: [gone, outdated('t3')] }));
   open('&view=whole&file=a.js');
-  await screen.findByRole('grid', { name: 'Changes in a.js' });
-  expect(screen.queryByRole('article', { name: 'Thread t2' })).toBeNull();
+  const grid = await screen.findByRole('grid', { name: 'Changes in a.js' });
+  expect(within(grid).queryByRole('article')).toBeNull();
   const user = userEvent.setup();
   await user.click(screen.getByRole('tab', { name: /Threads/ }));
   const card = await screen.findByRole('article', { name: 'Thread t2' });
   expect(card.textContent).toContain('Outdated since round 2');
   expect(within(card).getByLabelText('Lines thread t2 was on').textContent).toBe('<img src=x onerror=alert(1)>');
   expect(card.querySelector('img, script')).toBeNull();
-  expect(within(card).queryByRole('button', { name: /a\.js/ })).toBeNull();
+  expect(within(card).queryByRole('button', { name: /gone\.js/ })).toBeNull();
   expect(within(card).getByRole('textbox', { name: 'Reply' })).toBeTruthy();
+});
+
+test('an outdated thread whose file a view still lists jumps to that file, where it is listed apart from the lines, focused', async () => {
+  // Invariant: an outdated line thread's place is its file in Whole worktree while Whole lists it: the jump opens the
+  // file with the thread routed, the card listed outside the diff's rows ("Outdated threads"), ringed and focused.
+  backend(() => detail({ threads: [outdated('t3')] }));
+  open('&view=threads');
+  const user = userEvent.setup();
+  const place = within(await screen.findByRole('article', { name: 'Thread t3' })).getByRole('button', { name: 'a.js · L2' });
+  place.focus();
+  await user.keyboard('{Enter}');
+  expect(Object.fromEntries(new URLSearchParams(location.search))).toMatchObject({ view: 'whole', file: 'a.js', thread: 't3' });
+  const listed = await screen.findByRole('region', { name: 'Outdated threads on a.js' });
+  const card = within(listed).getByRole('article', { name: 'Thread t3' });
+  expect(within(screen.getByRole('grid', { name: 'Changes in a.js' })).queryByRole('article')).toBeNull();
+  expect(card.className).toContain('ring-2');
+  await waitFor(() => expect(document.activeElement).toBe(card));
+});
+
+test('jumping to a thread from the Threads tab moves keyboard focus to its card; a deep link on load does not take focus', async () => {
+  // Invariant: a user's jump lands focus on the target card (the place button unmounts with the tab), for a line
+  // thread and for a spec thread alike; a link opened cold rings and scrolls to the card but leaves focus alone.
+  const spec: Thread = { ...linesThread('t4', 1, 1), anchor: { kind: 'spec', version: 2, startLine: 1, endLine: 1, linesHash: 'h', drifted: false }, quote: ['# Port'] };
+  backend(() => detail({ threads: [linesThread('t1', 2, 2), spec] }));
+  open('&view=whole&file=a.js&thread=t1');
+  const deep = await within(await screen.findByRole('grid', { name: 'Changes in a.js' })).findByRole('article', { name: 'Thread t1' });
+  expect(deep.className).toContain('ring-2');
+  expect(document.activeElement).toBe(document.body);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'a.js · L2' }).focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(document.activeElement).toBe(within(screen.getByRole('grid', { name: 'Changes in a.js' })).getByRole('article', { name: 'Thread t1' })));
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'Spec v2 · L1' }).focus();
+  await user.keyboard('{Enter}');
+  const specCard = await within(screen.getByRole('grid', { name: 'Spec v2 source' })).findByRole('article', { name: 'Thread t4' });
+  await waitFor(() => expect(document.activeElement).toBe(specCard));
+});
+
+test('an outdated spec thread jumps to the spec, where it is listed', async () => {
+  // Invariant: the spec is always reachable, so an outdated spec thread's place opens the current spec with the
+  // thread listed apart from its lines, focused.
+  const old: Thread = { ...linesThread('t5', 1, 1), anchor: { kind: 'spec', version: 1, startLine: 1, endLine: 1, linesHash: 'h', drifted: false }, quote: ['# Old'], outdated: { round: 1, seq: 3, at: 'x' } };
+  backend(() => detail({ threads: [old] }));
+  open('&view=threads');
+  const user = userEvent.setup();
+  within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'Spec v1 · L1' }).focus();
+  await user.keyboard('{Enter}');
+  const listed = within(screen.getByRole('region', { name: 'Spec' })).getByRole('region', { name: 'Spec threads' });
+  await waitFor(() => expect(document.activeElement).toBe(within(listed).getByRole('article', { name: 'Thread t5' })));
 });
 
 test('the Threads tab splits open from resolved, jumps a line thread to its file, and comments on the session', async () => {

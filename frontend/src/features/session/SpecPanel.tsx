@@ -38,12 +38,16 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
   const [source, setSource] = useState(false);
   const { threads, writable } = useThreads();
   const specThreads = threads.filter((t) => t.anchor.kind === 'spec');
-  // A routed spec thread opens the current version's source, where it sits.
+  // A routed spec thread opens the current version: its source, where a live one sits; an outdated one is listed.
   const routed = useRoute().thread;
-  const routedSpec = specThreads.some((t) => t.id === routed && onLines(t));
+  const routedSpec = specThreads.find((t) => t.id === routed);
+  const routedLive = !!routedSpec && onLines(routedSpec);
   useEffect(() => {
-    if (routedSpec) { setPicked(null); setChanges(false); setSource(true); }
-  }, [routed, routedSpec]);
+    if (!routedSpec) return;
+    setPicked(null);
+    setChanges(false);
+    if (routedLive) setSource(true);
+  }, [routed, !!routedSpec, routedLive]);
   const [saving, setSaving] = useState(false);
   const draft = edit?.text ?? null;
   const conflict = edit?.conflict ?? false;
@@ -123,7 +127,8 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
       {current && !editing && listed.length > 0 && (
         <section aria-label="Spec threads" className="flex flex-col gap-2">
           <h4 className="text-xs font-medium text-muted-foreground">{source ? 'Spec threads without a line' : 'Spec threads'}</h4>
-          {listed.map((t) => <ThreadCard key={t.id} thread={t} showLocation />)}
+          {/* A live thread routed here lands on its line in Source, so its copy in this list ignores the route. */}
+          {listed.map((t) => <ThreadCard key={t.id} thread={t} showLocation routable={!onLines(t)} />)}
         </section>
       )}
     </section>
