@@ -24,15 +24,15 @@ const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => {
   return {
     id, round: 1, title: `Title ${id}`, why: `Because **${id}**`, specRef: null, proposedBy: { kind: 'session', sessionId: 'w1', role: 'worker' },
     createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, state: 'proposed', edited: false, lost: false, entangled: false,
-    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', tooLarge: false, live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
+    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', byFile: null, live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
     ...over,
   };
 };
 const edited = proposal('p1', {
   edited: true,
-  attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', tooLarge: false, live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'live1', 'TEN')], entangledWith: [] },
+  attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', byFile: null, live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'live1', 'TEN')], entangledWith: [] },
 });
-const lost = proposal('p2', { lost: true, attribution: { live: 'lost', regions: [{ hunkId: 'h-p2', file: 'b.js', kind: 'lines', tooLarge: false, live: 'lost', startLine: null, endLine: null, edit: null }], liveHunks: [], entangledWith: [] } });
+const lost = proposal('p2', { lost: true, attribution: { live: 'lost', regions: [{ hunkId: 'h-p2', file: 'b.js', kind: 'lines', byFile: null, live: 'lost', startLine: null, endLine: null, edit: null }], liveHunks: [], entangledWith: [] } });
 const tangled = (id: string, other: string) => proposal(id, { entangled: true, attribution: { ...proposal(id).attribution!, entangledWith: [other] } });
 
 function detail(state: SessionSummary['round']['state'], over: Partial<SessionDetail> = {}): SessionDetail {
@@ -237,18 +237,20 @@ test('a verdict button keeps keyboard focus while its write is in flight, and ig
   await waitFor(() => expect(api.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ verdict: 'approved' }, { verdict: null }]));
 });
 
-test('a proposal whose file is too large to show by line says the user edited it there, and rejecting it asks first', async () => {
-  // Invariant: a file-level attribution never hides the user's edit: the card is marked edited, says why it shows no
-  // proposed → yours rows, and a reject still asks before reverting the edit.
-  const big = proposal('p5', {
+test("a proposal whose file is attributed as a whole says the user's edit there can't be compared, and why, and rejecting it asks first", async () => {
+  // Invariant: a file-level attribution never hides the user's edit: the card is marked edited, says the edit can't be
+  // compared with the proposal for the reason the region gives (the file's own size, or the round's read limit), and a
+  // reject still asks before reverting the edit.
+  const whole = (id: string, file: string, byFile: 'tooLarge' | 'readLimit') => proposal(id, {
     edited: true,
-    attribution: { live: 'edited', regions: [{ hunkId: 'h-p5', file: 'big.txt', kind: 'file', tooLarge: true, live: 'edited', startLine: null, endLine: null, edit: null }], liveHunks: [hunk('big.txt', 'h-p5', 'ten'), hunk('big.txt', 'u9', 'mine', 5000)], entangledWith: [] },
+    attribution: { live: 'edited', regions: [{ hunkId: `h-${id}`, file, kind: 'file', byFile, live: 'edited', startLine: null, endLine: null, edit: null }], liveHunks: [hunk(file, `h-${id}`, 'ten'), hunk(file, `u-${id}`, 'mine', 5000)], entangledWith: [] },
   });
-  const api = backend(() => detail('review', { proposals: [big] }));
+  const api = backend(() => detail('review', { proposals: [whole('p5', 'big.txt', 'tooLarge'), whole('p6', 'b.txt', 'readLimit')] }));
   open();
   const user = userEvent.setup();
   const c = await card('p5');
-  expect(c.textContent).toContain('Your edits in big.txt aren’t shown line by line: the file is too large.');
+  expect(c.textContent).toMatch(/Your edit in big\.txt can’t be compared with the proposal: the file is too large/);
+  expect((await card('p6')).textContent).toMatch(/Your edit in b\.txt can’t be compared with the proposal: this round’s files are too large to read together/);
   await user.click(within(c).getByRole('button', { name: 'Reject' }));
   expect((await screen.findByRole('dialog')).textContent).toContain('Rejecting reverts this region, including your edit.');
   expect(api.calls.some((x) => x.method === 'PUT')).toBe(false);

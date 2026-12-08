@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Markdown } from '@/core/threads/Markdown';
 import { openFileLink } from '@/lib/openLink';
-import type { FileHunk, Proposal, SessionSummary } from '@/lib/types';
+import type { ByFile, FileHunk, Proposal, SessionSummary } from '@/lib/types';
 import { byFile, Hunks, RowDiff } from './Hunks';
 
 export type Verdict = 'approved' | 'rejected' | null;
@@ -19,6 +19,8 @@ const STATE: Record<Proposal['state'], { text: string; variant: 'secondary' | 's
   committed: { text: 'Committed', variant: 'info' },
 };
 
+// Why a file attributed as a whole has no proposed → yours comparison, by its region's `byFile`.
+const WHY_UNCOMPARED: Record<ByFile, string> = { tooLarge: 'the file is too large', readLimit: 'this round’s files are too large to read together' };
 const lineRange = (a: number, b: number) => (b > a ? `L${a}–${b}` : `L${a}`);
 
 interface Place { key: string; file: string; text: string; link: string | null }
@@ -53,8 +55,8 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
   const chip = p.state === 'proposed' && !review ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
   const edits = (p.attribution?.regions ?? []).filter((r) => r.edit);
-  // Edited files too large to show by line: the card says so instead of proposed → yours rows.
-  const unshown = [...new Set((p.attribution?.regions ?? []).filter((r) => r.tooLarge && r.live === 'edited').map((r) => r.file))];
+  // Edited files attributed as a whole: the card says why there is no proposed → yours comparison.
+  const uncompared = [...new Map((p.attribution?.regions ?? []).filter((r) => r.byFile && r.live === 'edited').map((r) => [r.file, r.byFile!])).entries()];
   // While a verdict is being written the buttons stay focusable (aria-disabled) and presses are ignored: a disabled
   // button would drop keyboard focus to the page.
   const press = (v: Exclude<Verdict, null>) => {
@@ -100,8 +102,8 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
           <RowDiff rows={r.edit!} label={`Proposed → yours in ${r.file}`} />
         </section>
       ))}
-      {unshown.map((file) => (
-        <p key={file} className="text-xs text-muted-foreground wrap-anywhere">Your edits in {file} aren’t shown line by line: the file is too large.</p>
+      {uncompared.map(([file, why]) => (
+        <p key={file} className="text-xs text-muted-foreground wrap-anywhere">Your edit in {file} can’t be compared with the proposal: {WHY_UNCOMPARED[why]}.</p>
       ))}
       {review && (
         <div className="flex flex-wrap gap-2" role="group" aria-label={`Verdict on ${p.id}`}>

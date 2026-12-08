@@ -28,9 +28,13 @@ export interface SpecVersion { version: number; text: string; by: Author; at: st
 export type FileHunk = Hunk & { file: string; fileStatus: FileEntry['status'] };
 
 export type Live = 'unchanged' | 'edited' | 'lost';
-/** Where one proposed hunk's lines are in the working tree now; `edit` holds an edited lines region's proposed → yours rows. */
-/** Where a proposal's hunk is now; `tooLarge`: its file is attributed as a whole (too large to follow by line), `edit` null. */
-export interface Region { hunkId: string; file: string; kind: 'lines' | 'file'; tooLarge: boolean; live: Live; startLine: number | null; endLine: number | null; edit: DiffRow[] | null }
+/** Why a region's file is attributed as a whole: the file is too large, or the round's files together are past the read's limit. */
+export type ByFile = 'tooLarge' | 'readLimit';
+/**
+ * Where one proposed hunk's lines are in the working tree now; `edit` holds an edited lines region's proposed → yours rows.
+ * `byFile`: why its file is attributed as a whole (no proposed → yours comparison, `edit` null), else null.
+ */
+export interface Region { hunkId: string; file: string; kind: 'lines' | 'file'; byFile: ByFile | null; live: Live; startLine: number | null; endLine: number | null; edit: DiffRow[] | null }
 
 /** A proposal of the current round, with its state, flags and (in review) its live attribution. */
 export interface Proposal {

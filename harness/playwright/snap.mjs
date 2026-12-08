@@ -121,10 +121,10 @@ try {
     await page.getByRole('dialog').waitFor();
     await embedded('reject-edited');
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-    // A proposal in a file too large to follow by line, which the user then edited: edited, with the note instead of rows.
+    // A proposal in a file too large to follow by line, which the user then edited: edited, with the note saying why there is no proposed → yours comparison.
     await page.goto(q({ session: world.long.id }));
     const bigCard = page.getByRole('article', { name: 'Correct row ten' });
-    await bigCard.getByText(/aren’t shown line by line/).waitFor();
+    await bigCard.getByText(/can’t be compared with the proposal: the file is too large/).waitFor();
     await bigCard.screenshot({ path: path.join(outDir, 'card-too-large-light-desktop.png'), animations: 'disabled' });
     console.log(`screenshot: ${path.join(outDir, 'card-too-large-light-desktop.png')}`);
     // Layout with max-length unbroken names: no page overflow, the round chip never overlapped, the tabs in their own
