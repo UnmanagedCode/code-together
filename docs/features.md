@@ -62,11 +62,12 @@ Live Round hunks in no proposal's region while the round is in review (new untra
 When the worker readies the round, each proposal hunk's working-tree lines (context included) are recorded as its region. On every read:
 
 - the region's lines found unchanged anywhere in the file: **unchanged**;
-- else the lines between its surrounding context lines: **edited** (your edit); lines you add before the file's first line or after its last stay out of a region that starts or ends there, unless you also changed that region's first (last) line itself;
+- else the lines between its surrounding context lines: **edited** (your edit); lines you add before the file's first line or after its last stay out of a region that starts or ends there, unless you also changed that region's first (last) line itself; a region that held the whole file (an added file, say) is the whole file, so every line you add there shows in its edit;
+- a proposal's lines you cut and paste elsewhere whole are found where you put them, **unchanged**;
 - else, or the file is gone: **lost**;
-- a live hunk belongs to every found region one of its changed lines falls in; a hunk with the worker's own hunk id belongs to that proposal; the rest are your changes;
+- a live hunk belongs to every found region one of its changed lines falls in; only a hunk in no found region goes by hunk id (the worker's own hunk id: that proposal's), since ids of identical changes shift when you edit one; the rest are your changes;
 - the same change made in several identical places stays with the proposal of each place, whichever of them you edit; an identical copy of a proposal's lines elsewhere does not draw it away from its own lines once you edit them;
-- a file too large to attribute by line (over `MAX_FILE_BYTES`, past `MAX_ATTRIBUTED_LINES` over all region files, or past the locating budget `MAX_LOCATE_STEPS`) is attributed by file: its region shows "whole file", every change in that file is the proposal's (two proposals in it become entangled when you edit there), and once you change anything in that file the card reads "your edit" with the note "Your edits in `<file>` aren’t shown line by line: the file is too large." (a reject still asks first).
+- a file too large to attribute by line (over `MAX_FILE_BYTES` or `MAX_ATTRIBUTED_LINES`, or past its locating budget `MAX_LOCATE_STEPS`; each file is held to these alone) is attributed by file, as is one the read could not fit after the round's other files (a third of `MAX_DIFF_BYTES` over all of them): its region shows "whole file", every change in that file is the proposal's (two proposals in it become entangled when you edit there), and once you change anything in that file the card reads "your edit" with the note "Your edit in `<file>` can’t be compared with the proposal:" and the reason, "the file is too large" or "this round’s files are too large to read together". Its hunks still show your edit; a reject still asks first.
 
 The exact rules and their limits are in [architecture.md](architecture.md#attribution).
 
