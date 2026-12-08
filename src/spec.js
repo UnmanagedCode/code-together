@@ -3,6 +3,7 @@ import { attempt, refuse, Refusal } from './core/refusals.js';
 import { splitLines } from './core/git.js';
 import { bump, needNotClosed } from './actors.js';
 import { lineDiff } from './lineDiff.js';
+import { followSpec } from './core/follow.js';
 
 /** The longest spec text a version may hold, in characters. */
 export const MAX_SPEC_CHARS = 50_000;
@@ -41,7 +42,8 @@ export const getSpecVersion = (id, v) => attempt(() => {
 /**
  * Writes a new spec version by `author(session)` (who may write it, else that call's refusal). Optimistic: `base` must
  * be the current version (else SPEC_CONFLICT, `version` the current one); a text identical to it writes nothing
- * (`unchanged`). The version records the round it was written in and an optional one-line `note`.
+ * (`unchanged`). The version records the round it was written in and an optional one-line `note`; the spec's threads
+ * follow their lines to it (`followSpec`).
  */
 export const updateSpec = (id, { text, base, note }, author) => attempt(() => store.mutate(id, (session) => {
   const by = author(session);
@@ -56,5 +58,6 @@ export const updateSpec = (id, { text, base, note }, author) => attempt(() => st
   const at = new Date().toISOString();
   session.spec.push({ v: cur.v + 1, text, by, at, round: session.rounds[session.rounds.length - 1].n, note: note?.trim() || null });
   bump(session, by);
+  followSpec(session, splitLines(text), cur.v + 1);
   return { ok: true, spec: { version: cur.v + 1, at, unchanged: false } };
 }));

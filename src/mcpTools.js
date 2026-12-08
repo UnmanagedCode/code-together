@@ -5,7 +5,8 @@ import { needAgent } from './actors.js';
 import { updateSpec } from './spec.js';
 import { propose } from './proposals.js';
 import { readyRound } from './rounds.js';
-import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound } from './render.js';
+import { reply } from './threads.js';
+import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound, renderReply } from './render.js';
 
 // Every handler returns a service result or a refusal; `views` turns a success into json (validated against the tool's
 // `outputSchema` in conductor.plugin.json) or text. Neither view carries `ok`; json drops the UI-only file `sig`.
@@ -16,6 +17,7 @@ const handlers = {
   propose: (a, caller) => propose(a.session, a.proposals, caller),
   ready_round: (a, caller) => readyRound(a.session, caller),
   get_round: (a) => getRound(a.session, { round: a.round }),
+  reply: (a, caller) => reply(a.session, a.thread, { body: a.body }, (s) => needAgent(s, caller)),
   close_session: (a, caller) => closeSession(a.session, { outcome: a.outcome }, caller),
 };
 
@@ -23,8 +25,8 @@ const noSig = ({ sig, ...rest }) => rest;
 const noSigs = (v) => ({ ...v, files: v.files.map(noSig) });
 const ids = (hunks) => hunks.map((h) => h.id);
 
-// get_session json: the views without `sig`, Round naming its unproposed and user-change hunks by id; the proposals are get_round's.
-function sessionJson({ ok, views: v, proposals, userChanges, unproposed, ...rest }) {
+// get_session json: the views without `sig`, Round naming its unproposed and user-change hunks by id; the proposals and threads are get_round's.
+function sessionJson({ ok, views: v, proposals, userChanges, unproposed, threads, ...rest }) {
   if (!v) return { ...rest, views: v };
   const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, noSigs(x)]));
   out.round = { ...out.round, unproposed: ids(unproposed), userChanges: ids(userChanges) };
@@ -38,6 +40,7 @@ const views = {
   propose: { json: ({ ok, ...rest }) => rest, text: renderPropose },
   ready_round: { json: ({ ok, ...rest }) => rest, text: renderReady },
   get_round: { json: ({ ok, ...rest }) => rest, text: renderRound },
+  reply: { json: (res) => ({ thread: res.thread }), text: renderReply },
   close_session: { json: (res) => ({ session: res.session }), text: (res) => renderSessionAck('closed', res.session) },
 };
 

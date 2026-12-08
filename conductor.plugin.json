@@ -145,6 +145,37 @@
                   ],
                   "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
                 },
+                "counts": {
+                  "type": "object",
+                  "description": "Counts over the session.",
+                  "properties": {
+                    "threads": {
+                      "type": "object",
+                      "description": "open and resolved count every thread by status; outdated counts those of them whose lines can no longer be found.",
+                      "properties": {
+                        "open": {
+                          "type": "integer"
+                        },
+                        "resolved": {
+                          "type": "integer"
+                        },
+                        "outdated": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "open",
+                        "resolved",
+                        "outdated"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "threads"
+                  ],
+                  "additionalProperties": false
+                },
                 "lastSubmission": {
                   "anyOf": [
                     {
@@ -210,6 +241,7 @@
                 "round",
                 "specVersion",
                 "turn",
+                "counts",
                 "lastSubmission",
                 "createdAt",
                 "lastActivityAt",
@@ -328,6 +360,37 @@
                   ],
                   "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
                 },
+                "counts": {
+                  "type": "object",
+                  "description": "Counts over the session.",
+                  "properties": {
+                    "threads": {
+                      "type": "object",
+                      "description": "open and resolved count every thread by status; outdated counts those of them whose lines can no longer be found.",
+                      "properties": {
+                        "open": {
+                          "type": "integer"
+                        },
+                        "resolved": {
+                          "type": "integer"
+                        },
+                        "outdated": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "open",
+                        "resolved",
+                        "outdated"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "threads"
+                  ],
+                  "additionalProperties": false
+                },
                 "lastSubmission": {
                   "anyOf": [
                     {
@@ -393,6 +456,7 @@
                 "round",
                 "specVersion",
                 "turn",
+                "counts",
                 "lastSubmission",
                 "createdAt",
                 "lastActivityAt",
@@ -1012,7 +1076,7 @@
       },
       {
         "name": "get_round",
-        "description": "One round (default: the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`); the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`).",
+        "description": "One round (default: the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`); the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`). Each proposal names its threads (`commented`: one of them is open); `threads` are every thread still open and every one written in that round, each with its messages: answer them with reply.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1200,6 +1264,10 @@
                     },
                     "description": "Proposals one of the user's edits joined to this one."
                   },
+                  "commented": {
+                    "type": "boolean",
+                    "description": "A thread on this proposal is open."
+                  },
                   "hunks": {
                     "type": "array",
                     "items": {
@@ -1326,6 +1394,13 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "threads": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Ids of the threads on this proposal, open or resolved."
                   }
                 },
                 "required": [
@@ -1337,8 +1412,10 @@
                   "edited",
                   "lost",
                   "entangledWith",
+                  "commented",
                   "hunks",
-                  "regions"
+                  "regions",
+                  "threads"
                 ],
                 "additionalProperties": false
               }
@@ -1414,6 +1491,300 @@
                 "additionalProperties": false
               },
               "description": "While drafting: live hunks no proposal lists."
+            },
+            "threads": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "description": "A thread: never deleted; one whose lines can no longer be found is outdated and keeps its last place.",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Thread id (t…): reply names it."
+                  },
+                  "anchor": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "description": "Working-tree lines of a file (outdated: the lines it last sat on).",
+                        "properties": {
+                          "kind": {
+                            "const": "lines"
+                          },
+                          "file": {
+                            "type": "string"
+                          },
+                          "startLine": {
+                            "type": "integer"
+                          },
+                          "endLine": {
+                            "type": "integer"
+                          },
+                          "round": {
+                            "type": "integer",
+                            "description": "The round it was opened in."
+                          },
+                          "linesHash": {
+                            "type": "string"
+                          },
+                          "drifted": {
+                            "type": "boolean",
+                            "description": "Found again by its surrounding lines after its own lines changed."
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "file",
+                          "startLine",
+                          "endLine",
+                          "round",
+                          "linesHash",
+                          "drifted"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "description": "Lines of the spec.",
+                        "properties": {
+                          "kind": {
+                            "const": "spec"
+                          },
+                          "startLine": {
+                            "type": "integer"
+                          },
+                          "endLine": {
+                            "type": "integer"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "description": "The spec version these line numbers are of."
+                          },
+                          "linesHash": {
+                            "type": "string"
+                          },
+                          "drifted": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "startLine",
+                          "endLine",
+                          "version",
+                          "linesHash",
+                          "drifted"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "description": "A proposal.",
+                        "properties": {
+                          "kind": {
+                            "const": "proposal"
+                          },
+                          "proposalId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "proposalId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "description": "The session as a whole.",
+                        "properties": {
+                          "kind": {
+                            "const": "session"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "Where the thread sits."
+                  },
+                  "quote": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The lines a lines or spec thread last sat on; null for a proposal or session thread."
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "resolved"
+                    ],
+                    "description": "Only the user resolves or reopens a thread."
+                  },
+                  "outdated": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "description": "When its lines could no longer be found: the round, the session change counter and the time.",
+                        "properties": {
+                          "round": {
+                            "type": "integer"
+                          },
+                          "seq": {
+                            "type": "integer"
+                          },
+                          "at": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "round",
+                          "seq",
+                          "at"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openedBy": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "human"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "session"
+                          },
+                          "sessionId": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "worker",
+                              "conductor"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "sessionId",
+                          "role"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "Who wrote it: the human (the user), or an agent session in its role."
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "author": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "human"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "session"
+                                },
+                                "sessionId": {
+                                  "type": "string"
+                                },
+                                "role": {
+                                  "type": "string",
+                                  "enum": [
+                                    "worker",
+                                    "conductor"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sessionId",
+                                "role"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ],
+                          "description": "Who wrote it: the human (the user), or an agent session in its role."
+                        },
+                        "body": {
+                          "type": "string",
+                          "description": "Markdown, verbatim."
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "round": {
+                          "type": "integer",
+                          "description": "The round it was written in."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "author",
+                        "body",
+                        "at",
+                        "round"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "anchor",
+                  "quote",
+                  "status",
+                  "outdated",
+                  "openedBy",
+                  "createdAt",
+                  "messages"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Every thread still open, and every one with a message written in this round."
             }
           },
           "required": [
@@ -1421,7 +1792,336 @@
             "spec",
             "proposals",
             "userChanges",
-            "unproposed"
+            "unproposed",
+            "threads"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "reply",
+        "description": "The session's worker or the conductor. Adds a message to a thread (get_round `threads`): an answer to the user's comment, or what you did about it. Only the user resolves or reopens a thread.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "thread": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Thread id (t…)."
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The message (markdown), at most 20000 characters."
+            }
+          },
+          "required": [
+            "session",
+            "thread",
+            "body"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "type": "object",
+              "description": "A thread: never deleted; one whose lines can no longer be found is outdated and keeps its last place.",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Thread id (t…): reply names it."
+                },
+                "anchor": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "description": "Working-tree lines of a file (outdated: the lines it last sat on).",
+                      "properties": {
+                        "kind": {
+                          "const": "lines"
+                        },
+                        "file": {
+                          "type": "string"
+                        },
+                        "startLine": {
+                          "type": "integer"
+                        },
+                        "endLine": {
+                          "type": "integer"
+                        },
+                        "round": {
+                          "type": "integer",
+                          "description": "The round it was opened in."
+                        },
+                        "linesHash": {
+                          "type": "string"
+                        },
+                        "drifted": {
+                          "type": "boolean",
+                          "description": "Found again by its surrounding lines after its own lines changed."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "file",
+                        "startLine",
+                        "endLine",
+                        "round",
+                        "linesHash",
+                        "drifted"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "description": "Lines of the spec.",
+                      "properties": {
+                        "kind": {
+                          "const": "spec"
+                        },
+                        "startLine": {
+                          "type": "integer"
+                        },
+                        "endLine": {
+                          "type": "integer"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "description": "The spec version these line numbers are of."
+                        },
+                        "linesHash": {
+                          "type": "string"
+                        },
+                        "drifted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "startLine",
+                        "endLine",
+                        "version",
+                        "linesHash",
+                        "drifted"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "description": "A proposal.",
+                      "properties": {
+                        "kind": {
+                          "const": "proposal"
+                        },
+                        "proposalId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "proposalId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "description": "The session as a whole.",
+                      "properties": {
+                        "kind": {
+                          "const": "session"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "Where the thread sits."
+                },
+                "quote": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The lines a lines or spec thread last sat on; null for a proposal or session thread."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "resolved"
+                  ],
+                  "description": "Only the user resolves or reopens a thread."
+                },
+                "outdated": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "description": "When its lines could no longer be found: the round, the session change counter and the time.",
+                      "properties": {
+                        "round": {
+                          "type": "integer"
+                        },
+                        "seq": {
+                          "type": "integer"
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "round",
+                        "seq",
+                        "at"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "openedBy": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "human"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "session"
+                        },
+                        "sessionId": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "worker",
+                            "conductor"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "sessionId",
+                        "role"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "Who wrote it: the human (the user), or an agent session in its role."
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "messages": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "author": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "human"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "session"
+                              },
+                              "sessionId": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "worker",
+                                  "conductor"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "sessionId",
+                              "role"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "description": "Who wrote it: the human (the user), or an agent session in its role."
+                      },
+                      "body": {
+                        "type": "string",
+                        "description": "Markdown, verbatim."
+                      },
+                      "at": {
+                        "type": "string"
+                      },
+                      "round": {
+                        "type": "integer",
+                        "description": "The round it was written in."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "author",
+                      "body",
+                      "at",
+                      "round"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "anchor",
+                "quote",
+                "status",
+                "outdated",
+                "openedBy",
+                "createdAt",
+                "messages"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "thread"
           ],
           "additionalProperties": false
         }
@@ -1540,6 +2240,37 @@
                   ],
                   "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
                 },
+                "counts": {
+                  "type": "object",
+                  "description": "Counts over the session.",
+                  "properties": {
+                    "threads": {
+                      "type": "object",
+                      "description": "open and resolved count every thread by status; outdated counts those of them whose lines can no longer be found.",
+                      "properties": {
+                        "open": {
+                          "type": "integer"
+                        },
+                        "resolved": {
+                          "type": "integer"
+                        },
+                        "outdated": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "open",
+                        "resolved",
+                        "outdated"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "threads"
+                  ],
+                  "additionalProperties": false
+                },
                 "lastSubmission": {
                   "anyOf": [
                     {
@@ -1605,6 +2336,7 @@
                 "round",
                 "specVersion",
                 "turn",
+                "counts",
                 "lastSubmission",
                 "createdAt",
                 "lastActivityAt",

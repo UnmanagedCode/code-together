@@ -8,6 +8,7 @@ import { sessionDiff, sessionFile } from './views.js';
 import { HUMAN } from './actors.js';
 import { getSpecVersion, updateSpec } from './spec.js';
 import { setVerdict } from './proposals.js';
+import { reply, setThreadStatus, startThread } from './threads.js';
 import { handle as handleMcp } from './mcpTools.js';
 
 export const HEARTBEAT_MS = 25000;
@@ -65,6 +66,9 @@ export function apiRouter() {
     if (!req.body || !('verdict' in req.body)) throw new Refusal('INVALID_ARGUMENT', 'verdict is required (approved, rejected or null)');
     return setVerdict(req.params.id, req.params.pid, req.body.verdict);
   }));
+  r.post('/sessions/:id/threads', route((req) => startThread(req.params.id, { anchor: req.body?.anchor, body: req.body?.body })));
+  r.post('/sessions/:id/threads/:tid/messages', route((req) => reply(req.params.id, req.params.tid, { body: req.body?.body }, () => HUMAN)));
+  r.patch('/sessions/:id/threads/:tid', route((req) => setThreadStatus(req.params.id, req.params.tid, { status: req.body?.status })));
 
   r.get('/events', (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

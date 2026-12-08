@@ -6,6 +6,7 @@ import { bump, needConductor } from './actors.js';
 import { checkSpec, currentSpec } from './spec.js';
 import { currentRound } from './rounds.js';
 import { sessionLink } from './links.js';
+import { threadCounts } from './threads.js';
 
 export const OUTCOMES = ['landed', 'abandoned'];
 /** Longest session title, in characters; a longer one is clipped. */
@@ -30,6 +31,7 @@ export function summaryOf(session) {
     id: session.id, title: session.title, project: session.project, worktree: session.worktree, branch: session.branch, baseBranch: session.baseBranch,
     worker: session.worker, conductor: session.conductor, status: session.status, outcome: session.outcome,
     round: { n: round.n, state: round.state }, specVersion: currentSpec(session).v, turn: turnOf(session),
+    counts: { threads: threadCounts(session) },
     lastSubmission: last ? { id: last.id, round: last.round, status: last.status, code: last.code } : null,
     createdAt: session.createdAt, lastActivityAt: session.lastActivityAt, link: sessionLink(session.id),
   };
@@ -66,6 +68,7 @@ export const openSession = (args, caller) => attempt(async () => {
       spec: [{ v: 1, text: spec, by, at, round: 1, note: null }],
       rounds: [{ n: 1, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null }],
       proposals: [], nextProposal: 1,
+      threads: [], nextThread: 1,
       submissions: [], nextSubmission: 1,
     };
     bump(session, by);

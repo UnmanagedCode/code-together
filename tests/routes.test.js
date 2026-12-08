@@ -111,3 +111,29 @@ test('a body as large as the documented field limits is accepted; one over MAX_B
   const over = await put(JSON.stringify({ text: 'x'.repeat(MAX_BODY_BYTES), base: 2 }));
   assert.deepEqual([over.status, (await over.json()).code], [413, 'BODY_TOO_LARGE']);
 });
+
+test('the thread routes: open, reply and resolve as the human; refusals map to their statuses', async () => {
+  // Invariant: POST …/threads, POST …/threads/:tid/messages and PATCH …/threads/:tid are the human's thread writes over
+  // REST, answering {ok, thread}; each refuses with its code's HTTP status and needs a JSON body.
+  w = await world();
+  w.wt.write('b.js', 'x\ny\n');
+  const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const send = async (method, p, body, type = 'application/json') => {
+    const res = await fetch(`${base}/api/sessions/${id}${p}`, { method, headers: { 'content-type': type }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  const [made, opened] = await send('POST', '/threads', { anchor: { kind: 'lines', file: 'b.js', startLine: 2 }, body: 'y?' });
+  assert.deepEqual([made, opened.thread.id, opened.thread.quote], [200, 't1', ['y']]);
+  const [replied, r] = await send('POST', '/threads/t1/messages', { body: 'more' });
+  assert.deepEqual([replied, r.thread.messages.map((m) => m.author.kind)], [200, ['human', 'human']]);
+  const [patched, p] = await send('PATCH', '/threads/t1', { status: 'resolved' });
+  assert.deepEqual([patched, p.thread.status], [200, 'resolved']);
+  const code = async (...a) => { const [status, body] = await send(...a); return [status, body.code]; };
+  assert.deepEqual(await code('POST', '/threads', { anchor: { kind: 'lines', file: 'nope.js', startLine: 1 }, body: 'x' }), [404, 'FILE_NOT_IN_VIEW']);
+  assert.deepEqual(await code('POST', '/threads', { anchor: { kind: 'spec', version: 3, startLine: 1 }, body: 'x' }), [409, 'SPEC_CONFLICT']);
+  assert.deepEqual(await code('POST', '/threads/t9/messages', { body: 'x' }), [404, 'THREAD_UNKNOWN']);
+  assert.deepEqual(await code('PATCH', '/threads/t1', { status: 'gone' }), [400, 'INVALID_ARGUMENT']);
+  assert.deepEqual(await code('PATCH', '/threads/t1', { status: 'open' }, 'text/plain'), [415, 'UNSUPPORTED_MEDIA_TYPE']);
+  const [, after] = await send('GET', '', undefined);
+  assert.deepEqual(after.threads.map((t) => [t.id, t.status, t.messages.length]), [['t1', 'resolved', 2]]);
+});

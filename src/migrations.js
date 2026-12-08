@@ -12,6 +12,11 @@ export const STEPS = [
   },
   // A round's frozen record of what was submitted.
   (s) => { for (const r of s.rounds ?? []) if (r.record === undefined) r.record = null; },
+  // Threads: the session's list and its id counter.
+  (s) => {
+    if (s.threads === undefined) s.threads = [];
+    if (s.nextThread === undefined) s.nextThread = 1;
+  },
 ];
 
 /** Upgrades every stored session through `STEPS`; `server.js` `start()` runs it before listening. */

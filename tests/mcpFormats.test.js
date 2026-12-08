@@ -2,9 +2,10 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { world, conductor, worker, editLines, SPEC } from './_world.js';
-import { draft, reviewRound, roundHunks, world40, a40 } from './_pair.js';
+import { draft, openPair, reviewRound, roundHunks, world40, a40 } from './_pair.js';
 import { handle, _toolNames } from '../src/mcpTools.js';
 import { validate } from './_schema.js';
+import { setThreadStatus, startThread } from '../src/threads.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
 const schemaOf = (tool) => manifest.mcp.tools.find((t) => t.name === tool).outputSchema;
@@ -120,6 +121,29 @@ test('the round tools\' text replies name the proposals, the regions and what is
   assert.match(round, /^ {2}p1 "Ten" · proposed · edited by the user · hunks /m);
   assert.match(round, /^ {4}a\.js L7-L13 · edited\n {6}proposed → yours:\n(.*\n)* {6}-ten\n {6}\+TEN$/m);
   assert.match(await text('get_session', { session: id }, worker()), /^proposals of round 1: 1\n {2}p1 "Ten" · proposed · edited by the user/m);
+});
+
+test('reply and get_round validate with a thread of every anchor kind, resolved and outdated ones included; the summary carries the counts', async () => {
+  // Invariant: the Thread schema (each anchor kind, quote, outdated, messages by each author) and SessionSummary.counts
+  // describe what the tools answer.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  await reviewRound(w, id);
+  const anchors = [{ kind: 'lines', file: 'a.js', startLine: 9, endLine: 11 }, { kind: 'spec', version: 1, startLine: 3 }, { kind: 'proposal', proposalId: 'p1' }, { kind: 'session' }];
+  const tids = [];
+  for (const anchor of anchors) tids.push((await startThread(id, { anchor, body: anchor.kind })).thread.id);
+  await setThreadStatus(id, tids[3], { status: 'resolved' });
+  for (const tid of tids) await typed('reply', { session: id, thread: tid, body: 'ok' }, worker());
+  await typed('reply', { session: id, thread: tids[0], body: 'also' }, conductor());
+  await typed('update_spec', { session: id, spec: '# Other\n', base: 1 }, worker()); // the spec thread goes outdated
+  w.wt.write('a.js', a40({ 7: 'x', 8: 'x', 9: 'x', 10: 'x', 11: 'x', 12: 'x', 13: 'x', 30: 'thirty' })); // so does the lines thread
+  const round = await typed('get_round', { session: id }, worker());
+  assert.deepEqual(round.threads.map((t) => [t.anchor.kind, t.status, Boolean(t.outdated)]), [['lines', 'open', true], ['spec', 'open', true], ['proposal', 'open', false], ['session', 'resolved', false]]);
+  const got = await typed('get_session', { session: id }, worker());
+  assert.deepEqual(got.session.counts.threads, { open: 3, resolved: 1, outdated: 2 });
+  assert.equal('threads' in got, false, 'get_session leaves the threads to get_round');
+  await typed('close_session', { session: id, outcome: 'abandoned' }, conductor());
 });
 
 test('the tools this backend implements are exactly the manifest\'s', () => {
