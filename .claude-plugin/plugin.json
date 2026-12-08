@@ -1,0 +1,6 @@
+{
+  "name": "code-together",
+  "description": "Pair with one agent on a small change: rounds of uncommitted proposals, each with a where and a why, reviewed in the plugin UI.",
+  "version": "0.1.0",
+  "author": { "name": "UnmanagedCode" }
+}

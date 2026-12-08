@@ -1,0 +1,54 @@
+import { useSyncExternalStore } from 'react';
+import type { ViewName } from './types';
+
+/** The page's route, in the query string. `view` defaults to Round; `commit` is a Whole worktree drill-down. */
+export interface Route { session?: string; view?: ViewName; file?: string; commit?: string }
+// `src/links.js` writes these keys in this order: tests/links.test.js pins the two together.
+const KEYS = ['session', 'view', 'file', 'commit'] as const;
+export const VIEW_NAMES: readonly ViewName[] = ['round', 'staged', 'whole'];
+
+export function parseRoute(search: string): Route {
+  const p = new URLSearchParams(search);
+  const route: Route = {};
+  for (const k of KEYS) {
+    const v = p.get(k);
+    if (v === null || v === '') continue;
+    if (k === 'view' && !(VIEW_NAMES as readonly string[]).includes(v)) continue;
+    if (k === 'commit' && !/^[0-9a-f]{7,40}$/.test(v)) continue;
+    (route as Record<string, string>)[k] = v;
+  }
+  return route;
+}
+
+export function toSearch(route: Route): string {
+  const p = new URLSearchParams();
+  for (const k of KEYS) if (route[k]) p.set(k, route[k]);
+  const s = p.toString();
+  return s ? `?${s}` : '?';
+}
+
+const listeners = new Set<() => void>();
+let cached: { search: string; route: Route } | null = null;
+const read = (): Route => {
+  if (!cached || cached.search !== location.search) cached = { search: location.search, route: parseRoute(location.search) };
+  return cached.route;
+};
+/** Test seam: forgets the parsed route, as a fresh page load would. */
+export const resetRoute = () => { cached = null; };
+
+/** Merge `patch` into the current route (`undefined` removes a key) and push it; `replace` swaps the entry instead. */
+export function navigate(patch: Route, opts: { replace?: boolean } = {}): void {
+  const search = toSearch({ ...read(), ...patch });
+  if (search === (location.search || '?')) return;
+  history[opts.replace ? 'replaceState' : 'pushState'](null, '', search);
+  listeners.forEach((l) => l());
+}
+
+function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  window.addEventListener('popstate', fn);
+  return () => { listeners.delete(fn); window.removeEventListener('popstate', fn); };
+}
+export function useRoute(): Route {
+  return useSyncExternalStore(subscribe, read);
+}

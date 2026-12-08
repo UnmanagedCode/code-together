@@ -1,0 +1,928 @@
+{
+  "id": "code-together",
+  "name": "Code Together",
+  "version": "0.1.0",
+  "pluginApi": 1,
+  "backend": {
+    "start": "npm start",
+    "healthPath": "/health"
+  },
+  "frontend": {
+    "path": "/",
+    "navLabel": "Together",
+    "category": "Review & knowledge",
+    "icon": "message-square-code"
+  },
+  "claudePlugin": ".",
+  "conventions": [],
+  "mcp": {
+    "endpoint": "/api/mcp",
+    "tools": [
+      {
+        "name": "open_session",
+        "description": "Conductor only. Opens a code-together pairing session on a worktree for its live worker, holding the agreed spec as v1 and round 1 drafting. Refuses SESSION_EXISTS (details.id) while another session on that worktree is not closed.",
+        "audience": "conductor",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Project name."
+            },
+            "worktree": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Worktree name (the session works there only)."
+            },
+            "worker": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id of the worker, live in that project and worktree."
+            },
+            "spec": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The spec agreed with the user (markdown): what changes, what stays, how done is checked."
+            },
+            "title": {
+              "type": "string",
+              "description": "Short title; default: the spec's first line."
+            }
+          },
+          "required": [
+            "project",
+            "worktree",
+            "worker",
+            "spec"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "object",
+              "description": "SessionSummary",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Session id (s-…)."
+                },
+                "title": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "baseBranch": {
+                  "type": "string",
+                  "description": "The branch the worktree was created from; Whole worktree diffs from its merge base with HEAD."
+                },
+                "worker": {
+                  "type": "string",
+                  "description": "The worker session id."
+                },
+                "conductor": {
+                  "type": "string",
+                  "description": "The conductor session that opened it."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "finishing",
+                    "closed"
+                  ]
+                },
+                "outcome": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "landed",
+                    "abandoned",
+                    null
+                  ]
+                },
+                "round": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "drafting",
+                        "review",
+                        "submitted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                },
+                "specVersion": {
+                  "type": "integer"
+                },
+                "turn": {
+                  "type": "string",
+                  "enum": [
+                    "worker",
+                    "human",
+                    "sending",
+                    "done"
+                  ],
+                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
+                },
+                "lastSubmission": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "round": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "delivered",
+                            "failed",
+                            "superseded"
+                          ]
+                        },
+                        "code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "round",
+                        "status",
+                        "code"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "lastActivityAt": {
+                  "type": "string"
+                },
+                "link": {
+                  "type": "string",
+                  "description": "Opens the session in code-together; give it to the user as a markdown link."
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "project",
+                "worktree",
+                "branch",
+                "baseBranch",
+                "worker",
+                "conductor",
+                "status",
+                "outcome",
+                "round",
+                "specVersion",
+                "turn",
+                "lastSubmission",
+                "createdAt",
+                "lastActivityAt",
+                "link"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "get_session",
+        "description": "A session: its summary, current spec and live views of the worktree — Round (index → working tree, untracked included), Staged (HEAD → index) and Whole worktree (merge base with the base branch → working tree, with its commits). `viewError` instead of views when the worktree cannot be read now.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            }
+          },
+          "required": [
+            "session"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "object",
+              "description": "SessionSummary",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Session id (s-…)."
+                },
+                "title": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "baseBranch": {
+                  "type": "string",
+                  "description": "The branch the worktree was created from; Whole worktree diffs from its merge base with HEAD."
+                },
+                "worker": {
+                  "type": "string",
+                  "description": "The worker session id."
+                },
+                "conductor": {
+                  "type": "string",
+                  "description": "The conductor session that opened it."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "finishing",
+                    "closed"
+                  ]
+                },
+                "outcome": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "landed",
+                    "abandoned",
+                    null
+                  ]
+                },
+                "round": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "drafting",
+                        "review",
+                        "submitted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                },
+                "specVersion": {
+                  "type": "integer"
+                },
+                "turn": {
+                  "type": "string",
+                  "enum": [
+                    "worker",
+                    "human",
+                    "sending",
+                    "done"
+                  ],
+                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
+                },
+                "lastSubmission": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "round": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "delivered",
+                            "failed",
+                            "superseded"
+                          ]
+                        },
+                        "code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "round",
+                        "status",
+                        "code"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "lastActivityAt": {
+                  "type": "string"
+                },
+                "link": {
+                  "type": "string",
+                  "description": "Opens the session in code-together; give it to the user as a markdown link."
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "project",
+                "worktree",
+                "branch",
+                "baseBranch",
+                "worker",
+                "conductor",
+                "status",
+                "outcome",
+                "round",
+                "specVersion",
+                "turn",
+                "lastSubmission",
+                "createdAt",
+                "lastActivityAt",
+                "link"
+              ],
+              "additionalProperties": false
+            },
+            "spec": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "by": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "human"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "session"
+                        },
+                        "sessionId": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "worker",
+                            "conductor"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "sessionId",
+                        "role"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "Who wrote it: the human, or an agent session in its role."
+                },
+                "at": {
+                  "type": "string"
+                },
+                "diff": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "version",
+                "text",
+                "by",
+                "at",
+                "diff"
+              ],
+              "additionalProperties": false
+            },
+            "views": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "round": {
+                      "type": "object",
+                      "properties": {
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "oldPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "description": "added, modified, deleted or renamed."
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "tooLarge": {
+                                "type": "boolean"
+                              },
+                              "additions": {
+                                "type": "integer"
+                              },
+                              "deletions": {
+                                "type": "integer"
+                              },
+                              "hunkIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "oldPath",
+                              "status",
+                              "binary",
+                              "tooLarge",
+                              "additions",
+                              "deletions",
+                              "hunkIds"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "hunks": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "files",
+                        "hunks"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "staged": {
+                      "type": "object",
+                      "properties": {
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "oldPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "description": "added, modified, deleted or renamed."
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "tooLarge": {
+                                "type": "boolean"
+                              },
+                              "additions": {
+                                "type": "integer"
+                              },
+                              "deletions": {
+                                "type": "integer"
+                              },
+                              "hunkIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "oldPath",
+                              "status",
+                              "binary",
+                              "tooLarge",
+                              "additions",
+                              "deletions",
+                              "hunkIds"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "hunks": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "files",
+                        "hunks"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "whole": {
+                      "type": "object",
+                      "properties": {
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "oldPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "description": "added, modified, deleted or renamed."
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "tooLarge": {
+                                "type": "boolean"
+                              },
+                              "additions": {
+                                "type": "integer"
+                              },
+                              "deletions": {
+                                "type": "integer"
+                              },
+                              "hunkIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "oldPath",
+                              "status",
+                              "binary",
+                              "tooLarge",
+                              "additions",
+                              "deletions",
+                              "hunkIds"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "hunks": {
+                          "type": "integer"
+                        },
+                        "commits": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "sha": {
+                                "type": "string"
+                              },
+                              "short": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "sha",
+                              "short",
+                              "subject"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "files",
+                        "hunks",
+                        "commits"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "round",
+                    "staged",
+                    "whole"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "viewError": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "session",
+            "spec",
+            "views",
+            "viewError"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "close_session",
+        "description": "Conductor only. Closes a session: `landed` after the worktree is merged, `abandoned` when the user drops it.",
+        "audience": "conductor",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "landed",
+                "abandoned"
+              ],
+              "description": "How the session ended."
+            }
+          },
+          "required": [
+            "session",
+            "outcome"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "object",
+              "description": "SessionSummary",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Session id (s-…)."
+                },
+                "title": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "baseBranch": {
+                  "type": "string",
+                  "description": "The branch the worktree was created from; Whole worktree diffs from its merge base with HEAD."
+                },
+                "worker": {
+                  "type": "string",
+                  "description": "The worker session id."
+                },
+                "conductor": {
+                  "type": "string",
+                  "description": "The conductor session that opened it."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "finishing",
+                    "closed"
+                  ]
+                },
+                "outcome": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "landed",
+                    "abandoned",
+                    null
+                  ]
+                },
+                "round": {
+                  "type": "object",
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "drafting",
+                        "review",
+                        "submitted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "n",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                },
+                "specVersion": {
+                  "type": "integer"
+                },
+                "turn": {
+                  "type": "string",
+                  "enum": [
+                    "worker",
+                    "human",
+                    "sending",
+                    "done"
+                  ],
+                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
+                },
+                "lastSubmission": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "round": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "delivered",
+                            "failed",
+                            "superseded"
+                          ]
+                        },
+                        "code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "round",
+                        "status",
+                        "code"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "lastActivityAt": {
+                  "type": "string"
+                },
+                "link": {
+                  "type": "string",
+                  "description": "Opens the session in code-together; give it to the user as a markdown link."
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "project",
+                "worktree",
+                "branch",
+                "baseBranch",
+                "worker",
+                "conductor",
+                "status",
+                "outcome",
+                "round",
+                "specVersion",
+                "turn",
+                "lastSubmission",
+                "createdAt",
+                "lastActivityAt",
+                "link"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}
