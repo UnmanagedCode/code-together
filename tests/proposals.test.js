@@ -7,6 +7,7 @@ import { getSession } from '../src/detail.js';
 import { proposalState, setVerdict, MAX_WHY_CHARS } from '../src/proposals.js';
 import * as store from '../src/core/store.js';
 import { MAX_FILE_BYTES } from '../src/core/git.js';
+import { MAX_ATTRIBUTED_LINES, readyLines } from '../src/rounds.js';
 
 let w;
 afterEach(() => { w?.cleanup(); w = null; });
@@ -148,7 +149,7 @@ test('verdicts are the human\'s, on the current round in review only; a lost pro
 test('a region file past the prefetch size cap is recorded and attributed by file, with no read of its own beside the snapshot', async () => {
   // Invariant: working-tree reads for attribution are the snapshot's bounded prefetch only: a file over MAX_FILE_BYTES
   // is never read whole (no third exec call), the read still answers, and its region follows its hunk id, reading
-  // edited (tooLarge) once the user changes that file, in the detail and in get_round's json and text.
+  // edited (byFile: tooLarge) once the user changes that file, in the detail and in get_round's json and text.
   w = await world();
   const big = Array.from({ length: Math.ceil(MAX_FILE_BYTES / 12) + 1000 }, (_, i) => `line ${String(i).padStart(6, '0')}`);
   const text = (edits) => big.map((l, i) => edits[i + 1] ?? l).join('\n') + '\n';
@@ -166,11 +167,48 @@ test('a region file past the prefetch size cap is recorded and attributed by fil
   assert.equal(got.ok, true);
   assert.equal(w.cc.state.execCalls.length - before, 2, 'the scan and the finish, nothing else');
   const { attribution } = got.proposals[0];
-  assert.deepEqual([attribution.live, attribution.regions[0].kind, attribution.regions[0].tooLarge, attribution.liveHunks.length], ['edited', 'file', true, 2]);
+  assert.deepEqual([attribution.live, attribution.regions[0].kind, attribution.regions[0].byFile, attribution.liveHunks.length], ['edited', 'file', 'tooLarge', 2]);
   assert.deepEqual(got.userChanges, []);
   const round = await ok('get_round', { session: id }, worker());
-  assert.deepEqual([round.proposals[0].state, round.proposals[0].edited, round.proposals[0].regions[0].tooLarge], ['proposed', true, true]);
-  assert.match((await mcp('get_round', { session: id }, worker(), 'text')).text, /too large to attribute by line/);
+  assert.deepEqual([round.proposals[0].state, round.proposals[0].edited, round.proposals[0].regions[0].byFile], ['proposed', true, 'tooLarge']);
+  assert.match((await mcp('get_round', { session: id }, worker(), 'text')).text, /its file is too large to compare by line/);
+});
+
+test('the line cap is per file: a file over it is attributed by file as too large, a small file beside it still by line', async () => {
+  // Invariant: MAX_ATTRIBUTED_LINES holds each region file alone: a file one line over it degrades by itself, with
+  // its own size as the reason, and a 20-line file after it in path order keeps line attribution, so the user's edit to
+  // another line there is a user change, not folded into its proposal.
+  w = await world();
+  const longText = (edits) => Array.from({ length: MAX_ATTRIBUTED_LINES + 1 }, (_, i) => edits[i + 1] ?? 'x').join('\n') + '\n';
+  const small = (edits) => lines(20).split('\n').slice(0, 20).map((l, i) => edits[i + 1] ?? l).join('\n') + '\n';
+  w.repo.commit({ 'a.txt': longText({}), 'b.txt': small({}) }, 'files');
+  w.wt.git('merge', '-q', '--ff-only', 'main');
+  const id = await openPair();
+  w.wt.write('a.txt', longText({ 10: 'ten' }));
+  w.wt.write('b.txt', small({ 5: 'five' }));
+  const h = await roundHunks(id);
+  await ok('propose', { session: id, proposals: [{ title: 'A', why: 'w', hunks: h['a.txt'] }, { title: 'B', why: 'w', hunks: h['b.txt'] }] }, worker());
+  await ok('ready_round', { session: id }, worker());
+  assert.deepEqual(store.read(id).proposals.map((p) => p.regions[0].kind), ['file', 'lines']);
+  w.wt.write('b.txt', small({ 5: 'five', 17: 'mine' }));
+  const got = await getSession(id);
+  const [a, b] = got.proposals.map((p) => p.attribution);
+  assert.deepEqual([a.live, a.regions[0].byFile], ['unchanged', 'tooLarge']);
+  assert.deepEqual([b.live, b.regions[0].kind, b.regions[0].byFile, b.liveHunks.length], ['unchanged', 'lines', null, 1]);
+  assert.deepEqual(got.userChanges.map((x) => x.file), ['b.txt']);
+});
+
+test('ready_round reads on its own a file the prefetch skipped for its byte total, so a recorded file region always means too large', async () => {
+  // Invariant: at ready_round a 'readLimit' skip is read whole (once, by the file alone) and held to the line cap; a
+  // 'tooLarge' skip is never read; read files pass through. So a `file` region recorded for a text hunk means its file
+  // was too large, and the reads show that reason truthfully.
+  const asked = [];
+  const prefetch = { 'r.txt': 'readLimit', 'long.txt': 'readLimit', 'big.txt': 'tooLarge', 'ok.txt': ['a'], 'gone.txt': null };
+  const disk = { 'r.txt': ['x', 'y'], 'long.txt': Array(MAX_ATTRIBUTED_LINES + 1).fill('x') };
+  const snap = { prefetchedLines: (f) => prefetch[f], worktreeLines: async (f) => { asked.push(f); return disk[f]; } };
+  const linesOf = await readyLines(snap, Object.keys(prefetch));
+  assert.deepEqual(Object.keys(prefetch).map((f) => { const l = linesOf(f); return Array.isArray(l) ? l.length : l; }), [2, 'tooLarge', 'tooLarge', 1, null]);
+  assert.deepEqual(asked, ['r.txt', 'long.txt']);
 });
 
 test('proposalState: the outcome, else the verdict, else proposed; the flags come from the live attribution', () => {

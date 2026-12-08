@@ -72,6 +72,21 @@ test('a snapshot is two exec calls; prefetched working-tree files are read in th
   assert.equal(w.cc.state.execCalls.length, 2, 'the prefetched file is served without a call');
 });
 
+test('a prefetch skip says why: the file\'s own size, or the byte total spent on the files before it', async () => {
+  // Invariant: a path the prefetch did not read answers its true reason: 'tooLarge' when it is over the per-file size
+  // cap (with nothing read before it, no measuring call; after a read, one `sizes` call), 'readLimit' when it fits the
+  // cap but the prefetch's byte total was spent on the files before it.
+  w = await world();
+  const text = (n) => `${'y'.repeat(n - 1)}\n`;
+  w.repo.commit({ 'big0.txt': text(450), 'f1.txt': text(380), 'f2.txt': text(380), 'f3.txt': text(380), 'big4.txt': text(450) }, 'files');
+  w.wt.git('merge', '-q', '--ff-only', 'main');
+  w.cc.state.execCalls = [];
+  const order = ['big0.txt', 'f1.txt', 'f2.txt', 'f3.txt', 'big4.txt'];
+  const snap = await buildSessionSnapshot(localPlace(w.wt.dir), 'main', order, { maxFileBytes: 400, maxDiffBytes: 3000 });
+  assert.deepEqual(order.map((p) => { const got = snap.prefetchedLines(p); return Array.isArray(got) ? got.length : got; }), ['tooLarge', 1, 1, 'readLimit', 'tooLarge']);
+  assert.equal(w.cc.state.execCalls.length, 3, 'scan, finish, and one sizes call for the skips after a read');
+});
+
 test('each view reads each side from the right place: index, HEAD and merge-base blobs, the working tree', async () => {
   // Invariant: Round old = index, new = working tree; Staged old = HEAD, new = index; Whole old = merge base, new = working tree.
   w = await world();

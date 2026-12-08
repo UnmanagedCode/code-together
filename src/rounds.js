@@ -25,20 +25,37 @@ export function regionFiles(session) {
   return unique(roundProposals(session, round.n).flatMap((p) => p.regions.filter((r) => r.kind === 'lines').map((r) => r.file)));
 }
 
-/** How many working-tree lines, over all of a read's region files, are attributed line by line. */
+/** How many working-tree lines a region file may have to be attributed line by line; each file is held to it alone. */
 export const MAX_ATTRIBUTED_LINES = 250_000;
 
 /**
- * Lines of the region `files` as the snapshot prefetched them (`prefetchedLines`; nothing is read past it): a file over
- * the prefetch caps, or past MAX_ATTRIBUTED_LINES in path order, answers undefined (not read: attributed by file).
+ * Lines of the region `files` as the snapshot prefetched them (`prefetchedLines`; nothing is read past it), or why not:
+ * 'tooLarge' for a file over the prefetch's per-file size cap or over MAX_ATTRIBUTED_LINES, 'readLimit' for one past the
+ * prefetch's byte total (the read's only limit over all its files).
  */
 function regionLines(snap, files) {
   const read = new Map();
-  let total = 0;
-  for (const f of [...files].sort()) {
+  for (const f of files) {
     const lines = snap.prefetchedLines(f);
-    total += lines?.length ?? 0;
-    read.set(f, total > MAX_ATTRIBUTED_LINES ? undefined : lines);
+    read.set(f, Array.isArray(lines) && lines.length > MAX_ATTRIBUTED_LINES ? 'tooLarge' : lines);
+  }
+  return (f) => read.get(f);
+}
+
+/**
+ * `regionLines` for `ready_round`, which runs once: a file past the prefetch's byte total is read on its own, so a
+ * `file` region it records for a text hunk always means its file was too large.
+ */
+export async function readyLines(snap, files) {
+  const prefetched = regionLines(snap, files);
+  const read = new Map();
+  for (const f of files) {
+    let lines = prefetched(f);
+    if (lines === 'readLimit') {
+      lines = await snap.worktreeLines(f);
+      if (lines && lines.length > MAX_ATTRIBUTED_LINES) lines = 'tooLarge';
+    }
+    read.set(f, lines);
   }
   return (f) => read.get(f);
 }
@@ -82,7 +99,7 @@ export const readyRound = (id, caller) => attempt(() => inSession(id, async (ses
   if (unproposed.length) {
     return { ...refuse('UNPROPOSED_HUNKS', `${unproposed.length} live hunks are in no proposal: propose or revert them`), hunks: unproposed.map(hunkRef) };
   }
-  const linesOf = regionLines(snap, draftFiles(session));
+  const linesOf = await readyLines(snap, draftFiles(session));
   for (const p of proposals) {
     p.hunks = p.hunks.map((h) => live.get(h.id));
     p.regions = regionsOf(p.hunks, linesOf, round.n);

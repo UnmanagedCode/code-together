@@ -62,7 +62,7 @@ export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id,
       return {
         id: p.id, title: p.title, why: p.why, specRef: p.specRef, state, edited, lost, entangledWith: att?.entangledWith ?? [],
         hunks: p.hunks.map(({ id: hid, file, kind, header }) => ({ id: hid, file, header: kind === 'text' ? header : null })),
-        regions: (att?.regions ?? []).map(({ file, startLine, endLine, tooLarge, live: where, edit }) => ({ file, startLine, endLine, tooLarge, live: where, edit })),
+        regions: (att?.regions ?? []).map(({ file, startLine, endLine, byFile, live: where, edit }) => ({ file, startLine, endLine, byFile, live: where, edit })),
       };
     }),
     userChanges: (live?.userChanges ?? []).map(hunkText),

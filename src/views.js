@@ -103,6 +103,18 @@ export async function buildSessionSnapshot(place, base, prefetch = [], given = {
   const untracked = [...parseDiff(text), ...extra];
   const restaged = new Set(restage);
   const prefetched = new Map(reads.map((p, i) => [p, done.prefetch[i]]));
+  // Why the prefetch skipped a path: its own size ('tooLarge'), or its byte total over the reads ('readLimit'). With
+  // nothing read before a skipped path only its size (or a failed read) can explain it; after a read, it is measured.
+  const skipped = new Map();
+  const measure = [];
+  let readBefore = false;
+  reads.forEach((p, i) => {
+    const got = done.prefetch[i];
+    if (got === 'lazy') { if (readBefore) measure.push(p); else skipped.set(p, 'tooLarge'); }
+    else if (got?.content) readBefore = true;
+  });
+  const measured = measure.length ? await git.sizes(place, measure) : [];
+  measure.forEach((p, i) => skipped.set(p, (measured[i] ?? Infinity) > limits.maxFileBytes ? 'tooLarge' : 'readLimit'));
   const views = {
     round: view([...parseDiff(scan.unstaged), ...untracked]),
     staged: view(parseDiff(scan.staged)),
@@ -115,10 +127,14 @@ export async function buildSessionSnapshot(place, base, prefetch = [], given = {
     const content = got !== undefined && got !== 'lazy' ? got?.content ?? null : await git.readWorktreeFile(place, rel);
     return content === null ? null : git.splitLines(content);
   }
-  /** Working-tree lines of `rel` as prefetched: null when absent, undefined when not read (not asked for, or past the prefetch caps). */
+  /**
+   * Working-tree lines of `rel` as prefetched: null when absent, undefined when not asked for; past the prefetch caps,
+   * why: 'tooLarge' (over the per-file size cap) or 'readLimit' (over the prefetch's byte total).
+   */
   function prefetchedLines(rel) {
     const got = prefetched.get(rel);
-    if (got === undefined || got === 'lazy') return undefined;
+    if (got === undefined) return undefined;
+    if (got === 'lazy') return skipped.get(rel);
     return got === null ? null : git.splitLines(got.content);
   }
   return {

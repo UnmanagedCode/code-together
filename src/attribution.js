@@ -5,7 +5,7 @@ import { lineDiff, lineDiffCells, MAX_LCS_CELLS } from './lineDiff.js';
 // to the working tree is the user's; `ready_round` records, per proposal hunk, the working-tree lines it covers (its
 // region), and every read finds those regions again and attributes the live Round hunks to them. Pure: the caller
 // passes the working-tree lines. Finding regions is linear in a file's lines (no window is hashed per offset), so it
-// stays cheap on every poll; the caller bounds which files are read at all.
+// stays cheap on every poll; each file spends its own budget, and the caller bounds which files are read at all.
 
 /** How many lines a region found by its context alone may hold beyond four times its recorded length. */
 export const MAX_REGION_GROWTH = 40;
@@ -14,8 +14,14 @@ export const MAX_REGION_GROWTH = 40;
 export const withFile = (f, h) => ({ file: f.path, fileStatus: f.status, ...h });
 
 /**
+ * Why a file's regions are attributed by file rather than by line (a region's `byFile`): `tooLarge`, the file itself is
+ * past a per-file limit (bytes, lines or locating steps); `readLimit`, the read's total over its region files was spent.
+ */
+export const BY_FILE = ['tooLarge', 'readLimit'];
+
+/**
  * The regions of a proposal's hunks, as `ready_round` records them from the working tree (`linesOf(path)`: the file's
- * lines; null when it is absent, undefined when it was not read). A text hunk covers its new-side lines, context
+ * lines; null when it is absent, a BY_FILE reason when it was not read). A text hunk covers its new-side lines, context
  * included (a pure deletion with no context: the zero-width place after line `newStart`); a file-level hunk, or a hunk
  * whose file is absent (a deletion) or was not read, is a `file` region that follows the hunk id.
  */
@@ -34,12 +40,12 @@ const trimEnd = (l) => l.replace(/[ \t\r]+$/, ''); // linesHash's normalisation,
 const B1 = 0x01000193;
 const B2 = 0x5bd1e995;
 
-/** The locating work one read may spend, in steps (about one memoised lookup each); past it a file is attributed by file. */
+/** The locating work one file may spend per read, in steps (about one memoised lookup each); past it the file is attributed by file. */
 export const MAX_LOCATE_STEPS = 4_000_000;
 const SHA_STEPS = 16; // a context block's linesHash
 const CELLS_PER_STEP = 8; // lineDiff DP cells
 
-/** A read's locating budget: `used` steps of `limit` (`attribute` makes one per call unless given one). */
+/** A file's locating budget: `used` steps of `limit` (`attribute` makes one per file unless given `budgetFor`). */
 export const locateBudget = (limit = MAX_LOCATE_STEPS) => ({ limit, used: 0 });
 class OverBudget extends Error {}
 function spend(budget, n) {
@@ -196,7 +202,9 @@ function leadingAdded(old, now, budget) {
  *   free one with both its context blocks beside it, else the nearest free one; two as near on either side: none.
  *   Regions take theirs best first (full context, then nearer); two equally good over the same lines: neither.
  *   A match that is not the region's recorded place, or lacks its context, loses to a strictly nearer placement by
- *   context (below): a copy elsewhere does not draw a region off its own, edited, lines.
+ *   context (below) that holds about the recorded length (`aboutAsLong`): a copy elsewhere does not draw a region off
+ *   its own, edited, lines, while a block moved away (its context now closed up, or far shorter or longer) is found
+ *   where it went.
  * - `edited`: else the lines between its context blocks, at most 4·len + MAX_REGION_GROWTH of them, none included and
  *   none placed already. Before-blocks are looked for outward from the recorded place; the first with an after-block
  *   ends there, at the after-block leaving a gap nearest the recorded length (two equally near: no end). Two as near
@@ -204,6 +212,9 @@ function leadingAdded(old, now, budget) {
  *   is open: the region starts (ends) at the file's edge, then gives up the lines before (after) its recorded first
  *   (last) line, when that line is still there (`leadingAdded`); when the user changed or deleted that line itself, the
  *   lines next to it stay in.
+ * - A region open on both sides held the whole file: it is the whole file now (no exact phase, no trimming, no length
+ *   bound), `unchanged` only while the file is its recorded lines. A file one hunk covers can't be split, so any line the
+ *   user adds there shows in the region's edit.
  * - `lost`: neither.
  */
 export function locateRegions(anchors, lines, budget = locateBudget()) {
@@ -222,6 +233,7 @@ export function locateRegions(anchors, lines, budget = locateBudget()) {
     const after = Math.min(CONTEXT_LINES, N - i - L);
     return idx.blockIs(i - before, before, a.ctxBefore) && idx.blockIs(i + L, after, a.ctxAfter);
   };
+  const wholeFile = (r) => anchors[r].ctxBefore.n === 0 && anchors[r].ctxAfter.n === 0;
   const verify = (r, i) => {
     spend(budget, Math.ceil(wants[r].length / 8));
     return wants[r].every((l, k) => idx.norm[i + k] === l);
@@ -230,7 +242,7 @@ export function locateRegions(anchors, lines, budget = locateBudget()) {
   // Region r's exact match among the free ones: {i, e, dist, full}, null, or {tie: true}.
   function exactFor(r) {
     const L = wants[r].length;
-    if (!L) return null;
+    if (!L || wholeFile(r)) return null;
     const ps = windowsOf(r);
     const p0 = anchors[r].startLine - 1;
     let right = lowerBound(ps, p0);
@@ -261,9 +273,10 @@ export function locateRegions(anchors, lines, budget = locateBudget()) {
     const a = anchors[r];
     const len = a.lines.length;
     const { ctxBefore: cb, ctxAfter: ca } = a;
+    const whole = wholeFile(r);
     const most = 4 * len + MAX_REGION_GROWTH;
     const endFor = (s) => {
-      if (ca.n === 0) return N - s <= most ? N : null;
+      if (ca.n === 0) return whole || N - s <= most ? N : null;
       const hi = Math.min(N - ca.n, s + most);
       const t = s + len;
       for (let d = Math.max(0, t - hi); t - d >= s || t + d <= hi; d++) {
@@ -294,8 +307,8 @@ export function locateRegions(anchors, lines, budget = locateBudget()) {
     }
     if (!found) return { live: 'lost' };
     let { s, e } = found;
-    if (cb.n === 0) s += leadingAdded(wants[r], idx.norm.slice(s, e), budget);
-    if (ca.n === 0) e -= leadingAdded([...wants[r]].reverse(), idx.norm.slice(s, e).reverse(), budget);
+    if (cb.n === 0 && !whole) s += leadingAdded(wants[r], idx.norm.slice(s, e), budget);
+    if (ca.n === 0 && !whole) e -= leadingAdded([...wants[r]].reverse(), idx.norm.slice(s, e).reverse(), budget);
     const same = e - s === len && wants[r].every((l, k) => idx.norm[s + k] === l);
     return { live: same ? 'unchanged' : 'edited', s, e, dist: Math.abs(s - (a.startLine - 1)) };
   }
@@ -325,7 +338,7 @@ export function locateRegions(anchors, lines, budget = locateBudget()) {
     if (!c || c.tie) continue;
     if (c.dist > 0 || !c.full) {
       const ctx = byContext(r);
-      if (ctx.live !== 'lost' && ctx.dist < c.dist) { settle(r, ctx.live, ctx.s, ctx.e); continue; }
+      if (ctx.live !== 'lost' && ctx.dist < c.dist && aboutAsLong(ctx.e - ctx.s, wants[r].length)) { settle(r, ctx.live, ctx.s, ctx.e); continue; }
     }
     settle(r, 'unchanged', c.i, c.e);
   }
@@ -337,6 +350,10 @@ export function locateRegions(anchors, lines, budget = locateBudget()) {
   });
   return out;
 }
+
+// Whether a context placement of `gap` lines reads as the region edited in place (`len` its recorded lines): not emptied,
+// and within half the recorded length of it.
+const aboutAsLong = (gap, len) => gap > 0 && Math.abs(gap - len) <= len / 2;
 
 // Proposed → yours rows of an edited region, numbered as file lines: the proposed side as the worker left it, yours as now.
 function editRows(anchor, lines, at, budget) {
@@ -368,21 +385,22 @@ export function changedLines(h) {
 // A changed place inside a located region: an addition on one of its lines; a deletion there or just past its end.
 const inside = (c, r) => c.at >= r.startLine && c.at <= r.endLine + (c.del ? 1 : 0);
 
-const fileRegion = (r, live, tooLarge) => ({ hunkId: r.hunkId, file: r.file, kind: 'file', tooLarge, live, startLine: null, endLine: null, edit: null });
+const fileRegion = (r, live, byFile) => ({ hunkId: r.hunkId, file: r.file, kind: 'file', byFile, live, startLine: null, endLine: null, edit: null });
 
 /**
  * Attributes a round under review. `files`: the live Round view; `proposals`: the round's, each `{id, hunks, regions}`;
- * `linesOf(path)`: working-tree lines of a file holding a `lines` region (null when absent, undefined when the caller
- * did not read it); `budget`: the read's locating budget (`locateBudget`). Returns
- * `{proposals: {[id]: {live, regions, liveHunks, entangledWith}}, userChanges}`:
- * - each region `{hunkId, file, kind, tooLarge, live, startLine, endLine, edit}`, `edit` the proposed → yours rows of
+ * `linesOf(path)`: working-tree lines of a file holding a `lines` region (null when absent, a BY_FILE reason when the
+ * caller did not read it); `budgetFor(path)`: that file's locating budget (default `locateBudget()`, one per file, so
+ * no file spends another's). Returns `{proposals: {[id]: {live, regions, liveHunks, entangledWith}}, userChanges}`:
+ * - each region `{hunkId, file, kind, byFile, live, startLine, endLine, edit}`, `edit` the proposed → yours rows of
  *   an edited `lines` region (else null), numbered as file lines (proposed: as readied; yours: now). A file's `lines`
  *   regions are found together (`locateRegions`).
  * - a `file` region (a file-level or deleted file's hunk) is unchanged while the view still has its hunk id, edited
  *   while its file is in the view with other hunks, else lost;
- * - a `lines` region whose file was not read, or whose locating would pass the budget, and a `file` region recorded for
- *   a text hunk (its file was not read at ready_round), is shown as a `file` region with `tooLarge`: lost when its file left the view, unchanged while its own hunk is live and every live hunk of its
- *   file is a frozen proposal hunk, else edited (the user changed that file);
+ * - a `lines` region whose file was not read (`byFile`: the reason), or whose locating would pass its file's budget
+ *   (`tooLarge`), and a `file` region recorded for a text hunk (its file was too large to read at ready_round:
+ *   `tooLarge`), is shown as a `file` region: lost when its file left the view, unchanged while its own hunk is live
+ *   and every live hunk of its file is a frozen proposal hunk, else edited (the user changed that file);
  * - a proposal is lost if any region is, else edited if any is, else unchanged;
  * - a live hunk belongs to every located `lines` region one of its changed lines falls in. In none: to the proposal
  *   whose frozen hunk has its id, else to every found `file` region of its file. Hunk ids number identical changes by
@@ -390,43 +408,45 @@ const fileRegion = (r, live, tooLarge) => ({ hunkId: r.hunkId, file: r.file, kin
  *   more proposals entangles them (`entangledWith`); one that belongs to none is a user change (new untracked files
  *   included).
  */
-export function attribute({ files, proposals, linesOf, budget = locateBudget() }) {
+export function attribute({ files, proposals, linesOf, budgetFor = () => locateBudget() }) {
   const frozen = new Map(proposals.flatMap((p) => p.hunks.map((h) => [h.id, p.id])));
   const viewOf = (path) => files.find((x) => x.path === path);
-  const coarse = (r) => {
+  const coarse = (r, why) => {
     const f = viewOf(r.file);
-    if (!f) return fileRegion(r, 'lost', true);
+    if (!f) return fileRegion(r, 'lost', why);
     const ids = f.hunks.map((h) => h.id);
-    return fileRegion(r, ids.includes(r.hunkId) && ids.every((id) => frozen.has(id)) ? 'unchanged' : 'edited', true);
+    return fileRegion(r, ids.includes(r.hunkId) && ids.every((id) => frozen.has(id)) ? 'unchanged' : 'edited', why);
   };
   const found = new Map(); // region → its live form
   const byPath = new Map();
   for (const p of proposals) {
     for (const r of p.regions) {
-      // A text hunk of a file still there got a `file` region only because its file was not read at ready_round.
+      // A text hunk of a file still there got a `file` region only because its file was too large to read at ready_round.
       const h = r.kind === 'file' && p.hunks.find((x) => x.id === r.hunkId);
-      if (h && h.kind === 'text' && h.fileStatus !== 'deleted') found.set(r, coarse(r));
+      if (h && h.kind === 'text' && h.fileStatus !== 'deleted') found.set(r, coarse(r, 'tooLarge'));
       else if (r.kind === 'file') {
         const f = viewOf(r.file);
-        found.set(r, fileRegion(r, !f ? 'lost' : f.hunks.some((h) => h.id === r.fileHunkId) ? 'unchanged' : 'edited', false));
+        found.set(r, fileRegion(r, !f ? 'lost' : f.hunks.some((h) => h.id === r.fileHunkId) ? 'unchanged' : 'edited', null));
       } else if (byPath.has(r.file)) byPath.get(r.file).push(r);
       else byPath.set(r.file, [r]);
     }
   }
   for (const [path, regions] of byPath) {
     const lines = linesOf(path);
-    if (lines === undefined) { for (const r of regions) found.set(r, coarse(r)); continue; }
-    if (lines === null) { for (const r of regions) found.set(r, { ...fileRegion(r, 'lost', false), kind: 'lines' }); continue; }
+    if (BY_FILE.includes(lines)) { for (const r of regions) found.set(r, coarse(r, lines)); continue; }
+    if (lines === null) { for (const r of regions) found.set(r, { ...fileRegion(r, 'lost', null), kind: 'lines' }); continue; }
+    if (!Array.isArray(lines)) throw new Error(`linesOf(${path}) answered ${lines}: lines, null or a BY_FILE reason`);
+    const budget = budgetFor(path);
     try {
       const at = locateRegions(regions.map((r) => r.anchor), lines, budget);
       const placed = regions.map((r, k) => ({
-        hunkId: r.hunkId, file: r.file, kind: 'lines', tooLarge: false, live: at[k].live, startLine: at[k].startLine ?? null, endLine: at[k].endLine ?? null,
+        hunkId: r.hunkId, file: r.file, kind: 'lines', byFile: null, live: at[k].live, startLine: at[k].startLine ?? null, endLine: at[k].endLine ?? null,
         edit: at[k].live === 'edited' ? editRows(r.anchor, lines, at[k], budget) : null,
       }));
       regions.forEach((r, k) => found.set(r, placed[k]));
     } catch (e) {
       if (!(e instanceof OverBudget)) throw e;
-      for (const r of regions) found.set(r, coarse(r));
+      for (const r of regions) found.set(r, coarse(r, 'tooLarge'));
     }
   }
   const located = proposals.map((p) => ({ p, regions: p.regions.map((r) => found.get(r)) }));

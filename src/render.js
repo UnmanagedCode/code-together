@@ -57,6 +57,9 @@ const place = (r) => (r.startLine === null ? clean(r.file) : r.endLine < r.start
 const hunkBlock = (h) => [`  ${clean(h.id)} ${clean(h.file)}${h.header ? ` ${clean(h.header)}` : ' (file-level change)'}`, ...h.lines.map((l) => `    ${l}`)];
 
 /** `get_round`: the round, its spec diff, each proposal with where its regions are now, then the hunks outside them. */
+// Why a region is attributed by file, by its `byFile`.
+const BY_FILE_TEXT = { tooLarge: 'its file is too large to compare by line', readLimit: 'the round\'s files are too large to read together' };
+
 export function renderRound(res) {
   const r = res.round;
   const out = [`round ${r.n} ${r.state} · spec v${res.spec.version}`];
@@ -68,7 +71,7 @@ export function renderRound(res) {
     out.push(`    why: ${p.why}`);
     if (p.entangledWith.length) out.push(`    one of the user's edits joins it to ${p.entangledWith.map(clean).join(', ')}`);
     for (const g of p.regions) {
-      out.push(`    ${place(g)} · ${g.live}${g.tooLarge ? ' (too large to attribute by line: the whole file is this proposal\'s)' : ''}`);
+      out.push(`    ${place(g)} · ${g.live}${g.byFile ? ` (${BY_FILE_TEXT[g.byFile]}: attributed by file, the whole file is this proposal's)` : ''}`);
       if (g.edit) out.push('      proposed → yours:', ...rows(g.edit));
     }
   }

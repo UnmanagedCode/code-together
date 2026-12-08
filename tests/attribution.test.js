@@ -89,12 +89,14 @@ test('a region the user emptied is edited (a gap of none) and keeps the hunk tha
 });
 
 test('an added file the user edited stays attributed to its proposal', () => {
+  // Invariant: an added file's region held the whole file, so it is the whole file now: every line the user changed
+  // or appended there (all in the one hunk approval would stage) shows in its proposed → yours rows.
   const draft = lines(5, 'n');
   const r = round({ 'n.js': { base: null, draft, now: `${edit(draft, { 3: 'N3' })}n6\n` } }, [[['n.js', 0]]]);
   const { p1 } = r.result.proposals;
   assert.equal(p1.live, 'edited');
-  assert.deepEqual([p1.regions[0].startLine, p1.regions[0].endLine], [1, 5], 'the line appended past its end is not the region\'s');
-  assert.deepEqual(changedRows(p1.regions[0]), ['del n3', 'add N3']);
+  assert.deepEqual([p1.regions[0].startLine, p1.regions[0].endLine], [1, 6]);
+  assert.deepEqual(changedRows(p1.regions[0]), ['del n3', 'add N3', 'add n6']);
   assert.equal(p1.liveHunks.length, 1);
   assert.deepEqual(r.result.userChanges, []);
 });
@@ -209,21 +211,21 @@ test('of two identical blocks changed alike, the user\'s edit to the second is t
 });
 
 test('a region file the snapshot did not read is attributed by file: recorded so at ready_round, followed by hunk id after', () => {
-  // Invariant: a file past the read caps (linesOf answers undefined) degrades to file-level attribution instead of
+  // Invariant: a file past the read caps (linesOf answers a reason) degrades to file-level attribution instead of
   // failing the read: a region recorded without its lines follows its hunk id; a `lines` region whose file is no longer
-  // read is marked `tooLarge`, holds every other hunk of its file, is unchanged only while its file's live hunks are
+  // read carries that reason (`byFile`), holds every other hunk of its file, is unchanged only while its file's live hunks are
   // all frozen proposal hunks with its own among them, edited otherwise, and lost when its file left the view.
   const r = round({ 'a.js': { ...two['a.js'], now: edit(two['a.js'].draft, { 20: 'twenty' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
-  assert.deepEqual(regionsOf(r.proposals[0].hunks, () => undefined, 1).map((x) => x.kind), ['file']);
-  const got = attribute({ files: r.live, proposals: r.proposals, linesOf: () => undefined });
+  assert.deepEqual(regionsOf(r.proposals[0].hunks, () => 'tooLarge', 1).map((x) => x.kind), ['file']);
+  const got = attribute({ files: r.live, proposals: r.proposals, linesOf: () => 'tooLarge' });
   const { p1 } = got.proposals;
-  assert.deepEqual([p1.live, p1.regions[0].kind, p1.regions[0].tooLarge, p1.regions[0].startLine, p1.entangledWith], ['edited', 'file', true, null, ['p2']]);
+  assert.deepEqual([p1.live, p1.regions[0].kind, p1.regions[0].byFile, p1.regions[0].startLine, p1.entangledWith], ['edited', 'file', 'tooLarge', null, ['p2']]);
   assert.deepEqual(got.userChanges, []);
   const same = round({ 'a.js': { ...two['a.js'], now: two['a.js'].draft } }, [[['a.js', 0]], [['a.js', 1]]]);
-  assert.deepEqual(['p1', 'p2'].map((id) => attribute({ files: same.live, proposals: same.proposals, linesOf: () => undefined }).proposals[id].live), ['unchanged', 'unchanged']);
+  assert.deepEqual(['p1', 'p2'].map((id) => attribute({ files: same.live, proposals: same.proposals, linesOf: () => 'tooLarge' }).proposals[id].live), ['unchanged', 'unchanged']);
   const inside = round({ 'a.js': { ...two['a.js'], now: edit(two['a.js'].draft, { 10: 'TEN' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
-  assert.equal(attribute({ files: inside.live, proposals: inside.proposals, linesOf: () => undefined }).proposals.p1.live, 'edited');
-  assert.equal(attribute({ files: [], proposals: inside.proposals, linesOf: () => undefined }).proposals.p1.live, 'lost');
+  assert.equal(attribute({ files: inside.live, proposals: inside.proposals, linesOf: () => 'tooLarge' }).proposals.p1.live, 'edited');
+  assert.equal(attribute({ files: [], proposals: inside.proposals, linesOf: () => 'tooLarge' }).proposals.p1.live, 'lost');
 });
 
 test('a single proposal in a file too large to read reads edited once the user changes anything in that file', () => {
@@ -231,18 +233,64 @@ test('a single proposal in a file too large to read reads edited once the user c
   // frozen proposal hunk makes it edited (its card then asks before a reject and says the edit is not shown by line).
   const one = { 'a.js': { base: A40, draft: edit(A40, { 10: 'ten' }) } };
   const r = round({ 'a.js': { ...one['a.js'], now: edit(one['a.js'].draft, { 30: 'mine' }) } }, [[['a.js', 0]]]);
-  const { p1 } = attribute({ files: r.live, proposals: r.proposals, linesOf: () => undefined }).proposals;
-  assert.deepEqual([p1.live, p1.regions[0].tooLarge, p1.regions[0].edit, p1.liveHunks.length], ['edited', true, null, 2]);
+  const { p1 } = attribute({ files: r.live, proposals: r.proposals, linesOf: () => 'tooLarge' }).proposals;
+  assert.deepEqual([p1.live, p1.regions[0].byFile, p1.regions[0].edit, p1.liveHunks.length], ['edited', 'tooLarge', null, 2]);
 });
 
 test('past its locating budget a file is attributed by file instead of failing the read', () => {
-  // Invariant: the per-read locating budget bounds the work; a file that would exceed it degrades to file-level
-  // attribution (`tooLarge`, by the file-level rules), and the read still answers.
+  // Invariant: a file's locating budget bounds the work; a file that would exceed it degrades to file-level attribution
+  // (`byFile: tooLarge`, by the file-level rules), and the read still answers.
   const r = round({ 'a.js': { ...two['a.js'], now: edit(two['a.js'].draft, { 10: 'TEN' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
-  const got = attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budget: locateBudget(1) });
-  assert.deepEqual(['p1', 'p2'].map((id) => [got.proposals[id].live, got.proposals[id].regions[0].tooLarge, got.proposals[id].entangledWith]), [['edited', true, ['p2']], ['edited', true, ['p1']]]);
+  const got = attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budgetFor: () => locateBudget(1) });
+  assert.deepEqual(['p1', 'p2'].map((id) => [got.proposals[id].live, got.proposals[id].regions[0].byFile, got.proposals[id].entangledWith]), [['edited', 'tooLarge', ['p2']], ['edited', 'tooLarge', ['p1']]]);
   const same = round({ 'a.js': { ...two['a.js'], now: two['a.js'].draft } }, [[['a.js', 0]], [['a.js', 1]]]);
-  assert.equal(attribute({ files: same.live, proposals: same.proposals, linesOf: same.linesOf, budget: locateBudget() }).proposals.p1.regions[0].tooLarge, false);
+  assert.equal(attribute({ files: same.live, proposals: same.proposals, linesOf: same.linesOf }).proposals.p1.regions[0].byFile, null);
+});
+
+test('one file past its own locating budget or read limit leaves the other files of the read attributed by line', () => {
+  // Invariant: budgets are per file: a file that spends past its own budget, or is not read, degrades alone, with its
+  // own reason; a small file beside it keeps line attribution, so the user's edit elsewhere in it stays a user change.
+  const files = {
+    'a.txt': { base: A40, draft: edit(A40, { 10: 'ten', 30: 'thirty' }) },
+    'b.txt': { base: lines(20), draft: edit(lines(20), { 5: 'five' }) },
+  };
+  files['b.txt'].now = edit(files['b.txt'].draft, { 17: 'mine' });
+  files['a.txt'].now = files['a.txt'].draft;
+  const r = round(files, [[['a.txt', 0], ['a.txt', 1]], [['b.txt', 0]]]);
+  for (const [why, opts] of [['tooLarge', { budgetFor: (path) => locateBudget(path === 'a.txt' ? 1 : undefined) }], ['readLimit', { linesOf: (path) => (path === 'a.txt' ? 'readLimit' : r.linesOf(path)) }]]) {
+    const got = attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, ...opts });
+    const { p1, p2 } = got.proposals;
+    assert.deepEqual(p1.regions.map((x) => [x.kind, x.byFile]), [['file', why], ['file', why]], why);
+    assert.deepEqual([p2.live, p2.regions[0].kind, p2.regions[0].byFile, p2.regions[0].startLine, p2.regions[0].endLine], ['unchanged', 'lines', null, 2, 8], why);
+    assert.deepEqual(got.userChanges.map((h) => [h.file, h.lines.filter((l) => l.t === 'add').map((l) => l.text)]), [['b.txt', ['mine']]], why);
+  }
+});
+
+test('a block moved away whole, its context closing up behind it, is found unchanged where it went', () => {
+  // Invariant: a context placement overrides an exact match only when it holds about the recorded length: context
+  // closed up behind a cut block (an empty gap) does not read as the region emptied; the pasted block is the region,
+  // unchanged, and its hunk the proposal's.
+  const draft = splitLines(edit(A40, { 10: 'ten' }));
+  const block = draft.slice(6, 13);
+  const rest = [...draft.slice(0, 6), ...draft.slice(13)];
+  const now = [...rest.slice(0, 25), ...block, ...rest.slice(25)].join('\n') + '\n';
+  const r = round({ 'a.js': { base: A40, draft: draft.join('\n') + '\n', now } }, [[['a.js', 0]]]);
+  const { p1 } = r.result.proposals;
+  assert.deepEqual([p1.live, p1.regions[0].startLine, p1.regions[0].endLine], ['unchanged', 26, 32]);
+  assert.ok(p1.liveHunks.some((h) => h.lines.some((l) => l.t === 'add' && l.text === 'ten')), 'the pasted block is the proposal\'s');
+  assert.ok(r.result.userChanges.every((h) => h.lines.every((l) => l.t !== 'add')), 'only the cut is a user change');
+});
+
+test('a region that held the whole file is the whole file: a line added among repeats shows in its edit', () => {
+  // Invariant: a region open on both sides is compared with the whole file, so a line the user adds to a file one hunk
+  // covers is never hidden behind an unchanged region elsewhere in it (approving would stage it unseen).
+  const r = round({ 'a.txt': { base: null, draft: 'x\nx\nx\n', now: 'x\ny\nx\nx\nx\nx\n' } }, [[['a.txt', 0]]]);
+  const { p1 } = r.result.proposals;
+  assert.deepEqual([p1.live, p1.regions[0].startLine, p1.regions[0].endLine], ['edited', 1, 6]);
+  assert.ok(changedRows(p1.regions[0]).includes('add y'));
+  assert.deepEqual([p1.liveHunks.length, r.result.userChanges.length], [1, 0]);
+  const same = round({ 'a.txt': { base: null, draft: 'x\nx\nx\n', now: 'x\nx\nx\n' } }, [[['a.txt', 0]]]);
+  assert.deepEqual([same.result.proposals.p1.live, same.result.proposals.p1.regions[0].startLine, same.result.proposals.p1.regions[0].endLine], ['unchanged', 1, 3]);
 });
 
 test('a line prepended identical to the region\'s first line stays out of a region open at the file\'s start', () => {
@@ -300,9 +348,9 @@ test('locating stays linear on a file of one repeated line with a long region', 
   for (const [now, live] of [[draft, 'unchanged'], [edit(draft, { 95_000: 'mine' }), 'edited']]) {
     const r = round({ 'a.js': { base, draft, now } }, [[['a.js', 0]]]);
     const budget = locateBudget();
-    const [got, ms] = timed(() => attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budget }));
+    const [got, ms] = timed(() => attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budgetFor: () => budget }));
     const { p1 } = got.proposals;
-    assert.deepEqual([p1.live, p1.regions[0].tooLarge, p1.regions[0].startLine, p1.regions[0].endLine], [live, false, 89_997, 100_002]);
+    assert.deepEqual([p1.live, p1.regions[0].byFile, p1.regions[0].startLine, p1.regions[0].endLine], [live, null, 89_997, 100_002]);
     assert.ok(budget.used < 4 * n, `steps ${budget.used}`);
     assert.ok(ms < 2000, `${ms} ms`);
   }
@@ -318,8 +366,8 @@ test('many identical regions (a bulk edit) are each found at their own place in 
   const draft = record(true).repeat(R);
   const r = round({ 'a.js': { base, draft, now: edit(draft, { [2500 * 10 + 5]: 'MINE' }) } }, Array.from({ length: R }, (_, k) => [['a.js', k]]));
   const budget = locateBudget();
-  const [got, ms] = timed(() => attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budget }));
-  const states = Object.entries(got.proposals).filter(([, p]) => p.live !== 'unchanged' || p.liveHunks.length !== 1 || p.regions[0].tooLarge);
+  const [got, ms] = timed(() => attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budgetFor: () => budget }));
+  const states = Object.entries(got.proposals).filter(([, p]) => p.live !== 'unchanged' || p.liveHunks.length !== 1 || p.regions[0].byFile !== null);
   assert.deepEqual(states.map(([id, p]) => [id, p.live]), [['p2501', 'edited']]);
   assert.deepEqual([got.proposals.p2501.regions[0].startLine, got.proposals.p2501.liveHunks.length], [25_001, 1]);
   assert.deepEqual(got.userChanges, []);
@@ -337,10 +385,10 @@ test('regions of many distinct lengths cost no pass over the file each', () => {
   const draft = d.join('\n') + '\n';
   const r = round({ 'a.js': { base: base.join('\n') + '\n', draft, now: edit(draft, { [1000 + 199 * 1400 + 50]: 'mine' }) } }, Array.from({ length: 200 }, (_, k) => [['a.js', k]]));
   const budget = locateBudget();
-  const [got, ms] = timed(() => attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budget }));
+  const [got, ms] = timed(() => attribute({ files: r.live, proposals: r.proposals, linesOf: r.linesOf, budgetFor: () => budget }));
   const live = Object.values(got.proposals).map((p) => p.live);
   assert.deepEqual([live.filter((x) => x === 'unchanged').length, live[199]], [199, 'edited']);
-  assert.ok(Object.values(got.proposals).every((p) => !p.regions[0].tooLarge));
+  assert.ok(Object.values(got.proposals).every((p) => p.regions[0].byFile === null));
   assert.ok(budget.used < 4 * N, `steps ${budget.used}`);
   assert.ok(ms < 2000, `${ms} ms`);
 });
