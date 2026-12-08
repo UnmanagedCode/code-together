@@ -1,4 +1,7 @@
 node_modules/
+frontend/dist/
+package-lock.json
+harness/playwright/out/
 .DS_Store
 *.swp
 *~

@@ -1,0 +1,148 @@
+// The read-only invariant over REST and MCP: the plugin never writes the checkout, the working tree or git. On a dirty
+// linked worktree, every read route, every MCP tool in both formats and the store-only writes leave the whole tree —
+// working files, directories, `.git` and the common git dir — byte- and mtime-identical, and leave nothing in TMPDIR.
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { world, conductor, worker, editLines, SPEC } from './_world.js';
+import { makeRepo } from './_git.js';
+import { start } from '../server.js';
+
+let server;
+let base;
+let dist;
+let w;
+const cleanups = [];
+before(async () => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-dist-'));
+  fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html>');
+  server = await start({ port: 0, distDir: dist });
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+after(() => {
+  server.closeAllConnections();
+  server.close();
+  fs.rmSync(dist, { recursive: true, force: true });
+});
+afterEach(() => { w?.cleanup(); w = null; while (cleanups.length) cleanups.pop()(); });
+
+const call = async (method, url, body) => {
+  const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const json = await res.json();
+  assert.ok(res.status < 300, `${method} ${url}: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return json;
+};
+const mcp = async (tool, args, caller, format) => {
+  const out = await call('POST', '/mcp', { tool, arguments: args, caller, format });
+  assert.ok(!out.error && (format === 'json' ? out.structured : typeof out.text === 'string'), `${tool} ${format}: ${JSON.stringify(out).slice(0, 300)}`);
+  return out;
+};
+
+/** Path → content hash, size and mtime of every file, and path → mtime of every directory, under `dir` (symlinks not followed). */
+function treeSig(dir) {
+  const out = {};
+  const walk = (p) => {
+    const s = fs.lstatSync(p);
+    const rel = path.relative(dir, p) || '.';
+    if (s.isDirectory()) {
+      out[`${rel}/`] = s.mtimeMs;
+      for (const name of fs.readdirSync(p)) walk(path.join(p, name));
+    } else {
+      const bytes = s.isSymbolicLink() ? Buffer.from(fs.readlinkSync(p)) : fs.readFileSync(p);
+      out[rel] = `${createHash('sha256').update(bytes).digest('hex')} ${s.size} ${s.mtimeMs}`;
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** The worktree dirty in every way the views read: a commit, a staged hunk, an unstaged hunk, an `rm --cached` path, an untracked file, a stat-dirty file. */
+function dirty(wt) {
+  wt.commit({ 'a.js': editLines({ 2: 'two' }), 'r.txt': 'r1\n', 'c.txt': 'c1\nc2\n' }, 'first');
+  wt.write('b.js', 'b-staged\n');
+  wt.git('add', 'b.js');
+  wt.write('a.js', editLines({ 2: 'two', 12: 'twelve' }));
+  wt.git('rm', '--cached', '-q', 'r.txt');
+  wt.write('r.txt', 'r2\n');
+  wt.write('u1.txt', 'u1\n');
+  const future = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(wt.dir, 'c.txt'), future, future);
+}
+
+/** Every REST read of a session, its diff and file routes per view (and a commit), and the list. */
+async function readAll(id, commit) {
+  await call('GET', '/sessions');
+  await call('GET', '/sessions?status=all');
+  const detail = await call('GET', `/sessions/${id}`);
+  assert.ok(detail.views, `views readable: ${JSON.stringify(detail.viewError)}`);
+  for (const view of ['round', 'staged', 'whole']) {
+    const { files } = await call('GET', `/sessions/${id}/diff?view=${view}`);
+    for (const f of files) {
+      await call('GET', `/sessions/${id}/diff?view=${view}&path=${encodeURIComponent(f.path)}`);
+      for (const side of ['old', 'new']) {
+        if ((side === 'old' && f.status === 'added') || (side === 'new' && f.status === 'deleted')) continue;
+        await call('GET', `/sessions/${id}/file?view=${view}&path=${encodeURIComponent(f.path)}&side=${side}`);
+      }
+    }
+  }
+  await call('GET', `/sessions/${id}/diff?view=whole&commit=${commit}`);
+  await call('GET', `/sessions/${id}/diff?view=whole&commit=${commit}&path=a.js`);
+  await call('GET', `/sessions/${id}/file?view=whole&commit=${commit}&path=a.js&side=old&start=1&end=3`);
+  await call('GET', `/sessions/${id}/file?view=whole&commit=${commit}&path=a.js&side=new`);
+}
+
+test('every read route, every MCP tool in both formats and the store-only writes leave the worktree, .git, the common git dir and TMPDIR untouched', async () => {
+  w = await world();
+  dirty(w.wt);
+  const commit = w.wt.git('rev-parse', 'HEAD');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, w.wt.dir];
+  const before = roots.map(treeSig);
+
+  const open = (format) => mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), format);
+  const first = (await open('json')).structured.session.id;
+  await readAll(first, commit);
+  await mcp('get_session', { session: first }, worker(), 'json');
+  await mcp('get_session', { session: first }, worker(), 'text');
+  await mcp('close_session', { session: first, outcome: 'abandoned' }, conductor(), 'text');
+  await open('text');
+  const second = (await call('GET', '/sessions')).sessions[0].id;
+  await readAll(second, commit);
+  await mcp('close_session', { session: second, outcome: 'landed' }, conductor(), 'json');
+
+  assert.deepEqual(roots.map(treeSig), before);
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});
+
+test('git location and trace variables in the target\'s environment make no read write a file or read another repo', async () => {
+  // Invariant: every command unsets git's location variables and the GIT_TRACE* / GIT_TRACE2* family first, so an
+  // inherited GIT_DIR / GIT_INDEX_FILE / alternate never points a read at another repo and a trace target never turns a read into a write.
+  w = await world();
+  dirty(w.wt);
+  const other = makeRepo();
+  cleanups.push(() => other.cleanup());
+  other.commit({ 'elsewhere.txt': 'x\n' });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const traces = { GIT_TRACE: path.join(w.repo.dir, 'trace.log'), GIT_TRACE2_EVENT: path.join(w.wt.dir, 'trace2.json'), GIT_TRACE_PERFORMANCE: path.join(tmp, 'perf.log') };
+  w.cc.state.execEnv = {
+    TMPDIR: tmp, ...traces,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(w.repo.dir, '.git', 'objects'),
+    GIT_INDEX_FILE: path.join(other.dir, '.git', 'index'),
+    GIT_DIR: path.join(other.dir, '.git'),
+  };
+  const roots = [w.repo.dir, w.wt.dir, other.dir];
+  const before = roots.map(treeSig);
+  const id = (await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json')).structured.session.id;
+  const detail = await call('GET', `/sessions/${id}`);
+  assert.deepEqual(detail.views.staged.files.map((f) => f.path).sort(), ['b.js', 'r.txt'], 'the worktree\'s own index was read');
+  await readAll(id, w.wt.git('rev-parse', 'HEAD'));
+  assert.deepEqual(roots.map(treeSig), before);
+  for (const f of Object.values(traces)) assert.equal(fs.existsSync(f), false, f);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});

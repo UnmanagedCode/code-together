@@ -1,0 +1,80 @@
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { world, conductor, SPEC } from './_world.js';
+import { openSession } from '../src/sessions.js';
+import { start, CSP } from '../server.js';
+
+let server;
+let base;
+let dist;
+let w;
+before(async () => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-routes-dist-'));
+  fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html>');
+  server = await start({ port: 0, distDir: dist });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => {
+  server.closeAllConnections();
+  server.close();
+  fs.rmSync(dist, { recursive: true, force: true });
+});
+afterEach(() => { w?.cleanup(); w = null; });
+
+test('a refusal maps to its HTTP status with {ok:false, code, reason}', async () => {
+  w = await world();
+  const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const get = async (p) => { const res = await fetch(base + p); return [res.status, (await res.json()).code]; };
+  assert.deepEqual(await get('/api/sessions/s-0000000000'), [404, 'SESSION_UNKNOWN']);
+  assert.deepEqual(await get(`/api/sessions/${id}/diff?view=round&path=nope.js`), [404, 'FILE_NOT_IN_VIEW']);
+  assert.deepEqual(await get(`/api/sessions/${id}/diff?view=round&view=staged`), [400, 'INVALID_ARGUMENT']);
+  assert.deepEqual(await get('/api/sessions?status=closed'), [400, 'INVALID_ARGUMENT']);
+  assert.deepEqual(await get('/api/nope'), [404, undefined]);
+});
+
+test('a mutating request that is not JSON is refused 415 before it runs', async () => {
+  const res = await fetch(`${base}/api/mcp`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' });
+  assert.deepEqual([res.status, (await res.json()).code], [415, 'UNSUPPORTED_MEDIA_TYPE']);
+});
+
+test('the event stream announces every session write as `event: session` with its id and rev', async () => {
+  w = await world();
+  const got = await new Promise((resolve, reject) => {
+    const req = http.get(`${base}/api/events`, (res) => {
+      let buf = '';
+      res.on('data', (c) => {
+        buf += c;
+        if (buf.includes(': connected')) openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor()).catch(reject);
+        const m = buf.match(/event: session\ndata: (.*)\n\n/);
+        if (m) { req.destroy(); resolve(JSON.parse(m[1])); }
+      });
+    });
+    req.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
+  });
+  assert.match(got.id, /^s-[0-9a-f]{10}$/);
+  assert.equal(got.rev, 1);
+});
+
+test('the UI is served with the CSP; /health answers', async () => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.headers.get('content-security-policy'), CSP);
+  assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true });
+});
+
+test('an unbuilt UI answers its entry pages 503 and every other path 404', async () => {
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-routes-empty-'));
+  const s = await start({ port: 0, distDir: empty });
+  try {
+    const at = `http://127.0.0.1:${s.address().port}`;
+    assert.equal((await fetch(`${at}/`)).status, 503);
+    assert.equal((await fetch(`${at}/pluginBridge.js`)).status, 404);
+    assert.equal((await fetch(`${at}/health`)).status, 200);
+  } finally {
+    s.close();
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,79 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { world, conductor, worker, SPEC } from './_world.js';
+import { handle } from '../src/mcpTools.js';
+import { MAX_SPEC_CHARS } from '../src/spec.js';
+
+let w;
+afterEach(() => { w?.cleanup(); w = null; });
+
+const call = async (tool, args, caller) => (await handle({ tool, arguments: args, caller, format: 'json' })).body;
+const OPEN = { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC };
+
+test('open_session and close_session are the conductor\'s; a call with no session refuses CALLER_UNKNOWN', async () => {
+  // Invariant: the backend enforces the roles (cc's `audience` only filters what it offers): only a `.conduct` caller opens or closes.
+  w = await world();
+  assert.equal((await call('open_session', OPEN, worker())).code, 'NOT_CONDUCTOR');
+  assert.equal((await call('open_session', OPEN, { project: '.conduct' })).code, 'CALLER_UNKNOWN');
+  assert.equal((await call('open_session', OPEN, undefined)).code, 'CALLER_UNKNOWN');
+  const { session } = (await call('open_session', OPEN, conductor())).structured;
+  assert.equal(session.conductor, 'c1');
+  assert.equal((await call('close_session', { session: session.id, outcome: 'landed' }, worker())).code, 'NOT_CONDUCTOR');
+  assert.equal((await call('close_session', { session: session.id, outcome: 'landed' }, conductor('c2'))).structured.session.status, 'closed', 'any conductor session may close it');
+  assert.equal((await call('close_session', { session: session.id, outcome: 'landed' }, conductor())).code, 'SESSION_CLOSED');
+});
+
+test('get_session answers any caller, a session-less one included', async () => {
+  w = await world();
+  const id = (await call('open_session', OPEN, conductor())).structured.session.id;
+  for (const caller of [worker(), conductor(), worker('stranger'), undefined]) {
+    assert.equal((await call('get_session', { session: id }, caller)).structured.session.id, id);
+  }
+  assert.equal((await call('get_session', { session: 's-0000000000' }, worker())).code, 'SESSION_UNKNOWN');
+});
+
+test('the worker must be a live session in that project and worktree: WORKER_UNKNOWN otherwise', async () => {
+  // Invariant: `/api/instances` decides; an unknown, exited or crashed session, or one elsewhere, is refused.
+  w = await world();
+  w.session('dead', { worktree: 'pair', status: 'exited' });
+  w.session('crashed', { worktree: 'pair', status: 'crashed' });
+  w.session('main-one', { worktree: null });
+  for (const id of ['nobody', 'dead', 'crashed', 'main-one', 'c1']) {
+    assert.equal((await call('open_session', { ...OPEN, worker: id }, conductor())).code, 'WORKER_UNKNOWN', id);
+  }
+});
+
+test('unknown project or worktree refuses PROJECT_UNKNOWN or CHECKOUT_UNKNOWN; a missing field INVALID_ARGUMENT; a long spec BODY_TOO_LARGE', async () => {
+  w = await world();
+  assert.equal((await call('open_session', { ...OPEN, project: 'nope' }, conductor())).code, 'PROJECT_UNKNOWN');
+  assert.equal((await call('open_session', { ...OPEN, worktree: 'nope' }, conductor())).code, 'CHECKOUT_UNKNOWN');
+  assert.equal((await call('open_session', { ...OPEN, worker: '' }, conductor())).code, 'INVALID_ARGUMENT');
+  assert.equal((await call('open_session', { ...OPEN, spec: '   ' }, conductor())).code, 'INVALID_ARGUMENT');
+  assert.equal((await call('open_session', { ...OPEN, spec: 'x'.repeat(MAX_SPEC_CHARS + 1) }, conductor())).code, 'BODY_TOO_LARGE');
+  assert.equal((await call('close_session', { session: 's-0000000000', outcome: 'won' }, conductor())).code, 'INVALID_ARGUMENT');
+});
+
+test('at most one session that is not closed per worktree: SESSION_EXISTS names it, and a closed one frees the worktree', async () => {
+  w = await world();
+  const first = (await call('open_session', OPEN, conductor())).structured.session.id;
+  const again = await call('open_session', OPEN, conductor());
+  assert.deepEqual([again.code, again.details], ['SESSION_EXISTS', { id: first }]);
+  w.addWorktree('other');
+  w.session('w2', { worktree: 'other' });
+  assert.ok((await call('open_session', { ...OPEN, worktree: 'other', worker: 'w2' }, conductor())).structured, 'another worktree is free');
+  await call('close_session', { session: first, outcome: 'abandoned' }, conductor());
+  assert.ok((await call('open_session', OPEN, conductor())).structured, 'a closed session frees its worktree');
+});
+
+test('a new session holds the spec as v1 by the conductor and round 1 drafting; the title defaults to the spec\'s first line', async () => {
+  w = await world();
+  const { session } = (await call('open_session', OPEN, conductor())).structured;
+  assert.deepEqual([session.title, session.specVersion, session.round, session.turn, session.status, session.outcome, session.baseBranch, session.branch],
+    ['Validate the port', 1, { n: 1, state: 'drafting' }, 'worker', 'active', null, 'main', 'pair']);
+  const got = (await call('get_session', { session: session.id }, worker())).structured;
+  assert.deepEqual([got.spec.version, got.spec.text, got.spec.by], [1, SPEC, { kind: 'session', sessionId: 'c1', role: 'conductor' }]);
+  w.addWorktree('other');
+  w.session('w2', { worktree: 'other' });
+  const titled = await call('open_session', { ...OPEN, worktree: 'other', worker: 'w2', title: '  Short  ' }, conductor());
+  assert.equal(titled.structured.session.title, 'Short');
+});
