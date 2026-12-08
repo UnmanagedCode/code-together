@@ -4,16 +4,29 @@
  */
 export const MAX_LCS_CELLS = 4_000_000;
 
+// The lengths of the common head and of the common tail after it.
+function common(a, b) {
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return { head, tail };
+}
+
+/** The work `lineDiff(a, b)` does beyond its linear scans: the DP cells of its middle (none past MAX_LCS_CELLS). */
+export function lineDiffCells(a, b) {
+  const { head, tail } = common(a, b);
+  const cells = (a.length - head - tail + 1) * (b.length - head - tail + 1);
+  return cells <= MAX_LCS_CELLS ? cells : 0;
+}
+
 /**
  * Line diff of `a` → `b` (arrays of strings), the one diff of spec versions and of user edits (proposed → yours).
  * Rows in order: `{kind: 'ctx'|'del'|'add', oldN, newN, text}`, 1-based line numbers, null on the side a row lacks;
  * within a changed run deletions come before additions. Pure: common head and tail, then an LCS of the middle.
  */
 export function lineDiff(a, b) {
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head++;
-  let tail = 0;
-  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const { head, tail } = common(a, b);
   const rows = [];
   const ctx = (i, j) => rows.push({ kind: 'ctx', oldN: i + 1, newN: j + 1, text: a[i] });
   for (let i = 0; i < head; i++) ctx(i, i);

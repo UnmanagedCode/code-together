@@ -26,7 +26,7 @@ export function regionFiles(session) {
 }
 
 /** How many working-tree lines, over all of a read's region files, are attributed line by line. */
-export const MAX_ATTRIBUTED_LINES = 1_000_000;
+export const MAX_ATTRIBUTED_LINES = 250_000;
 
 /**
  * Lines of the region `files` as the snapshot prefetched them (`prefetchedLines`; nothing is read past it): a file over

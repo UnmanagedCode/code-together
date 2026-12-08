@@ -147,7 +147,8 @@ test('verdicts are the human\'s, on the current round in review only; a lost pro
 
 test('a region file past the prefetch size cap is recorded and attributed by file, with no read of its own beside the snapshot', async () => {
   // Invariant: working-tree reads for attribution are the snapshot's bounded prefetch only: a file over MAX_FILE_BYTES
-  // is never read whole (no third exec call), the read still answers, and its region follows its hunk id.
+  // is never read whole (no third exec call), the read still answers, and its region follows its hunk id, reading
+  // edited (tooLarge) once the user changes that file, in the detail and in get_round's json and text.
   w = await world();
   const big = Array.from({ length: Math.ceil(MAX_FILE_BYTES / 12) + 1000 }, (_, i) => `line ${String(i).padStart(6, '0')}`);
   const text = (edits) => big.map((l, i) => edits[i + 1] ?? l).join('\n') + '\n';
@@ -165,8 +166,11 @@ test('a region file past the prefetch size cap is recorded and attributed by fil
   assert.equal(got.ok, true);
   assert.equal(w.cc.state.execCalls.length - before, 2, 'the scan and the finish, nothing else');
   const { attribution } = got.proposals[0];
-  assert.deepEqual([attribution.live, attribution.regions[0].kind, attribution.liveHunks.length], ['unchanged', 'file', 2]);
+  assert.deepEqual([attribution.live, attribution.regions[0].kind, attribution.regions[0].tooLarge, attribution.liveHunks.length], ['edited', 'file', true, 2]);
   assert.deepEqual(got.userChanges, []);
+  const round = await ok('get_round', { session: id }, worker());
+  assert.deepEqual([round.proposals[0].state, round.proposals[0].edited, round.proposals[0].regions[0].tooLarge], ['proposed', true, true]);
+  assert.match((await mcp('get_round', { session: id }, worker(), 'text')).text, /too large to attribute by line/);
 });
 
 test('proposalState: the outcome, else the verdict, else proposed; the flags come from the live attribution', () => {

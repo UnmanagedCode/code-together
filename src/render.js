@@ -68,7 +68,7 @@ export function renderRound(res) {
     out.push(`    why: ${p.why}`);
     if (p.entangledWith.length) out.push(`    one of the user's edits joins it to ${p.entangledWith.map(clean).join(', ')}`);
     for (const g of p.regions) {
-      out.push(`    ${place(g)} · ${g.live}`);
+      out.push(`    ${place(g)} · ${g.live}${g.tooLarge ? ' (too large to attribute by line: the whole file is this proposal\'s)' : ''}`);
       if (g.edit) out.push('      proposed → yours:', ...rows(g.edit));
     }
   }

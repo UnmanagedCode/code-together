@@ -1,5 +1,5 @@
 import { CONTEXT_LINES, linesHash, makeAnchor } from './core/anchor.js';
-import { lineDiff } from './lineDiff.js';
+import { lineDiff, lineDiffCells, MAX_LCS_CELLS } from './lineDiff.js';
 
 // Who changed what in a round under review. While a round is in review the worker's turn has ended, so every change
 // to the working tree is the user's; `ready_round` records, per proposal hunk, the working-tree lines it covers (its
@@ -34,6 +34,19 @@ const trimEnd = (l) => l.replace(/[ \t\r]+$/, ''); // linesHash's normalisation,
 const B1 = 0x01000193;
 const B2 = 0x5bd1e995;
 
+/** The locating work one read may spend, in steps (about one memoised lookup each); past it a file is attributed by file. */
+export const MAX_LOCATE_STEPS = 4_000_000;
+const SHA_STEPS = 16; // a context block's linesHash
+const CELLS_PER_STEP = 8; // lineDiff DP cells
+
+/** A read's locating budget: `used` steps of `limit` (`attribute` makes one per call unless given one). */
+export const locateBudget = (limit = MAX_LOCATE_STEPS) => ({ limit, used: 0 });
+class OverBudget extends Error {}
+function spend(budget, n) {
+  budget.used += n;
+  if (budget.used > budget.limit) throw new OverBudget();
+}
+
 // Two 32-bit hashes of a normalised line (FNV-1a and a multiplicative variant).
 function lineHashes(l) {
   let a = 0x811c9dc5;
@@ -46,81 +59,85 @@ function lineHashes(l) {
   return [a >>> 0, b >>> 0];
 }
 
-// The rolling hash of a window of per-line hashes, as a key.
-function windowKey(h1, h2) {
-  let t1 = 0;
-  let t2 = 0;
-  for (let k = 0; k < h1.length; k++) {
-    t1 = (Math.imul(t1, B1) + h1[k]) >>> 0;
-    t2 = (Math.imul(t2, B2) + h2[k]) >>> 0;
-  }
-  return `${t1}:${t2}`;
-}
-
 /**
- * A file's lines prepared for locating, each pass over the file shared by all its regions: normalised lines with
- * per-line hashes; per context-block length, every block's linesHash (one sha per distinct block text) and where each
- * hash occurs; per region length, where each wanted window occurs (one rolling-hash pass).
+ * A file's lines prepared for locating, all of it linear in the file's lines: normalised lines, where each line text
+ * occurs, and prefix hashes over per-line hashes (any window's hash in O(1)). Context blocks are hashed (linesHash)
+ * only where looked at, once per place.
  */
-function fileIndex(lines) {
+function fileIndex(lines, budget) {
+  const n = lines.length;
   const norm = lines.map(trimEnd);
-  const h1 = new Uint32Array(norm.length);
-  const h2 = new Uint32Array(norm.length);
-  norm.forEach((l, i) => { [h1[i], h2[i]] = lineHashes(l); });
-  const blocks = [];
-  const blockIndex = (n) => {
-    if (!blocks[n]) {
-      const seen = new Map();
-      const at = new Map();
-      const hashes = Array.from({ length: Math.max(0, norm.length - n + 1) }, (_, i) => {
-        const key = norm.slice(i, i + n).join('\n');
-        let h = seen.get(key);
-        if (h === undefined) seen.set(key, (h = linesHash(norm.slice(i, i + n))));
-        if (at.has(h)) at.get(h).push(i); else at.set(h, [i]);
-        return h;
-      });
-      blocks[n] = { hashes, at };
+  const at = new Map();
+  const P1 = new Uint32Array(n + 1);
+  const P2 = new Uint32Array(n + 1);
+  const W1 = new Uint32Array(n + 1);
+  const W2 = new Uint32Array(n + 1);
+  W1[0] = 1;
+  W2[0] = 1;
+  norm.forEach((l, i) => {
+    const [a, b] = lineHashes(l);
+    P1[i + 1] = (Math.imul(P1[i], B1) + a) >>> 0;
+    P2[i + 1] = (Math.imul(P2[i], B2) + b) >>> 0;
+    W1[i + 1] = Math.imul(W1[i], B1) >>> 0;
+    W2[i + 1] = Math.imul(W2[i], B2) >>> 0;
+    if (at.has(l)) at.get(l).push(i); else at.set(l, [i]);
+  });
+  const blocks = [null, [], [], []];
+  const byText = new Map();
+  const blockHash = (i, k) => {
+    let h = blocks[k][i];
+    if (h === undefined) {
+      const text = norm.slice(i, i + k);
+      const key = `${k}\n${text.join('\n')}`;
+      h = byText.get(key);
+      if (h === undefined) {
+        spend(budget, SHA_STEPS);
+        byText.set(key, (h = linesHash(text)));
+      }
+      blocks[k][i] = h;
     }
-    return blocks[n];
+    return h;
   };
   return {
     norm,
-    length: norm.length,
-    /** Whether the `n` lines at `i` are a context block `{n, hash}` (an empty block matches only an empty one). */
-    blockIs: (i, n, block) => block.n === n && (n === 0 || blockIndex(n).hashes[i] === block.hash),
-    /** Ascending 0-based starts of a context block `{n, hash}` (n ≥ 1). */
-    blockAt: ({ n, hash }) => blockIndex(n).at.get(hash) ?? [],
+    length: n,
+    /** Whether the `k` lines at `i` are a context block `{n, hash}` (an empty block matches only an empty one). */
+    blockIs(i, k, block) {
+      spend(budget, 1);
+      return block.n === k && i >= 0 && i + k <= n && (k === 0 || blockHash(i, k) === block.hash);
+    },
     /**
-     * For each of `wants` (normalised windows of one length L ≥ 1), the 0-based starts whose window has its rolling
-     * hash: candidates, confirmed by `verify`.
+     * Ascending 0-based starts of the windows holding exactly `want` (normalised lines, at least one): the occurrences
+     * of its rarest line, each kept when its window's hash is `want`'s (equal text, but for a 64-bit collision).
      */
-    windowsAt(L, wants) {
-      const keys = wants.map((w) => { const hs = w.map(lineHashes); return windowKey(hs.map((x) => x[0]), hs.map((x) => x[1])); });
-      const out = new Map(keys.map((k) => [k, []]));
-      if (L > norm.length) return keys.map((k) => out.get(k));
-      let p1 = 1;
-      let p2 = 1;
-      for (let k = 1; k < L; k++) { p1 = Math.imul(p1, B1) >>> 0; p2 = Math.imul(p2, B2) >>> 0; }
-      let w1 = 0;
-      let w2 = 0;
-      for (let i = 0; i < norm.length; i++) {
-        if (i >= L) {
-          w1 = (w1 - Math.imul(h1[i - L], p1)) >>> 0;
-          w2 = (w2 - Math.imul(h2[i - L], p2)) >>> 0;
-        }
-        w1 = (Math.imul(w1, B1) + h1[i]) >>> 0;
-        w2 = (Math.imul(w2, B2) + h2[i]) >>> 0;
-        if (i >= L - 1) out.get(`${w1}:${w2}`)?.push(i - L + 1);
+    windows(want) {
+      const L = want.length;
+      spend(budget, L);
+      let rare = null;
+      for (const [j, l] of want.entries()) {
+        const occ = at.get(l);
+        if (!occ) return [];
+        if (!rare || occ.length < rare.occ.length) rare = { j, occ };
       }
-      return keys.map((k) => out.get(k));
+      let t1 = 0;
+      let t2 = 0;
+      for (const l of want) {
+        const [a, b] = lineHashes(l);
+        t1 = (Math.imul(t1, B1) + a) >>> 0;
+        t2 = (Math.imul(t2, B2) + b) >>> 0;
+      }
+      spend(budget, rare.occ.length);
+      const out = [];
+      for (const q of rare.occ) {
+        const i = q - rare.j;
+        if (i < 0 || i + L > n) continue;
+        if (((P1[i + L] - Math.imul(P1[i], W1[L])) >>> 0) === t1 && ((P2[i + L] - Math.imul(P2[i], W2[L])) >>> 0) === t2) out.push(i);
+      }
+      return out;
     },
   };
 }
 
-const verify = (idx, want, i) => want.every((l, k) => idx.norm[i + k] === l);
-// Whether 0-based [s, e) overlaps a taken range; a zero-width place overlaps a range it lies strictly inside.
-const overlaps = (s, e, taken) => taken.some((t) => (s === e ? t.s < s && s < t.e : s < t.e && t.s < e));
-const rank = (x, y) => y.score - x.score || x.dist - y.dist;
 // First index of ascending `xs` whose value is at least `v`.
 function lowerBound(xs, v) {
   let lo = 0;
@@ -129,116 +146,206 @@ function lowerBound(xs, v) {
   return lo;
 }
 
-/**
- * Where each `lines` region of one file is now (`anchors`, the regions' recorded anchors; `lines`, the file's lines):
- * `{live, startLine, endLine}` per anchor (a zero-width place has `endLine = startLine - 1`), or `{live: 'lost'}`.
- * Linear in the file's lines per distinct region length and context-block length, plus a search per region.
- * - `unchanged`: its recorded lines, at any offset. Exact matches are ranked by how many of the region's context
- *   blocks still sit beside them, then by distance from the recorded place; the file's regions take them best first,
- *   and a match overlapping one already taken is not a match. A region whose best free match ties with another goes on.
- * - `edited`: else the lines between its context blocks, at most 4·len + MAX_REGION_GROWTH of them, none included and
- *   none of an unchanged region's: from each place its before-block is, up to the after-block that leaves a gap nearest
- *   the recorded length (two equally near: no end from there). A context block may be anywhere (a block cut short by
- *   the file's edge too); of the starts with an end, the one nearest the recorded place wins, a tie is lost. A side
- *   with no recorded block is open: the region starts (ends) where the lines it shares with its recorded lines start
- *   (end), so lines added past the file's edge stay out of it.
- * - `lost`: neither.
- */
-export function locateRegions(anchors, lines) {
-  const idx = fileIndex(lines);
-  const out = anchors.map(() => null);
-  const taken = [];
-  const hits = [];
-  const wants = anchors.map((a) => a.lines.map(trimEnd));
-  const byLength = new Map();
-  wants.forEach((w, r) => { if (w.length) byLength.set(w.length, [...(byLength.get(w.length) ?? []), r]); });
-  for (const [L, rs] of byLength) {
-    idx.windowsAt(L, rs.map((r) => wants[r])).forEach((starts, k) => {
-      const r = rs[k];
-      const a = anchors[r];
-      for (const i of starts) {
-        const before = Math.min(CONTEXT_LINES, i);
-        const after = Math.min(CONTEXT_LINES, idx.length - i - L);
-        const score = (idx.blockIs(i - before, before, a.ctxBefore) ? 1 : 0) + (idx.blockIs(i + L, after, a.ctxAfter) ? 1 : 0);
-        hits.push({ r, i, e: i + L, score, dist: Math.abs(i + 1 - a.startLine) });
-      }
-    });
-  }
-  hits.sort(rank);
-  const passed = new Set();
-  for (const [k, h] of hits.entries()) {
-    if (out[h.r] || passed.has(h.r) || overlaps(h.i, h.e, taken) || !verify(idx, wants[h.r], h.i)) continue;
-    // An equally ranked free match, of this region elsewhere or of another region here: no exact answer.
-    let rival = null;
-    for (let j = k + 1; j < hits.length && rank(hits[j], h) === 0 && !rival; j++) {
-      const x = hits[j];
-      if (x.r === h.r ? !overlaps(x.i, x.e, taken) : !out[x.r] && !passed.has(x.r) && x.i < h.e && h.i < x.e) rival = x;
-    }
-    if (rival) {
-      passed.add(h.r);
-      if (rival.r !== h.r) passed.add(rival.r);
-      continue;
-    }
-    out[h.r] = { live: 'unchanged', startLine: h.i + 1, endLine: h.e };
-    taken.push({ s: h.i, e: h.e });
-  }
-  return anchors.map((a, r) => out[r] ?? byContext(a, idx, taken));
+// The 0-based ranges placed so far, disjoint and sorted.
+function takenRanges() {
+  const S = [];
+  const E = [];
+  return {
+    /** Whether [s, e) overlaps a taken range; a zero-width place overlaps a range it lies strictly inside. */
+    overlaps(s, e) {
+      const k = lowerBound(S, s === e ? s : e) - 1;
+      return k >= 0 && E[k] > s;
+    },
+    add(s, e) {
+      if (s === e) return;
+      const k = lowerBound(S, s);
+      S.splice(k, 0, s);
+      E.splice(k, 0, e);
+    },
+  };
 }
 
-// The context path of `locateRegions` for one anchor.
-function byContext(anchor, idx, taken) {
-  const len = anchor.lines.length;
-  const { ctxBefore, ctxAfter } = anchor;
-  // Region starts: after each before-block (ascending), or the file's start when that side is open.
-  const blockStarts = ctxBefore.n === 0 ? [0] : idx.blockAt(ctxBefore);
-  const startOf = (k) => blockStarts[k] + ctxBefore.n;
-  const ends = ctxAfter.n === 0 ? [idx.length] : idx.blockAt(ctxAfter); // ascending
-  const most = 4 * len + MAX_REGION_GROWTH;
-  // The after-block for start `s`: the one leaving a gap nearest the recorded length (within `most`), null when none
-  // or two are equally near.
-  const endFor = (s) => {
-    const k = lowerBound(ends, s + len);
-    const near = [ends[k - 1], ends[k]].filter((e) => e !== undefined && e >= s && e - s <= most);
-    if (near.length === 2) {
-      const [a, b] = near.map((e) => Math.abs(e - s - len));
-      return a === b ? null : a < b ? near[0] : near[1];
-    }
-    return near[0] ?? null;
+
+/**
+ * How many of `now`'s first lines the user added before `old` (a region's recorded lines, `now` its lines from an open
+ * side): the latest place `old`'s first line can take in a longest alignment of the two, so a repeat of that line
+ * added before it counts as added. 0 when `old`'s first line is not kept (changed or deleted: the lines before it are
+ * not told apart from its edit), or past MAX_LCS_CELLS.
+ */
+function leadingAdded(old, now, budget) {
+  const n = old.length;
+  const m = now.length;
+  const cells = (n + 1) * (m + 1);
+  if (!n || !m || cells > MAX_LCS_CELLS) return 0;
+  spend(budget, Math.ceil(cells / CELLS_PER_STEP));
+  const w = m + 1;
+  const t = new Uint32Array(cells); // t[i*w + j]: LCS of old[i..] and now[j..]
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) t[i * w + j] = old[i] === now[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+  }
+  for (let q = m - 1; q >= 0; q--) if (now[q] === old[0] && t[w + q + 1] + 1 === t[0]) return q;
+  return 0;
+}
+
+/**
+ * Where each `lines` region of one file is now (`anchors`, the regions' recorded anchors; `lines`, the file's lines),
+ * spending `budget` (OverBudget past it): `{live, startLine, endLine}` per anchor (a zero-width place has
+ * `endLine = startLine - 1`), or `{live: 'lost'}`. Linear in the file's lines, plus a search per region from its
+ * recorded place.
+ * - `unchanged`: its recorded lines, at any offset. A region's exact matches are its text's windows; it takes the nearest
+ *   free one with both its context blocks beside it, else the nearest free one; two as near on either side: none.
+ *   Regions take theirs best first (full context, then nearer); two equally good over the same lines: neither.
+ *   A match that is not the region's recorded place, or lacks its context, loses to a strictly nearer placement by
+ *   context (below): a copy elsewhere does not draw a region off its own, edited, lines.
+ * - `edited`: else the lines between its context blocks, at most 4·len + MAX_REGION_GROWTH of them, none included and
+ *   none placed already. Before-blocks are looked for outward from the recorded place; the first with an after-block
+ *   ends there, at the after-block leaving a gap nearest the recorded length (two equally near: no end). Two as near
+ *   on either side: lost. A block cut short by the file's edge is found like any other. A side with no recorded block
+ *   is open: the region starts (ends) at the file's edge, then gives up the lines before (after) its recorded first
+ *   (last) line, when that line is still there (`leadingAdded`); when the user changed or deleted that line itself, the
+ *   lines next to it stay in.
+ * - `lost`: neither.
+ */
+export function locateRegions(anchors, lines, budget = locateBudget()) {
+  const idx = fileIndex(lines, budget);
+  const N = idx.length;
+  const wants = anchors.map((a) => a.lines.map(trimEnd));
+  const taken = takenRanges();
+  const windows = new Map();
+  const windowsOf = (r) => {
+    const key = wants[r].join('\n');
+    if (!windows.has(key)) windows.set(key, idx.windows(wants[r]));
+    return windows.get(key);
   };
-  // The start nearest the recorded place with an end, searched outward from that place; one as near on the other side: a tie.
-  const dist = (k) => Math.abs(startOf(k) + 1 - anchor.startLine);
-  let right = lowerBound(blockStarts, anchor.startLine - 1 - ctxBefore.n);
-  let left = right - 1;
-  let best = null;
-  let bestDist = Infinity;
-  while ((left >= 0 && dist(left) <= bestDist) || (right < blockStarts.length && dist(right) <= bestDist)) {
-    const k = right >= blockStarts.length || (left >= 0 && dist(left) <= dist(right)) ? left-- : right++;
-    const s = startOf(k);
-    const e = endFor(s);
-    if (e === null || overlaps(s, e, taken)) continue;
-    if (best) return { live: 'lost' }; // as near as the best: only nearer-or-equal ones are visited once one is found
-    best = { s, e };
-    bestDist = dist(k);
+  const full = (a, i, L) => {
+    const before = Math.min(CONTEXT_LINES, i);
+    const after = Math.min(CONTEXT_LINES, N - i - L);
+    return idx.blockIs(i - before, before, a.ctxBefore) && idx.blockIs(i + L, after, a.ctxAfter);
+  };
+  const verify = (r, i) => {
+    spend(budget, Math.ceil(wants[r].length / 8));
+    return wants[r].every((l, k) => idx.norm[i + k] === l);
+  };
+
+  // Region r's exact match among the free ones: {i, e, dist, full}, null, or {tie: true}.
+  function exactFor(r) {
+    const L = wants[r].length;
+    if (!L) return null;
+    const ps = windowsOf(r);
+    const p0 = anchors[r].startLine - 1;
+    let right = lowerBound(ps, p0);
+    let left = right - 1;
+    let best = null; // nearest free full-context match
+    let near = null; // nearest free match
+    while (left >= 0 || right < ps.length) {
+      const k = right >= ps.length || (left >= 0 && p0 - ps[left] <= ps[right] - p0) ? left-- : right++;
+      const i = ps[k];
+      const dist = Math.abs(i - p0);
+      if (best && dist > best.dist) break;
+      spend(budget, 1);
+      if (taken.overlaps(i, i + L) || !verify(r, i)) continue;
+      const c = { i, e: i + L, dist, full: full(anchors[r], i, L) };
+      if (c.full) {
+        if (best) return { tie: true };
+        best = c;
+      }
+      if (!near) near = c;
+      else if (near.dist === dist && !near.tie && near.i !== i) near.tie = true;
+    }
+    if (best) return best;
+    return near?.tie ? { tie: true } : near;
   }
-  if (!best) return { live: 'lost' };
-  let { s, e } = best;
-  if (ctxBefore.n === 0 || ctxAfter.n === 0) {
-    // An open side ends where the region's own lines do: rows the user added beyond them are not the region's.
-    const rows = lineDiff(anchor.lines.map(trimEnd), idx.norm.slice(s, e));
-    let head = 0;
-    let tail = 0;
-    if (ctxBefore.n === 0) while (head < rows.length && rows[head].kind === 'add') head++;
-    if (ctxAfter.n === 0) while (tail < rows.length - head && rows[rows.length - 1 - tail].kind === 'add') tail++;
-    if (rows.some((row) => row.kind !== 'add')) { s += head; e -= tail; }
+
+  // Region r placed by its context blocks: {live, s, e, dist} or {live: 'lost'}.
+  function byContext(r) {
+    const a = anchors[r];
+    const len = a.lines.length;
+    const { ctxBefore: cb, ctxAfter: ca } = a;
+    const most = 4 * len + MAX_REGION_GROWTH;
+    const endFor = (s) => {
+      if (ca.n === 0) return N - s <= most ? N : null;
+      const hi = Math.min(N - ca.n, s + most);
+      const t = s + len;
+      for (let d = Math.max(0, t - hi); t - d >= s || t + d <= hi; d++) {
+        const lo = t - d >= s && t - d <= hi && idx.blockIs(t - d, ca.n, ca);
+        const up = d > 0 && t + d <= hi && idx.blockIs(t + d, ca.n, ca);
+        if (lo && up) return null;
+        if (lo || up) return lo ? t - d : t + d;
+      }
+      return null;
+    };
+    const place = (j) => {
+      if (!idx.blockIs(j, cb.n, cb)) return null;
+      const s = j + cb.n;
+      const e = endFor(s);
+      return e === null || taken.overlaps(s, e) ? null : { s, e };
+    };
+    let found = null;
+    if (cb.n === 0) found = place(0);
+    else {
+      const p0 = a.startLine - 1 - cb.n;
+      const maxJ = N - cb.n;
+      for (let d = Math.max(0, p0 - maxJ, -p0 - maxJ); p0 - d >= 0 || p0 + d <= maxJ; d++) {
+        const lo = p0 - d >= 0 && p0 - d <= maxJ ? place(p0 - d) : null;
+        const up = d > 0 && p0 + d >= 0 && p0 + d <= maxJ ? place(p0 + d) : null;
+        if (lo && up) return { live: 'lost' };
+        if (lo || up) { found = lo ?? up; break; }
+      }
+    }
+    if (!found) return { live: 'lost' };
+    let { s, e } = found;
+    if (cb.n === 0) s += leadingAdded(wants[r], idx.norm.slice(s, e), budget);
+    if (ca.n === 0) e -= leadingAdded([...wants[r]].reverse(), idx.norm.slice(s, e).reverse(), budget);
+    const same = e - s === len && wants[r].every((l, k) => idx.norm[s + k] === l);
+    return { live: same ? 'unchanged' : 'edited', s, e, dist: Math.abs(s - (a.startLine - 1)) };
   }
-  const same = e - s === len && anchor.lines.every((l, k) => trimEnd(l) === idx.norm[s + k]);
-  return { live: same ? 'unchanged' : 'edited', startLine: s + 1, endLine: e };
+
+  const out = anchors.map(() => null);
+  const settle = (r, live, s, e) => {
+    out[r] = { live, startLine: s + 1, endLine: e };
+    taken.add(s, e);
+  };
+  // Exact matches, best first; equally good ones over the same lines go to their context instead.
+  const firsts = [];
+  const passed = new Set();
+  anchors.forEach((_, r) => {
+    const c = exactFor(r);
+    if (c?.tie) passed.add(r);
+    else if (c) firsts.push({ r, c });
+  });
+  const better = (x, y) => (y.c.full ? 1 : 0) - (x.c.full ? 1 : 0) || x.c.dist - y.c.dist;
+  firsts.sort((x, y) => better(x, y) || x.c.i - y.c.i);
+  for (let k = 1; k < firsts.length; k++) {
+    const [x, y] = [firsts[k - 1], firsts[k]];
+    if (better(x, y) === 0 && y.c.i < x.c.e) { passed.add(x.r); passed.add(y.r); }
+  }
+  for (const { r, c: first } of firsts) {
+    if (passed.has(r)) continue;
+    const c = taken.overlaps(first.i, first.e) ? exactFor(r) : first;
+    if (!c || c.tie) continue;
+    if (c.dist > 0 || !c.full) {
+      const ctx = byContext(r);
+      if (ctx.live !== 'lost' && ctx.dist < c.dist) { settle(r, ctx.live, ctx.s, ctx.e); continue; }
+    }
+    settle(r, 'unchanged', c.i, c.e);
+  }
+  anchors.forEach((_, r) => {
+    if (out[r]) return;
+    const ctx = byContext(r);
+    if (ctx.live === 'lost') out[r] = { live: 'lost' };
+    else settle(r, ctx.live, ctx.s, ctx.e);
+  });
+  return out;
 }
 
 // Proposed → yours rows of an edited region, numbered as file lines: the proposed side as the worker left it, yours as now.
-const editRows = (anchor, lines, at) => lineDiff(anchor.lines, lines.slice(at.startLine - 1, at.endLine)).map((row) => ({
-  ...row, oldN: row.oldN && row.oldN + anchor.startLine - 1, newN: row.newN && row.newN + at.startLine - 1,
-}));
+function editRows(anchor, lines, at, budget) {
+  const now = lines.slice(at.startLine - 1, at.endLine);
+  spend(budget, Math.ceil(lineDiffCells(anchor.lines, now) / CELLS_PER_STEP));
+  return lineDiff(anchor.lines, now).map((row) => ({
+    ...row, oldN: row.oldN && row.oldN + anchor.startLine - 1, newN: row.newN && row.newN + at.startLine - 1,
+  }));
+}
 
 /**
  * The places a hunk changes, as new-side line numbers: an added line at its own number, a deleted line at the number of
@@ -261,63 +368,98 @@ export function changedLines(h) {
 // A changed place inside a located region: an addition on one of its lines; a deletion there or just past its end.
 const inside = (c, r) => c.at >= r.startLine && c.at <= r.endLine + (c.del ? 1 : 0);
 
-/** The live state of a region found by its hunk id alone: while its hunk is live, while its file has other hunks, or neither. */
-function byHunkId(r, files, id) {
-  const f = files.find((x) => x.path === r.file);
-  const live = !f ? 'lost' : f.hunks.some((h) => h.id === id) ? 'unchanged' : 'edited';
-  return { hunkId: r.hunkId, file: r.file, kind: 'file', live, startLine: null, endLine: null, edit: null };
-}
+const fileRegion = (r, live, tooLarge) => ({ hunkId: r.hunkId, file: r.file, kind: 'file', tooLarge, live, startLine: null, endLine: null, edit: null });
 
 /**
  * Attributes a round under review. `files`: the live Round view; `proposals`: the round's, each `{id, hunks, regions}`;
  * `linesOf(path)`: working-tree lines of a file holding a `lines` region (null when absent, undefined when the caller
- * did not read it). Returns `{proposals: {[id]: {live, regions, liveHunks, entangledWith}}, userChanges}`:
- * - each region `{hunkId, file, kind, live, startLine, endLine, edit}`, `edit` the proposed → yours rows of an edited
- *   `lines` region (else null), numbered as file lines (proposed: as readied; yours: now). A file's `lines` regions are
- *   found together (`locateRegions`). A `file` region, and a `lines` region whose file was not read (shown as `file`),
- *   is unchanged while the view still has its hunk id, edited while its file is still in the view with other hunks,
- *   else lost;
+ * did not read it); `budget`: the read's locating budget (`locateBudget`). Returns
+ * `{proposals: {[id]: {live, regions, liveHunks, entangledWith}}, userChanges}`:
+ * - each region `{hunkId, file, kind, tooLarge, live, startLine, endLine, edit}`, `edit` the proposed → yours rows of
+ *   an edited `lines` region (else null), numbered as file lines (proposed: as readied; yours: now). A file's `lines`
+ *   regions are found together (`locateRegions`).
+ * - a `file` region (a file-level or deleted file's hunk) is unchanged while the view still has its hunk id, edited
+ *   while its file is in the view with other hunks, else lost;
+ * - a `lines` region whose file was not read, or whose locating would pass the budget, and a `file` region recorded for
+ *   a text hunk (its file was not read at ready_round), is shown as a `file` region with `tooLarge`: lost when its file left the view, unchanged while its own hunk is live and every live hunk of its
+ *   file is a frozen proposal hunk, else edited (the user changed that file);
  * - a proposal is lost if any region is, else edited if any is, else unchanged;
- * - a live hunk with a proposal hunk's id is that proposal's; any other belongs to every found region one of its
- *   changed lines falls in (and to a found `file` region of its file). One that belongs to two or more proposals
- *   entangles them (`entangledWith`); one that belongs to none is a user change (new untracked files included).
+ * - a live hunk belongs to every located `lines` region one of its changed lines falls in. In none: to the proposal
+ *   whose frozen hunk has its id, else to every found `file` region of its file. Hunk ids number identical changes by
+ *   occurrence, so an id can move to another such change: a located region outranks it. A hunk that belongs to two or
+ *   more proposals entangles them (`entangledWith`); one that belongs to none is a user change (new untracked files
+ *   included).
  */
-export function attribute({ files, proposals, linesOf }) {
+export function attribute({ files, proposals, linesOf, budget = locateBudget() }) {
+  const frozen = new Map(proposals.flatMap((p) => p.hunks.map((h) => [h.id, p.id])));
+  const viewOf = (path) => files.find((x) => x.path === path);
+  const coarse = (r) => {
+    const f = viewOf(r.file);
+    if (!f) return fileRegion(r, 'lost', true);
+    const ids = f.hunks.map((h) => h.id);
+    return fileRegion(r, ids.includes(r.hunkId) && ids.every((id) => frozen.has(id)) ? 'unchanged' : 'edited', true);
+  };
   const found = new Map(); // region → its live form
   const byPath = new Map();
   for (const p of proposals) {
     for (const r of p.regions) {
-      if (r.kind === 'file') found.set(r, byHunkId(r, files, r.fileHunkId));
-      else byPath.set(r.file, [...(byPath.get(r.file) ?? []), r]);
+      // A text hunk of a file still there got a `file` region only because its file was not read at ready_round.
+      const h = r.kind === 'file' && p.hunks.find((x) => x.id === r.hunkId);
+      if (h && h.kind === 'text' && h.fileStatus !== 'deleted') found.set(r, coarse(r));
+      else if (r.kind === 'file') {
+        const f = viewOf(r.file);
+        found.set(r, fileRegion(r, !f ? 'lost' : f.hunks.some((h) => h.id === r.fileHunkId) ? 'unchanged' : 'edited', false));
+      } else if (byPath.has(r.file)) byPath.get(r.file).push(r);
+      else byPath.set(r.file, [r]);
     }
   }
   for (const [path, regions] of byPath) {
     const lines = linesOf(path);
-    if (lines === undefined) { for (const r of regions) found.set(r, byHunkId(r, files, r.hunkId)); continue; }
-    const at = lines === null ? regions.map(() => ({ live: 'lost' })) : locateRegions(regions.map((r) => r.anchor), lines);
-    regions.forEach((r, k) => {
-      const edit = at[k].live === 'edited' ? editRows(r.anchor, lines, at[k]) : null;
-      found.set(r, { hunkId: r.hunkId, file: r.file, kind: 'lines', live: at[k].live, startLine: at[k].startLine ?? null, endLine: at[k].endLine ?? null, edit });
-    });
+    if (lines === undefined) { for (const r of regions) found.set(r, coarse(r)); continue; }
+    if (lines === null) { for (const r of regions) found.set(r, { ...fileRegion(r, 'lost', false), kind: 'lines' }); continue; }
+    try {
+      const at = locateRegions(regions.map((r) => r.anchor), lines, budget);
+      const placed = regions.map((r, k) => ({
+        hunkId: r.hunkId, file: r.file, kind: 'lines', tooLarge: false, live: at[k].live, startLine: at[k].startLine ?? null, endLine: at[k].endLine ?? null,
+        edit: at[k].live === 'edited' ? editRows(r.anchor, lines, at[k], budget) : null,
+      }));
+      regions.forEach((r, k) => found.set(r, placed[k]));
+    } catch (e) {
+      if (!(e instanceof OverBudget)) throw e;
+      for (const r of regions) found.set(r, coarse(r));
+    }
   }
   const located = proposals.map((p) => ({ p, regions: p.regions.map((r) => found.get(r)) }));
-  const frozen = new Map(proposals.flatMap((p) => p.hunks.map((h) => [h.id, p.id])));
   const owned = new Map(proposals.map((p) => [p.id, []]));
   const tangled = new Map(proposals.map((p) => [p.id, new Set()]));
   const userChanges = [];
+  // Per file: its located `lines` regions by start (disjoint but for zero-width places), and its found `file` regions.
+  const lineRegions = new Map();
+  const fileRegions = new Map();
+  for (const { p, regions } of located) {
+    for (const r of regions) {
+      if (r.live === 'lost') continue;
+      const into = r.kind === 'lines' ? lineRegions : fileRegions;
+      if (!into.has(r.file)) into.set(r.file, []);
+      into.get(r.file).push({ id: p.id, r });
+    }
+  }
+  for (const rs of lineRegions.values()) rs.sort((x, y) => x.r.startLine - y.r.startLine);
+  // The proposals whose located region holds change `c`: from the last region starting at or before it, back while
+  // one could still reach it.
+  const holding = (rs, c, into) => {
+    let lo = 0;
+    let hi = rs.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (rs[m].r.startLine <= c.at) lo = m + 1; else hi = m; }
+    for (let k = lo - 1; k >= 0 && rs[k].r.endLine + 1 >= c.at - 1; k--) if (inside(c, rs[k].r)) into.add(rs[k].id);
+  };
   for (const f of files) {
+    const rs = lineRegions.get(f.path) ?? [];
     for (const h of f.hunks) {
       const owners = new Set();
-      if (frozen.has(h.id)) owners.add(frozen.get(h.id));
-      else {
-        const changes = changedLines(h);
-        for (const { p, regions } of located) {
-          for (const r of regions) {
-            if (r.file !== f.path || r.live === 'lost') continue;
-            if (r.kind === 'file' || changes.some((c) => inside(c, r))) owners.add(p.id);
-          }
-        }
-      }
+      for (const c of changedLines(h)) holding(rs, c, owners);
+      if (!owners.size && frozen.has(h.id)) owners.add(frozen.get(h.id));
+      if (!owners.size) for (const x of fileRegions.get(f.path) ?? []) owners.add(x.id);
       const hunk = withFile(f, h);
       if (!owners.size) userChanges.push(hunk);
       for (const id of owners) {

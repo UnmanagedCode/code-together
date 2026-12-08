@@ -1248,6 +1248,10 @@
                           ],
                           "description": "startLine - 1 for an emptied region; null for a lost or file-level one."
                         },
+                        "tooLarge": {
+                          "type": "boolean",
+                          "description": "True when the file was too large (or too costly) to attribute line by line: the region is the whole file, followed by hunk id, and edit is null."
+                        },
                         "live": {
                           "type": "string",
                           "enum": [
@@ -1308,6 +1312,7 @@
                         "file",
                         "startLine",
                         "endLine",
+                        "tooLarge",
                         "live",
                         "edit"
                       ],

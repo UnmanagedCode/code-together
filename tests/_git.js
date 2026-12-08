@@ -1,4 +1,4 @@
-// Copied from code-review tests/_git.js; adapted: temp dir prefix ct-
+// Copied from code-review tests/_git.js; adapted: temp dir prefix ct-; git output up to 64 MB
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -14,6 +14,7 @@ export const localPlace = (dir) => ({ system: 'local', remoteId: null, path: dir
 export function git(dir, ...args) {
   return execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], {
     encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, GIT_AUTHOR_DATE: DATE, GIT_COMMITTER_DATE: DATE, LC_ALL: 'C' },
   }).trim();
 }
