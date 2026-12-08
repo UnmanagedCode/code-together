@@ -31,17 +31,33 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | Route | Query | Answer |
 |---|---|---|
 | `GET /api/sessions` | `status`: `open` (default: every session not closed) or `all` | `{ok, sessions: SessionSummary[]}`: not closed first, then latest `lastActivityAt` |
-| `GET /api/sessions/:id` | | `{ok, session: SessionSummary, spec, views, viewError}` |
+| `GET /api/sessions/:id` | | `{ok, session: SessionSummary, spec, views, viewError, proposals, userChanges, unproposed}` |
 | `GET /api/sessions/:id/diff` | `view` (required): `round`, `staged`, `whole`; `path`; `commit` (`whole` only) | `{ok, view, commit, readOnly, files}` |
 | `GET /api/sessions/:id/file` | `view`, `path` (required), `side` (`old`/`new`, default `new`), `commit`, `start`, `end` | `{ok, path, side, total, lines: [{n, text}]}` |
+| `GET /api/sessions/:id/spec/:v` | | `{ok, spec: SpecVersion}` (version `v`) |
+| `PUT /api/sessions/:id/spec` | body `{text, base, note?}` | `{ok, spec: {version, at, unchanged}}`: a new version by the human |
+| `PUT /api/sessions/:id/proposals/:pid/verdict` | body `{verdict: "approved" \| "rejected" \| null}` | `{ok, proposal: {id, verdict}}`: the human's verdict (null clears it) |
 | `GET /api/events` | | `text/event-stream` (below) |
 | `POST /api/mcp` | | cc's MCP envelope (below) |
 
 - **SessionSummary:** the `SessionSummary` definition in `conductor.plugin.json` (`outputSchema` of `open_session`). `link` is the session's plugin link (below).
-- **Session detail:**
-  - `spec`: `{version, text, by: {kind: "session", sessionId, role}, at, diff: null}`, the current version.
+- **Session detail** (`getSession`, `src/detail.js`):
+  - `spec`: the current SpecVersion.
   - `views`: `{round, staged, whole}`, each `{files: FileEntry[], hunks}`; `whole` adds `commits: [{sha, short, subject}]` for merge-base..HEAD, newest first, at most `MAX_SESSION_COMMITS` (`src/core/git.js`). `null` with a `viewError`.
   - `viewError`: `{code, reason}` when the checkout cannot be read now; the codes are `UNREADABLE` (`src/views.js`).
+  - `proposals`: the current round's Proposals, in file → line order of their first hunk.
+  - `userChanges`: FileHunks; in review, the live Round hunks in no proposal (else `[]`).
+  - `unproposed`: FileHunks; while drafting, the live Round hunks no proposal lists (else `[]`).
+  - Differs from the MCP `get_session` json on purpose: REST carries `proposals`, `userChanges` and `unproposed` in full at the top level, and its `views.round` has no `unproposed` / `userChanges` id lists; MCP drops the three and names those hunks by id in `views.round` (`get_round` has the proposals).
+- **SpecVersion:** `{version, text, by: Author, at, note, diff}`; `diff` is DiffRows from the version before, null for v1. **Author:** `{kind: "human"}` or `{kind: "session", sessionId, role: "worker" | "conductor"}`.
+- **DiffRow** (`lineDiff`, `src/lineDiff.js`): `{kind: "ctx" | "add" | "del", oldN, newN, text}`, 1-based line numbers, null on the side a row lacks.
+- **FileHunk:** a hunk (as in **diff** below) plus `file` (its path) and `fileStatus` (its file's status).
+- **Proposal:** `{id: "p<n>", round, title, why, specRef, proposedBy: Author, createdAt, hunks: FileHunk[], verdict, state, edited, lost, entangled, attribution}`.
+  - `hunks`: as `propose` froze them, re-read at `ready_round` (same ids).
+  - `verdict`: `"approved"`, `"rejected"` or null. `state`: `committed`/`staged` (from the worker's later outcome), else the verdict, else `"proposed"`.
+  - `edited`, `lost`, `entangled`: from `attribution` (false without one).
+  - `attribution`: null outside review or without a snapshot; else `{live, regions, liveHunks: FileHunk[], entangledWith: [id]}`, `live` `"unchanged"`, `"edited"` or `"lost"`.
+  - **Region:** `{hunkId, file, kind: "lines" | "file", byFile, live, startLine, endLine, edit}`; `kind` is `file` for a file-level hunk, a deleted file, or a file attributed as a whole; `byFile` is why for the last, else null: `"tooLarge"` (the file is over `MAX_FILE_BYTES` or `MAX_ATTRIBUTED_LINES`, or past `MAX_LOCATE_STEPS` of locating work, each per file) or `"readLimit"` (the read's byte total over the round's files, a third of `MAX_DIFF_BYTES`, was spent before it); such a region follows its hunk id, holds every hunk of its file, and reads `edited` once any live hunk of that file is not a frozen proposal hunk; `startLine`/`endLine` where it is now (null when lost or for a `file` region; `endLine = startLine − 1` for an emptied one); `edit`: DiffRows proposed → yours of an edited `lines` region, numbered as file lines (proposed as readied, yours as now), else null.
 - **FileEntry:** `{path, oldPath, status (added|modified|deleted|renamed), binary, tooLarge, additions, deletions, hunkIds, sig}`. `sig` changes whenever the file's diff does; the UI refetches an open file when it moves. MCP json output drops `sig`.
 - **diff:** `files` are FileEntries with `hunks` (`{id, kind: "text", header, oldStart, oldLines, newStart, newLines, lines: [{t: ctx|add|del, old, new, text, noEol?}]}`, or `{id, kind: "file", lines: []}` for a binary or too-large file). With `path`: that one file, plus `lineCount: {old, new}` (null on a side that does not exist or for a binary file); without: every file, `lineCount: null`.
   - `commit`: a full sha or a prefix of at least 7 hex digits of a commit in merge-base..HEAD; the answer's `commit` is `{sha, subject}`, else `null`. Its diff is the commit against its parent (the empty tree for a root commit).
@@ -61,6 +77,19 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | `CONDUCTOR_UNAVAILABLE` (502) | cc did not answer |
 | `STORE_UNCONFIGURED` (503) | `CONDUCTOR_PLUGIN_DATA_DIR` is not an absolute path |
 
+### Refusals of the write routes
+
+| Code | When |
+|---|---|
+| `INVALID_ARGUMENT` (400) | a blank spec, `base` not an integer, a `note` not a string, a `verdict` other than the three, no `verdict`, a spec version out of range |
+| `BODY_TOO_LARGE` (413) | a spec over `MAX_SPEC_CHARS` or a note over `MAX_SPEC_NOTE_CHARS` (`src/spec.js`); any request body (the MCP envelope included) over `MAX_BODY_BYTES` (`src/routes.js`) |
+| `SPEC_CONFLICT` (409) | `base` is not the current version; `version` in the body names it |
+| `SESSION_CLOSED` (409) | the session is closed |
+| `PROPOSAL_UNKNOWN` (404) | no such proposal |
+| `ROUND_NOT_IN_REVIEW` (409) | the proposal is not of the current round, or that round is not in review |
+| `PROPOSAL_LOST` (409) | approving a proposal whose lines can't be found |
+| the read refusals above | approving reads the checkout |
+
 ## Event stream
 
 `GET /api/events`: one `event: session` per session write, `data: {"id": "<session id>", "rev": <n>}`; a `: heartbeat` comment every `HEARTBEAT_MS` (`src/routes.js`). The UI refetches the list on any event and an open session on its own id.
@@ -77,10 +106,17 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | Tool | Arguments | json `structured` | Refusals |
 |---|---|---|---|
 | `open_session` (conductor) | `project`, `worktree`, `worker`, `spec` (required), `title` | `{session}` | `CALLER_UNKNOWN`, `NOT_CONDUCTOR`, `INVALID_ARGUMENT`, `BODY_TOO_LARGE` (spec over `MAX_SPEC_CHARS`, `src/spec.js`), `PROJECT_UNKNOWN`, `CHECKOUT_UNKNOWN` (also when cc names no base branch), `WORKER_UNKNOWN` (not a live session in that project/worktree), `SESSION_EXISTS` (`details.id`: the open one), `CONDUCTOR_UNAVAILABLE` |
-| `get_session` | `session` | the session detail without `ok` | `SESSION_UNKNOWN` |
+| `get_session` | `session` | the session detail without `ok`, `proposals`, `userChanges` and `unproposed`, and without `sig`; `views.round` adds `unproposed` and `userChanges` as hunk ids | `SESSION_UNKNOWN` |
+| `update_spec` (worker or conductor) | `session`, `spec`, `base` (required), `note` | `{spec: {version, at, unchanged}}` | `CALLER_UNKNOWN`, `NOT_SESSION_AGENT`, `SESSION_CLOSED`, `INVALID_ARGUMENT`, `BODY_TOO_LARGE`, `SPEC_CONFLICT` (`details.version`) |
+| `propose` (worker) | `session`, `proposals` (required): `[{title, why, hunks: [hunk id], spec?}]` | `{round: {n, state}, proposals: [{id, title, hunks, kept}], unproposed: [hunk id]}` | `CALLER_UNKNOWN`, `NOT_SESSION_WORKER`, `SESSION_CLOSED`, `ROUND_NOT_DRAFTING`, `INVALID_ARGUMENT`, `PROPOSAL_EMPTY`, `BODY_TOO_LARGE` (a `why` over `MAX_WHY_CHARS`, `src/proposals.js`), `HUNK_TWICE` / `HUNK_UNKNOWN` (`details.hunks`), the read refusals |
+| `ready_round` (worker) | `session` | `{round: {n, state}, link}` | `CALLER_UNKNOWN`, `NOT_SESSION_WORKER`, `SESSION_CLOSED`, `ROUND_NOT_DRAFTING`, `NO_PROPOSALS`, `STALE_PROPOSALS` (`details.proposals: [{id, hunks}]`), `UNPROPOSED_HUNKS` (`details.hunks: [{id, file, header}]`), the read refusals |
+| `get_round` | `session`, `round` (default: the current one) | `{round: {n, state, choice, specVersion}, spec: {version, diff}, proposals: [{id, title, why, specRef, state, edited, lost, entangledWith, hunks: [{id, file, header}], regions: [{file, startLine, endLine, byFile, live, edit}]}], userChanges, unproposed}`; `userChanges` and `unproposed` are `[{id, file, header, lines}]`, `lines` unified-diff text (`" "`, `"+"`, `"-"` prefixed), `header` null for a file-level hunk | `SESSION_UNKNOWN`, `INVALID_ARGUMENT`, `ROUND_UNKNOWN`, the read refusals |
 | `close_session` (conductor) | `session`, `outcome` (`landed`/`abandoned`) | `{session}` | `CALLER_UNKNOWN`, `NOT_CONDUCTOR`, `INVALID_ARGUMENT`, `SESSION_UNKNOWN`, `SESSION_CLOSED` |
 
-A title longer than `MAX_TITLE_CHARS` (`src/sessions.js`) is clipped.
+- A title longer than `MAX_TITLE_CHARS` (`src/sessions.js`) is clipped; a proposal title longer than `MAX_PROPOSAL_TITLE_CHARS` and a spec reference longer than `MAX_SPEC_REF_CHARS` (`src/proposals.js`) are clipped.
+- `propose` replaces the round's whole list; an entry listing exactly the hunk set of one it replaces keeps that id (`kept: true`), others take the next `p<n>`.
+- `ready_round` re-reads each proposal's hunks from the live Round view, records its regions on the working tree, moves the round to `review` and hands the turn to the human.
+- "The read refusals": the checkout cannot be read (`CHECKOUT_GONE`, `BASE_UNKNOWN`, `INDEX_UNREADABLE`, `DIFF_TOO_LARGE`, `TEMP_UNUSABLE`, `SYSTEM_UNREACHABLE`, `GIT_UNAVAILABLE`, `GIT_TIMEOUT`, `CONDUCTOR_UNAVAILABLE`).
 
 ## UI routes and links
 

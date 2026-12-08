@@ -6,12 +6,12 @@ A code-conductor (cc) plugin for pair-programming with an agent on a small code 
 
 1. You shape a spec in chat with the conductor.
 2. The conductor creates a dedicated worktree and a worker, and opens a **session** on it (`open_session`).
-3. The worker proposes changes into the working tree, uncommitted, each with a **where** and a **why**.
-4. You approve (the worker stages approved changes when the round is submitted), edit in place, reject or comment, and may reshape the pinned spec.
+3. The worker drafts changes into the working tree, uncommitted, and proposes them, each with a **where** and a **why**; then it ends its turn.
+4. You approve (the worker stages approved changes when the round is submitted) or reject each proposal, edit the files directly in your own editor (code-together recognises your edits: inside a proposal, outside every one), and may reshape the pinned spec.
 5. Each round you choose **Continue** (keep staged) or **Commit**.
 6. The conductor relays every round and closes the session (`close_session`).
 
-Views: **Round** (index → working tree), **Staged** (HEAD → index), **Whole worktree** (merge base → working tree, with a read-only drill-down into each branch commit).
+Views: **Round** (the round's proposals over index → working tree, and your own changes outside them), **Staged** (HEAD → index), **Whole worktree** (merge base → working tree, with a read-only drill-down into each branch commit).
 
 The plugin itself never writes git or the working tree; all git writes are done by the worker.
 
@@ -21,10 +21,13 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **Requires a cc with `POST /api/exec` and the project location route** (`/api/projects/:name/location`); every git read runs through them.
 - **Each System** (where a project lives) needs git ≥ 2.17, the POSIX sh tools the scripts use, and a `TMPDIR` that is an existing absolute directory outside the checkout and its git dir.
 - **Filter drivers run.** Working-tree reads, and the `hash-object` that restages a path the index dropped, run the clean/smudge filter drivers the repo configures. Hooks never run (`core.hooksPath=/dev/null` on every git call), and `--no-ext-diff` and `--no-textconv` keep external diff and textconv drivers off.
-- **The session is read-only.** There are no proposals, verdicts, spec edits, threads, submission or finishing; a session stays in round 1 `drafting`, and the UI has no Submit or Finish. Staged and the commit drill-down are read-only views in any case.
-- **The Round tab** shows the raw unstaged diff (index → working tree, plus untracked files).
-- **Working-tree edits show by polling** (`IDLE_POLL_MS`, `frontend/src/state/session.ts`): an edit in the worktree emits no event.
-- **Open in editor** renders only inside cc (it needs the cc bridge) and only on Whole worktree file headers.
+- **No submission, threads or finishing yet.** Proposals, verdicts and spec versions are recorded and your edits attributed, but no round is submitted to the worker: a session stays in round 1, and the UI has no Submit or Finish. Staged and the commit drill-down are read-only views in any case.
+- **Edits made while the worker is drafting are read as the worker's**: only a round in review attributes working-tree changes to you.
+- **An edit that destroys a proposal's surrounding lines makes it `lost`**: it can be rejected or left without a verdict, not approved.
+- **`-U3` hunks can merge nearby edits into one unit**: your edit within a few lines of a proposed change joins that proposal's live hunk.
+- **Large files are attributed by file, not by line**: a region file over `MAX_FILE_BYTES` (`src/core/git.js`) or `MAX_ATTRIBUTED_LINES` (`src/rounds.js`), or past its locating budget `MAX_LOCATE_STEPS` (`src/attribution.js`), each per file, or one past the read's byte total over the round's files, follows its hunk id, every edit in it belongs to its proposals, and its card reads edited with no proposed → yours comparison, saying why.
+- **Working-tree edits show by polling** (`REVIEW_POLL_MS` in review, else `IDLE_POLL_MS`, `frontend/src/state/session.ts`): an edit in the worktree emits no event.
+- **Open in editor** renders only inside cc (it needs the cc bridge).
 - **A fresh worktree of this repo needs `npm install`** (dependencies and the built UI are not tracked).
 
 ## Quick start
@@ -49,9 +52,9 @@ cc starts the backend with `npm start` and sets `CONDUCTOR_PLUGIN_DATA_DIR` and 
 ```
 server.js            HTTP entry: /health, /api, the built UI; migrates the store, then listens
 conductor.plugin.json  cc manifest: frontend, backend, MCP tools and their schemas
-src/                 sessions, views, routes, MCP tools, text rendering, links, migrations
+src/                 sessions, spec, rounds, proposals, attribution, views, routes, MCP tools, text rendering, links, migrations
 src/core/            files copied from the code-review plugin (see docs/architecture.md)
-frontend/src/        App, features (session list, session view), lib, state
+frontend/src/        App, features (session list, session view, round), lib, state
 frontend/src/core/   UI files copied from code-review: diff renderer, resource cache, SSE client
 tests/               backend tests and their fixtures (_fakeCc, _git, _world, _store, _schema)
 harness/playwright/  visual harness: seed.mjs, snap.mjs

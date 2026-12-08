@@ -254,3 +254,59 @@ test('a FIFO or a symlink among the sharedindex.* files is never opened; a non-r
   for (const reason of [orphan.viewError.reason, body.reason]) assert.ok(!reason.includes(tmp) && !reason.includes('ct-index-'), reason);
   assert.deepEqual(fs.readdirSync(tmp), []);
 });
+
+/** Every proposal-flow read and write of a session in review, over REST and MCP in both formats. */
+async function reviewAll(id) {
+  for (const format of ['json', 'text']) {
+    await mcp('get_session', { session: id }, worker(), format);
+    await mcp('get_round', { session: id }, worker(), format);
+    await mcp('get_round', { session: id, round: 1 }, conductor(), format);
+    await mcp('update_spec', { session: id, spec: `${SPEC}\n${format}\n`, base: (await call('GET', `/sessions/${id}`)).spec.version }, worker(), format);
+  }
+  await call('PUT', `/sessions/${id}/spec`, { text: `${SPEC}\nhuman\n`, base: (await call('GET', `/sessions/${id}`)).spec.version, note: 'mine' });
+  await call('GET', `/sessions/${id}/spec/1`);
+  await call('GET', `/sessions/${id}/spec/2`);
+  for (const verdict of ['approved', 'rejected', null]) for (const pid of ['p1', 'p2', 'p3']) await call('PUT', `/sessions/${id}/proposals/${pid}/verdict`, { verdict });
+}
+
+test('proposing, readying and reviewing a round, with the user editing inside a region and outside every one, leave the checkout, git and TMPDIR untouched', async () => {
+  // Invariant: the round tools and the routes the review uses only read the working tree, its index and git, whatever the user did to the files.
+  w = await world();
+  dirty(w.wt);
+  const commit = w.wt.git('rev-parse', 'HEAD');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, w.wt.dir];
+  const sig = () => roots.map(treeSig);
+  const before = sig();
+
+  // Two sessions in turn on the same draft: one proposes and readies in json, the other in text.
+  const ids = [];
+  for (const format of ['json', 'text']) {
+    const opened = await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json');
+    const id = opened.structured.session.id;
+    ids.push(id);
+    const { views } = (await mcp('get_session', { session: id }, worker(), 'json')).structured;
+    const hunks = views.round.files.flatMap((f) => f.hunkIds);
+    await mcp('propose', { session: id, proposals: [{ title: 'one', why: 'w', hunks: hunks.slice(0, 1) }] }, worker(), format);
+    await mcp('get_round', { session: id }, worker(), format);
+    await mcp('propose', { session: id, proposals: hunks.map((h, i) => ({ title: `p${i}`, why: 'w', hunks: [h] })) }, worker(), format);
+    await mcp('ready_round', { session: id }, worker(), format);
+    assert.deepEqual(sig(), before, `${format}: proposing and readying`);
+    if (format === 'json') await mcp('close_session', { session: id, outcome: 'abandoned' }, conductor(), 'json');
+  }
+  const id = ids[1];
+
+  // The user, in their editor: inside the a.js region and a file of their own.
+  w.wt.write('a.js', editLines({ 2: 'two', 12: 'TWELVE', 13: 'thirteen' }));
+  w.wt.write('mine.txt', 'mine\n');
+  const edited = sig();
+  const detail = await call('GET', `/sessions/${id}`);
+  assert.ok(detail.proposals.some((p) => p.edited), 'a proposal is edited');
+  assert.ok(detail.userChanges.some((u) => u.file === 'mine.txt'), 'the user\'s file is a user change');
+  await readAll(id, commit);
+  await reviewAll(id);
+  assert.deepEqual(sig(), edited);
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});

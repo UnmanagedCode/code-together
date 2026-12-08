@@ -11,7 +11,8 @@ import { navigate, useRoute } from '@/lib/route';
 import type { SessionDetail, ViewName } from '@/lib/types';
 import { turnLabel } from '@/features/sessions/turn';
 import { useSessionDetail } from '@/state/session';
-import { SpecPanel } from './SpecPanel';
+import { RoundPane } from '@/features/round/RoundPane';
+import { SpecPanel, type SpecDraft } from './SpecPanel';
 import { ViewPane } from './ViewPane';
 
 /** At this width and up the spec is a pinned panel; below it, the first tab. */
@@ -65,6 +66,8 @@ export function SessionView({ id }: { id: string }) {
   const res = useSessionDetail(id);
   // Below desktop width the spec is a tab of its own; it is page state, not route state.
   const [specTab, setSpecTab] = useState(false);
+  // The spec panel moves between the aside and the Spec tab (and unmounts behind another tab): its unsaved edit lives here.
+  const [specDraft, setSpecDraft] = useState<SpecDraft | null>(null);
   const detail = res.data;
   if (!detail) return res.error ? <ErrorState error={res.error} onRetry={() => res.reload()} /> : <Loading label="Loading session" />;
 
@@ -76,14 +79,19 @@ export function SessionView({ id }: { id: string }) {
     setSpecTab(false);
     if (v !== view) navigate({ view: v as ViewName, file: undefined, commit: undefined });
   };
-  const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto"><SpecPanel spec={detail.spec} /></div>
+  const reload = () => res.reload();
+  const spec = <SpecPanel sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft} onChanged={reload} />;
+  const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto">{spec}</div>
     : detail.viewError ? <ViewError error={detail.viewError} />
-      : <ViewPane detail={detail} view={view} route={route} />;
+      : view === 'round' ? <RoundPane detail={detail} onChanged={reload} />
+        : <ViewPane detail={detail} view={view} route={route} />;
+  // Round counts its proposals; the other tabs their files.
+  const count = (v: ViewName) => (v === 'round' ? detail.proposals.length : detail.views?.[v].files.length);
   return (
     <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
       <Header detail={detail} />
       <div className="flex min-h-0 flex-1">
-        {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r"><SpecPanel spec={detail.spec} /></aside>}
+        {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r">{spec}</aside>}
         <div className="flex min-w-0 flex-1 flex-col">
           <Tabs value={tab} onValueChange={choose} className="border-b px-3 py-1.5">
             <TabsList>
@@ -91,7 +99,7 @@ export function SessionView({ id }: { id: string }) {
               {TABS.map((t) => (
                 <TabsTrigger key={t.value} value={t.value} className="max-[22rem]:px-1.5">
                   {t.label === t.short ? t.label : <><span className="max-md:hidden">{t.label}</span><span className="md:hidden">{t.short}</span></>}
-                  {detail.views && <span className="ml-1 text-xs text-muted-foreground">{detail.views[t.value].files.length}</span>}
+                  {count(t.value) !== undefined && <span className="ml-1 text-xs text-muted-foreground">{count(t.value)}</span>}
                 </TabsTrigger>
               ))}
             </TabsList>

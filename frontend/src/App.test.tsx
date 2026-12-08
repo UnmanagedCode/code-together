@@ -29,13 +29,16 @@ const fileDiff = (p: string, text: string): DiffFile => ({
 });
 const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
   ok: true, session: summary(),
-  spec: { version: 1, text: '# Port check\n\n- `--port` is an integer\n', by: { kind: 'session', sessionId: 'c1', role: 'conductor' }, at: '2026-01-01T00:00:00.000Z', diff: null },
+  spec: { version: 1, text: '# Port check\n\n- `--port` is an integer\n', by: { kind: 'session', sessionId: 'c1', role: 'conductor' }, at: '2026-01-01T00:00:00.000Z', note: null, diff: null },
   views: {
     round: { files: [entry('a.js')], hunks: 1 },
     staged: { files: [entry('b.js')], hunks: 1 },
     whole: { files: [entry('a.js'), entry('b.js')], hunks: 2, commits: [{ sha: SHA, short: SHA.slice(0, 7), subject: 'first step' }] },
   },
-  viewError: null, ...over,
+  viewError: null,
+  proposals: [], userChanges: [],
+  unproposed: [{ ...fileDiff('a.js', 'round:a.js').hunks[0], file: 'a.js', fileStatus: 'modified' }],
+  ...over,
 });
 
 /** The backend of one session: its detail, per-view file diffs (text `<view>:<path>`) and one commit's listing. */
@@ -74,7 +77,7 @@ test('with no session the list says how to start one', async () => {
   expect(await screen.findByText('No pairing sessions. Ask the conductor to pair on a change.')).toBeTruthy();
 });
 
-test('a session shows its spec and Round\'s first file; the tabs switch the view and its file list', async () => {
+test('a session shows its spec and Round\'s changes; the tabs switch the view and its file list', async () => {
   // Invariant: each tab reads its own view (`view=` on the diff request) and lists that view's files.
   const api = sessionWorld();
   history.replaceState(null, '', '?session=s-0123456789');

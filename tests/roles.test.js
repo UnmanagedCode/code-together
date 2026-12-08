@@ -77,3 +77,18 @@ test('a new session holds the spec as v1 by the conductor and round 1 drafting; 
   const titled = await call('open_session', { ...OPEN, worktree: 'other', worker: 'w2', title: '  Short  ' }, conductor());
   assert.equal(titled.structured.session.title, 'Short');
 });
+
+test('propose and ready_round are the session worker\'s alone; update_spec its worker\'s or a conductor\'s', async () => {
+  // Invariant: the backend checks the caller against the session's own worker, whatever cc offered the tool to.
+  w = await world();
+  const id = (await call('open_session', OPEN, conductor())).structured.session.id;
+  w.wt.write('b.js', 'x\n');
+  for (const caller of [conductor(), worker('w2')]) {
+    assert.equal((await call('propose', { session: id, proposals: [] }, caller)).code, 'NOT_SESSION_WORKER');
+    assert.equal((await call('ready_round', { session: id }, caller)).code, 'NOT_SESSION_WORKER');
+  }
+  assert.equal((await call('propose', { session: id, proposals: [] }, undefined)).code, 'CALLER_UNKNOWN');
+  assert.equal((await call('update_spec', { session: id, spec: 'x', base: 1 }, worker('w2'))).code, 'NOT_SESSION_AGENT');
+  assert.ok((await call('propose', { session: id, proposals: [] }, worker())).structured);
+  assert.ok((await call('update_spec', { session: id, spec: 'x', base: 1 }, conductor('c2'))).structured);
+});

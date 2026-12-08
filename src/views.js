@@ -103,6 +103,18 @@ export async function buildSessionSnapshot(place, base, prefetch = [], given = {
   const untracked = [...parseDiff(text), ...extra];
   const restaged = new Set(restage);
   const prefetched = new Map(reads.map((p, i) => [p, done.prefetch[i]]));
+  // Why the prefetch skipped a path: its own size ('tooLarge'), or its byte total over the reads ('readLimit'). With
+  // nothing read before a skipped path only its size (or a failed read) can explain it; after a read, it is measured.
+  const skipped = new Map();
+  const measure = [];
+  let readBefore = false;
+  reads.forEach((p, i) => {
+    const got = done.prefetch[i];
+    if (got === 'lazy') { if (readBefore) measure.push(p); else skipped.set(p, 'tooLarge'); }
+    else if (got?.content) readBefore = true;
+  });
+  const measured = measure.length ? await git.sizes(place, measure) : [];
+  measure.forEach((p, i) => skipped.set(p, (measured[i] ?? Infinity) > limits.maxFileBytes ? 'tooLarge' : 'readLimit'));
   const views = {
     round: view([...parseDiff(scan.unstaged), ...untracked]),
     staged: view(parseDiff(scan.staged)),
@@ -115,8 +127,18 @@ export async function buildSessionSnapshot(place, base, prefetch = [], given = {
     const content = got !== undefined && got !== 'lazy' ? got?.content ?? null : await git.readWorktreeFile(place, rel);
     return content === null ? null : git.splitLines(content);
   }
+  /**
+   * Working-tree lines of `rel` as prefetched: null when absent, undefined when not asked for; past the prefetch caps,
+   * why: 'tooLarge' (over the per-file size cap) or 'readLimit' (over the prefetch's byte total).
+   */
+  function prefetchedLines(rel) {
+    const got = prefetched.get(rel);
+    if (got === undefined) return undefined;
+    if (got === 'lazy') return skipped.get(rel);
+    return got === null ? null : git.splitLines(got.content);
+  }
   return {
-    headSha: scan.head, mergeBase: scan.mergeBase, views, commits: scan.commits,
+    headSha: scan.head, mergeBase: scan.mergeBase, views, commits: scan.commits, worktreeLines, prefetchedLines,
     /** Lines of `f` (an entry of view `name`) on `side`, or null when the file is absent there. */
     lines: (name, f, side) => sideLines(place, f, side, name === 'staged' ? null : worktreeLines),
   };
@@ -151,10 +173,10 @@ export const fileEntry = (f) => ({
 });
 
 /**
- * Lazy, memoised view of a session's checkout and snapshot for one request: `snapshot()` runs at most once.
- * A worktree cc no longer lists is CHECKOUT_GONE.
+ * Lazy, memoised view of a session's checkout and snapshot for one request: `snapshot()` runs at most once, reading
+ * the working-tree files `prefetch` names in the same call. A worktree cc no longer lists is CHECKOUT_GONE.
  */
-export function sessionEnv(session) {
+export function sessionEnv(session, prefetch = []) {
   let co;
   let snap;
   const env = {
@@ -166,7 +188,7 @@ export function sessionEnv(session) {
       return co;
     },
     snapshot() {
-      snap ??= (async () => buildSessionSnapshot((await env.checkout()).place, session.baseBranch))();
+      snap ??= (async () => buildSessionSnapshot((await env.checkout()).place, session.baseBranch, prefetch))();
       return snap;
     },
     /** The snapshot, or a `viewError` {code, reason} when the checkout cannot be read now. */
@@ -182,13 +204,17 @@ export function sessionEnv(session) {
   return env;
 }
 
-/** Read path: `fn(session, env)` on the stored session, lock-free. */
-export function viewSession(id, fn) {
+/** Read path: `fn(session, env)` on the stored session, lock-free; `prefetch(session)` names the working-tree files the snapshot reads. */
+export function viewSession(id, fn, { prefetch } = {}) {
   const session = store.read(id);
   if (!session) return refuse('SESSION_UNKNOWN', `unknown session: ${id}`);
-  return fn(session, sessionEnv(session));
+  return fn(session, sessionEnv(session, prefetch?.(session)));
 }
 
+/** Write path: `fn(session, env)` under the session's lock (`store.mutate`: persisted when changed, not on a refusal). */
+export function inSession(id, fn, { prefetch } = {}) {
+  return store.mutate(id, (session) => fn(session, sessionEnv(session, prefetch?.(session))));
+}
 
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
 

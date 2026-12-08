@@ -12,15 +12,17 @@ import { useCommitFiles } from '@/state/session';
 import { CommitList } from './CommitList';
 import { FileList } from './FileList';
 
-const EMPTY: Record<ViewName, string> = {
-  round: 'No unstaged changes',
+/** The views shown as a file list beside the open file's diff (Round has its own pane). */
+export type FileView = Exclude<ViewName, 'round'>;
+
+const EMPTY: Record<FileView, string> = {
   staged: 'Nothing staged',
   whole: 'No changes against the base branch',
 };
-const LIST_LABEL: Record<ViewName, string> = { round: 'Round files', staged: 'Staged files', whole: 'Whole worktree files' };
+const LIST_LABEL: Record<FileView, string> = { staged: 'Staged files', whole: 'Whole worktree files' };
 
 /** The open file's diff; Whole worktree (outside a commit) offers Open in editor on files the working tree still has. */
-function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSummary; view: ViewName; commit?: string; entry: FileEntry; onBack?: () => void }) {
+function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSummary; view: FileView; commit?: string; entry: FileEntry; onBack?: () => void }) {
   const diff = useFileDiff({ sessionId: session.id, view, commit, path: entry.path, sig: entry.sig });
   const link = view === 'whole' && !commit && entry.status !== 'deleted' ? openFileLink({ project: session.project, worktree: session.worktree, path: entry.path }) : null;
   const extra = (
@@ -36,7 +38,7 @@ function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSu
  * One view of the session: its file list (and in Whole worktree the commits) beside the open file's diff; on a phone the
  * list, or the open file with a way back.
  */
-export function ViewPane({ detail, view, route }: { detail: SessionDetail; view: ViewName; route: Route }) {
+export function ViewPane({ detail, view, route }: { detail: SessionDetail; view: FileView; route: Route }) {
   const wide = useMediaQuery(WIDE_QUERY);
   const listing = detail.views![view];
   const commit = view === 'whole' ? route.commit : undefined;

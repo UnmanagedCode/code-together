@@ -226,7 +226,7 @@
       },
       {
         "name": "get_session",
-        "description": "A session: its summary, current spec and live views of the worktree — Round (index → working tree, untracked included), Staged (HEAD → index) and Whole worktree (merge base with the base branch → working tree, with its commits). `viewError` instead of views when the worktree cannot be read now.",
+        "description": "A session: its summary, current spec (with its diff from the version before) and live views of the worktree — Round (index → working tree, untracked included), Staged (HEAD → index) and Whole worktree (merge base with the base branch → working tree, with its commits). Round also names the live hunks no proposal lists while the round is drafting (`unproposed`) and, in review, the user's own changes outside every proposal (`userChanges`); get_round has the proposals. `viewError` instead of views when the worktree cannot be read now.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -454,7 +454,58 @@
                   "type": "string"
                 },
                 "diff": {
-                  "type": "null"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "A line-diff row: context, added or deleted, with its 1-based line number on each side (null on the side it lacks).",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "ctx",
+                              "add",
+                              "del"
+                            ]
+                          },
+                          "oldN": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "newN": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "oldN",
+                          "newN",
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Rows from the version before to this one; null for v1."
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The writer's one-line note on this version."
                 }
               },
               "required": [
@@ -462,6 +513,7 @@
                 "text",
                 "by",
                 "at",
+                "note",
                 "diff"
               ],
               "additionalProperties": false
@@ -526,11 +578,27 @@
                         },
                         "hunks": {
                           "type": "integer"
+                        },
+                        "unproposed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "While drafting: ids of live hunks no proposal lists (ready_round refuses while any remain)."
+                        },
+                        "userChanges": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "In review: ids of live hunks outside every proposal's region, the user's own changes."
                         }
                       },
                       "required": [
                         "files",
-                        "hunks"
+                        "hunks",
+                        "unproposed",
+                        "userChanges"
                       ],
                       "additionalProperties": false
                     },
@@ -726,6 +794,634 @@
             "spec",
             "views",
             "viewError"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "update_spec",
+        "description": "The session's worker or the conductor. Writes a new version of the spec when what is being built moves away from it. `base` is the version you edited (get_session `spec.version`): SPEC_CONFLICT (details.version) when it has moved since — re-read it and redo the edit. A text identical to the current version writes nothing (`unchanged`).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "spec": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The whole new spec text (markdown)."
+            },
+            "base": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The spec version this text was edited from."
+            },
+            "note": {
+              "type": "string",
+              "description": "One line on what changed and why, shown beside the version."
+            }
+          },
+          "required": [
+            "session",
+            "spec",
+            "base"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "spec": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "version",
+                "at",
+                "unchanged"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "spec"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "propose",
+        "audience": "worker",
+        "description": "Worker only, while the round is drafting. Replaces the round's proposals with `proposals`, one per concern. Each is {title, why, hunks, spec?}: `why` (markdown) says why this change, tied to the spec; `hunks` are hunk ids of get_session's Round view (`views.round.files[].hunkIds`), each in exactly one proposal (HUNK_TWICE, HUNK_UNKNOWN with details.hunks); `spec` names the spec item it serves. A proposal listing the same hunks as before keeps its id (`kept`). Answers the live hunk ids still in no proposal (`unproposed`): propose or revert them before ready_round.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "proposals": {
+              "type": "array",
+              "description": "The round's whole proposal list: [{title: string, why: string (markdown), hunks: [hunk id], spec?: string}].",
+              "items": {
+                "type": "object",
+                "description": "{title, why, hunks: [hunk id], spec?}"
+              }
+            }
+          },
+          "required": [
+            "session",
+            "proposals"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "drafting",
+                    "review",
+                    "submitted"
+                  ]
+                }
+              },
+              "required": [
+                "n",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            "proposals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "hunks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kept": {
+                    "type": "boolean",
+                    "description": "It listed the same hunks before and keeps its id."
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "hunks",
+                  "kept"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "unproposed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Live Round hunk ids no proposal lists."
+            }
+          },
+          "required": [
+            "round",
+            "proposals",
+            "unproposed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "ready_round",
+        "audience": "worker",
+        "description": "Worker only. Ends your drafting turn: the round goes to review, and the user reviews it in code-together, editing the files in their own editor if they like, until they submit it. Refuses UNPROPOSED_HUNKS (details.hunks: live hunks in no proposal) and STALE_PROPOSALS (details.proposals: proposed hunks no longer live — propose again). Answers the session's link.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            }
+          },
+          "required": [
+            "session"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "drafting",
+                    "review",
+                    "submitted"
+                  ]
+                }
+              },
+              "required": [
+                "n",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            "link": {
+              "type": "string",
+              "description": "Opens the session in code-together; give it to the user as a markdown link."
+            }
+          },
+          "required": [
+            "round",
+            "link"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "get_round",
+        "description": "One round (default: the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`); the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Round number; default the current round."
+            }
+          },
+          "required": [
+            "session"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "drafting",
+                    "review",
+                    "submitted"
+                  ]
+                },
+                "choice": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "continue",
+                            "commit"
+                          ]
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "finish": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "message",
+                        "finish"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "specVersion": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "n",
+                "state",
+                "choice",
+                "specVersion"
+              ],
+              "additionalProperties": false
+            },
+            "spec": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer"
+                },
+                "diff": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "description": "A line-diff row: context, added or deleted, with its 1-based line number on each side (null on the side it lacks).",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "ctx",
+                              "add",
+                              "del"
+                            ]
+                          },
+                          "oldN": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "newN": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "oldN",
+                          "newN",
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Rows from the version before to the current one; null for v1."
+                }
+              },
+              "required": [
+                "version",
+                "diff"
+              ],
+              "additionalProperties": false
+            },
+            "proposals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string"
+                  },
+                  "specRef": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "proposed",
+                      "approved",
+                      "rejected",
+                      "staged",
+                      "committed"
+                    ]
+                  },
+                  "edited": {
+                    "type": "boolean"
+                  },
+                  "lost": {
+                    "type": "boolean"
+                  },
+                  "entangledWith": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Proposals one of the user's edits joined to this one."
+                  },
+                  "hunks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "file": {
+                          "type": "string"
+                        },
+                        "header": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "file",
+                        "header"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "regions": {
+                    "type": "array",
+                    "description": "In review: where each proposed hunk's lines are in the working tree now.",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string"
+                        },
+                        "startLine": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "endLine": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "description": "startLine - 1 for an emptied region; null for a lost or file-level one."
+                        },
+                        "byFile": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "tooLarge",
+                            "readLimit",
+                            null
+                          ],
+                          "description": "Why the region is attributed by file rather than by line (it is the whole file, followed by hunk id, and edit is null): tooLarge, the file itself is past a per-file limit; readLimit, the read reached its total over the round's files before this one. Null when attributed by line, or for a file-level hunk or deleted file."
+                        },
+                        "live": {
+                          "type": "string",
+                          "enum": [
+                            "unchanged",
+                            "edited",
+                            "lost"
+                          ]
+                        },
+                        "edit": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "description": "A line-diff row: context, added or deleted, with its 1-based line number on each side (null on the side it lacks).",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ctx",
+                                      "add",
+                                      "del"
+                                    ]
+                                  },
+                                  "oldN": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
+                                  },
+                                  "newN": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "oldN",
+                                  "newN",
+                                  "text"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "An edited lines region: proposed → yours."
+                        }
+                      },
+                      "required": [
+                        "file",
+                        "startLine",
+                        "endLine",
+                        "byFile",
+                        "live",
+                        "edit"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "why",
+                  "specRef",
+                  "state",
+                  "edited",
+                  "lost",
+                  "entangledWith",
+                  "hunks",
+                  "regions"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "userChanges": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "header": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "git's @@ line; null for a file-level change (binary, too large, mode or rename only)."
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The hunk as unified-diff lines: \" \" context, \"+\" added, \"-\" deleted."
+                  }
+                },
+                "required": [
+                  "id",
+                  "file",
+                  "header",
+                  "lines"
+                ],
+                "additionalProperties": false
+              },
+              "description": "In review: the user's changes outside every proposal."
+            },
+            "unproposed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "header": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "git's @@ line; null for a file-level change (binary, too large, mode or rename only)."
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The hunk as unified-diff lines: \" \" context, \"+\" added, \"-\" deleted."
+                  }
+                },
+                "required": [
+                  "id",
+                  "file",
+                  "header",
+                  "lines"
+                ],
+                "additionalProperties": false
+              },
+              "description": "While drafting: live hunks no proposal lists."
+            }
+          },
+          "required": [
+            "round",
+            "spec",
+            "proposals",
+            "userChanges",
+            "unproposed"
           ],
           "additionalProperties": false
         }

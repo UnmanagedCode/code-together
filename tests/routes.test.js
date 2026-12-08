@@ -7,6 +7,8 @@ import http from 'node:http';
 import { world, conductor, SPEC } from './_world.js';
 import { openSession } from '../src/sessions.js';
 import { start, CSP } from '../server.js';
+import { MAX_BODY_BYTES } from '../src/routes.js';
+import { MAX_SPEC_CHARS } from '../src/spec.js';
 
 let server;
 let base;
@@ -77,4 +79,35 @@ test('an unbuilt UI answers its entry pages 503 and every other path 404', async
     s.close();
     fs.rmSync(empty, { recursive: true, force: true });
   }
+});
+
+test('the human\'s writes: the spec (SPEC_CONFLICT 409 with the version) and a verdict (PROPOSAL_UNKNOWN 404, a missing verdict 400); spec versions read back', async () => {
+  w = await world();
+  const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const send = async (method, p, body) => {
+    const res = await fetch(base + p, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  const [status, put] = await send('PUT', `/api/sessions/${id}/spec`, { text: `${SPEC}x\n`, base: 1 });
+  assert.deepEqual([status, put.spec.version], [200, 2]);
+  const [conflict, body] = await send('PUT', `/api/sessions/${id}/spec`, { text: `${SPEC}y\n`, base: 1 });
+  assert.deepEqual([conflict, body.code, body.version], [409, 'SPEC_CONFLICT', 2]);
+  const v2 = await (await fetch(`${base}/api/sessions/${id}/spec/2`)).json();
+  assert.deepEqual([v2.spec.version, v2.spec.by], [2, { kind: 'human' }]);
+  assert.deepEqual((await send('PUT', `/api/sessions/${id}/proposals/p1/verdict`, { verdict: 'approved' }))[1].code, 'PROPOSAL_UNKNOWN');
+  assert.deepEqual((await send('PUT', `/api/sessions/${id}/proposals/p1/verdict`, {}))[0], 400);
+  const res = await fetch(`${base}/api/sessions/${id}/spec`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x' });
+  assert.equal(res.status, 415);
+});
+
+test('a body as large as the documented field limits is accepted; one over MAX_BODY_BYTES is refused 413 BODY_TOO_LARGE', async () => {
+  // Invariant: the JSON body limit never refuses a payload the field limits allow (a MAX_SPEC_CHARS spec of 3-byte
+  // characters), and an oversized body answers the documented refusal, not INTERNAL.
+  w = await world();
+  const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const put = (body) => fetch(`${base}/api/sessions/${id}/spec`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+  const full = await put(JSON.stringify({ text: '€'.repeat(MAX_SPEC_CHARS), base: 1 }));
+  assert.deepEqual([full.status, (await full.json()).spec.version], [200, 2]);
+  const over = await put(JSON.stringify({ text: 'x'.repeat(MAX_BODY_BYTES), base: 2 }));
+  assert.deepEqual([over.status, (await over.json()).code], [413, 'BODY_TOO_LARGE']);
 });
