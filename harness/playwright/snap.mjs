@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
-import { seed } from './seed.mjs';
+import { LONG, seed } from './seed.mjs';
 
 const { withPage } = await import(BROWSER);
 
@@ -87,6 +87,43 @@ try {
     await page.getByRole('link', { name: 'Open in editor' }).waitFor();
     await page.screenshot({ path: path.join(outDir, 'whole-embedded-light-desktop.png'), animations: 'disabled' });
     console.log(`screenshot: ${path.join(outDir, 'whole-embedded-light-desktop.png')}`);
+    // Layout with max-length unbroken names: no page overflow, the round chip never overlapped, the tabs in their own
+    // box, and on a short viewport the views still get room (the page scrolls as a whole).
+    await page.emulateMedia({ colorScheme: 'light' });
+    const SIZES = [[1280, 800], [1024, 768], [900, 700], [390, 844], [320, 568], [390, 200]];
+    const layout = () => {
+      const vw = document.documentElement.clientWidth;
+      const box = (el) => el.getBoundingClientRect();
+      const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const chip = [...document.querySelectorAll('header [data-slot="badge"]')].find((el) => el.offsetParent);
+      const texts = [...document.querySelectorAll('header h2, header p span')];
+      const tabs = document.querySelector('[role="tablist"]');
+      return {
+        pageOverflow: document.documentElement.scrollWidth - vw,
+        chipOverlapped: !!chip && texts.some((t) => overlap(box(t), box(chip))),
+        textPastEdge: texts.some((t) => box(t).right > vw + 0.5),
+        tabsPastEdge: tabs ? box(tabs).right - vw : 0,
+        scrollable: document.documentElement.scrollHeight - innerHeight,
+      };
+    };
+    for (const [width, height] of SIZES) {
+      await page.setViewportSize({ width, height });
+      const size = `${width}x${height}`;
+      const check = (where, m) => {
+        if (m.pageOverflow > 0 || m.chipOverlapped || m.textPastEdge || m.tabsPastEdge > 0.5) errors.push(`layout ${where} ${size}: ${JSON.stringify(m)}`);
+      };
+      await page.goto(q());
+      await page.getByRole('link', { name: new RegExp(LONG.title) }).waitFor();
+      check('list', await page.evaluate(layout));
+      await page.screenshot({ path: path.join(outDir, `long-list-${size}.png`), animations: 'disabled' });
+      await page.goto(q({ session: world.long.id, view: 'whole' }));
+      await page.getByRole('navigation', { name: 'Commits' }).waitFor();
+      const m = await page.evaluate(layout);
+      check('session', m);
+      if (height < 480 && m.scrollable <= 0) errors.push(`layout session ${size}: a short viewport must scroll the page to reach the views`);
+      await page.screenshot({ path: path.join(outDir, `long-session-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      console.log(`layout checked: ${size}`);
+    }
     if (errors.length) throw new Error(`console/network errors:\n${errors.join('\n')}`);
   }, { headless: true });
 } finally {

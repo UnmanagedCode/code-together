@@ -32,13 +32,13 @@ export function SessionList() {
                         className="flex flex-col gap-1 rounded-md border bg-card p-3 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                       >
                         <span className="flex flex-wrap items-center gap-2">
-                          <span className="min-w-0 flex-1 truncate font-medium">{s.title}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium" title={s.title}>{s.title}</span>
                           <Badge variant={chip.variant}>{chip.text}</Badge>
                         </span>
-                        <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-                          <span className="font-mono">{s.project}/{s.worktree}</span>
-                          <span>Round {s.round.n}</span>
-                          <span>{ago(s.lastActivityAt)}</span>
+                        <span className="flex min-w-0 gap-x-3 text-xs text-muted-foreground">
+                          <span className="min-w-0 truncate font-mono" title={`${s.project}/${s.worktree}`}>{s.project}/{s.worktree}</span>
+                          <span className="shrink-0">Round {s.round.n}</span>
+                          <span className="shrink-0">{ago(s.lastActivityAt)}</span>
                         </span>
                       </a>
                     </li>

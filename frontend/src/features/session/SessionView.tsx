@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ErrorState, Loading } from '@/core/common/States';
 import { useMediaQuery } from '@/core/lib/useMediaQuery';
-import { messageFor } from '@/lib/refusals';
+import { messageFor } from '@/core/lib/refusals';
 import { navigate, useRoute } from '@/lib/route';
 import type { SessionDetail, ViewName } from '@/lib/types';
 import { turnLabel } from '@/features/sessions/turn';
@@ -16,6 +16,8 @@ import { ViewPane } from './ViewPane';
 
 /** At this width and up the spec is a pinned panel; below it, the first tab. */
 const DESKTOP_QUERY = '(min-width: 64rem)';
+/** On a short viewport the page scrolls as a whole: panes scrolling on their own would be left no height under the header. */
+const SHORT_SCROLLS_PAGE = '[@media(max-height:30rem)]:h-auto';
 const TABS: { value: ViewName; label: string; short: string }[] = [
   { value: 'round', label: 'Round', short: 'Round' },
   { value: 'staged', label: 'Staged', short: 'Staged' },
@@ -26,20 +28,23 @@ function Header({ detail }: { detail: SessionDetail }) {
   const s = detail.session;
   const chip = turnLabel(s);
   const roundChip = `Round ${s.round.n} · ${chip.text}`;
+  const place = `${s.project}/${s.worktree}`;
+  const branches = `${s.branch} ← ${s.baseBranch}`;
   return (
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-3 py-2">
-      <Button variant="ghost" size="icon-sm" aria-label="All sessions" onClick={() => navigate({ session: undefined, view: undefined, file: undefined, commit: undefined })}><ArrowLeftIcon /></Button>
+    <header className="flex items-start gap-x-3 border-b bg-background px-3 py-2">
+      <Button variant="ghost" size="icon-sm" className="mt-1" aria-label="All sessions" onClick={() => navigate({ session: undefined, view: undefined, file: undefined, commit: undefined })}><ArrowLeftIcon /></Button>
       <div className="flex min-w-0 flex-1 flex-col">
         <h1 className="text-xs font-semibold text-muted-foreground">Code Together</h1>
-        <h2 className="truncate font-semibold">{s.title}</h2>
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span className="font-mono">{s.project}/{s.worktree}</span>
-          <span className="font-mono">{s.branch} ← {s.baseBranch}</span>
-          {/* On a phone the chip joins this line, so the title keeps the width. */}
-          <Badge variant={chip.variant} className="md:hidden">{roundChip}</Badge>
+        <h2 className="truncate font-semibold" title={s.title}>{s.title}</h2>
+        {/* Names can be long and unbroken: each one truncates in its own span (full text in its tooltip). */}
+        <p className="flex min-w-0 gap-x-3 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate font-mono" title={place}>{place}</span>
+          <span className="min-w-0 truncate font-mono" title={branches}>{branches}</span>
         </p>
+        {/* On a phone the chip gets a line of its own, so the title keeps the width. */}
+        <Badge variant={chip.variant} className="mt-1 md:hidden">{roundChip}</Badge>
       </div>
-      <Badge variant={chip.variant} className="max-md:hidden">{roundChip}</Badge>
+      <Badge variant={chip.variant} className="mt-1 max-md:hidden">{roundChip}</Badge>
     </header>
   );
 }
@@ -75,16 +80,16 @@ export function SessionView({ id }: { id: string }) {
     : detail.viewError ? <ViewError error={detail.viewError} />
       : <ViewPane detail={detail} view={view} route={route} />;
   return (
-    <div className="flex h-dvh flex-col">
+    <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
       <Header detail={detail} />
       <div className="flex min-h-0 flex-1">
         {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r"><SpecPanel spec={detail.spec} /></aside>}
         <div className="flex min-w-0 flex-1 flex-col">
           <Tabs value={tab} onValueChange={choose} className="border-b px-3 py-1.5">
             <TabsList>
-              {!desktop && <TabsTrigger value="spec">Spec</TabsTrigger>}
+              {!desktop && <TabsTrigger value="spec" className="max-[22rem]:px-1.5">Spec</TabsTrigger>}
               {TABS.map((t) => (
-                <TabsTrigger key={t.value} value={t.value}>
+                <TabsTrigger key={t.value} value={t.value} className="max-[22rem]:px-1.5">
                   {t.label === t.short ? t.label : <><span className="max-md:hidden">{t.label}</span><span className="md:hidden">{t.short}</span></>}
                   {detail.views && <span className="ml-1 text-xs text-muted-foreground">{detail.views[t.value].files.length}</span>}
                 </TabsTrigger>

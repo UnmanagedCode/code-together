@@ -1,9 +1,12 @@
 // One deterministic world for the visual harness: a temp repo with a dirty `pair` worktree (two branch commits, a staged
-// change, unstaged edits and an untracked file), a fake cc, a temp store, a booted server and one session opened over MCP.
+// change, unstaged edits and an untracked file), a fake cc, a temp store, a booted server and one session opened over MCP;
+// plus a second session whose project, worktree, branch, title and commit subject are max-length unbroken names.
 // Reuses the backend test helpers, so there is one implementation of the fixture world.
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
+import { bindRepo } from '../../tests/_git.js';
 import { conductor, world } from '../../tests/_world.js';
 
 const { bootServer } = await import(BROWSER);
@@ -63,6 +66,31 @@ test('the edges of the port range', () => {
 });
 `;
 
+// Max-length unbroken names for the layout checks: a project, a worktree (and so its branch), a title and a commit subject.
+export const LONG = {
+  project: 'enterprisepaymentsorchestrationplatformwithanamethatneverends',
+  worktree: 'pairontheportvalidationandargumentparsingrefactorbranchoftheenterprisepaymentsplatform',
+  title: 'T'.repeat(120),
+  subject: 'S'.repeat(160),
+};
+const LONG_SPEC = `# ${LONG.title}\n\nA token that never breaks: ${'x'.repeat(220)}\n`;
+
+/** A second project (the same repo under a long name) with a long-named worktree, its live worker and a session on it. */
+async function longWorld(w, mcp) {
+  w.cc.state.projects.push({ name: LONG.project, path: w.repo.dir, system: 'local' });
+  const dir = path.join(path.dirname(w.repo.dir), 'wt-long');
+  w.repo.worktreeAdd(dir, LONG.worktree, 'main');
+  const real = fs.realpathSync(dir);
+  w.cc.state.worktrees[LONG.project] = [{
+    worktreeName: LONG.worktree, worktreePath: real, branch: LONG.worktree, baseBranch: 'main', baseSha: w.repo.git('rev-parse', 'main'), parentPath: w.repo.dir,
+  }];
+  const wt = bindRepo(real, () => {});
+  wt.commit({ [`src/${'deeply/nested/'.repeat(6)}port.js`]: PORT_V2 }, LONG.subject);
+  wt.write('a.js', 'changed\n');
+  w.session('w-long', { project: LONG.project, worktree: LONG.worktree });
+  return (await mcp('open_session', { project: LONG.project, worktree: LONG.worktree, worker: 'w-long', spec: LONG_SPEC, title: LONG.title }, conductor())).session;
+}
+
 export async function seed() {
   const w = await world();
   let srv;
@@ -95,8 +123,9 @@ try {
     const mcp = async (tool, args, caller) => (await call('POST', 'mcp', { tool, arguments: args, caller, format: 'json' })).structured;
     const { session } = await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor());
     const commits = (await call('GET', `sessions/${session.id}`)).views.whole.commits;
+    const long = await longWorld(w, mcp);
     return {
-      url: srv.url, call, session, commits,
+      url: srv.url, call, session, commits, long,
       async cleanup() {
         await srv.close();
         w.cleanup();
