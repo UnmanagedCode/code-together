@@ -1,0 +1,121 @@
+// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: read-only: no threads, verdicts, selection, collapse, jump nav, viewed marks or composer; takes its `FileDiffState` as a prop
+import { ArrowLeftIcon } from 'lucide-react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { decorateRows } from '@/core/lib/decorate';
+import type { Row } from '@/core/lib/diffRows';
+import { gutterWidth } from '@/core/lib/gutter';
+import { languageFor } from '@/core/lib/highlight';
+import { splitRows, type SplitRow as SplitRowT } from '@/core/lib/splitRows';
+import type { DiffFile } from '@/core/lib/types';
+import { cn } from '@/core/lib/utils';
+import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
+import { useDiffPrefs } from '@/core/state/diffPrefs';
+import type { FileDiffState } from '@/core/state/fileDiff';
+import { Empty, ErrorState, Loading } from '@/core/common/States';
+import { DiffOptions } from './DiffOptions';
+import { GapRow } from './GapRow';
+import { HunkHeader } from './HunkHeader';
+import { InlineRow } from './InlineRow';
+import { SplitRow } from './SplitRow';
+import { useDiffView, type DiffView } from './useDiffView';
+import { useTokenizer } from './useTokenizer';
+import { ViewToggle } from './ViewToggle';
+
+export const CHUNK_ROWS = 1500;
+
+/**
+ * The path in one text box, so a selection copies it as one string (separate flex children would copy with a newline between them).
+ * It overflows from the left (`dir="rtl"` + `truncate`), so the directory gives way first and the base name last; the inner `<bdi dir="ltr">` keeps the trailing `/` in place.
+ */
+function FilePath({ path }: { path: string }) {
+  const cut = path.lastIndexOf('/') + 1;
+  const dir = path.slice(0, cut);
+  const base = path.slice(cut);
+  return (
+    <p className="min-w-0 truncate text-left font-mono text-sm" dir="rtl" title={path}>
+      <bdi dir="ltr">
+        {dir && <span data-path-dir className="text-muted-foreground">{dir}</span>}
+        <span data-path-base className="font-medium">{base}</span>
+      </bdi>
+    </p>
+  );
+}
+
+function FileHeader({ file, onBack, extra, view, options }: { file: DiffFile; onBack?: () => void; extra?: ReactNode; view?: { chosen: DiffView; choose: (v: DiffView) => void }; options: boolean }) {
+  return (
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background px-3 py-2">
+      {onBack && <Button variant="ghost" size="icon-sm" aria-label="Back to files" onClick={onBack}><ArrowLeftIcon /></Button>}
+      <div className="min-w-0 flex-1 basis-24">
+        <FilePath path={file.path} />
+        {file.oldPath && <p className="truncate font-mono text-xs text-muted-foreground">renamed from {file.oldPath}</p>}
+      </div>
+      <span className="text-xs text-muted-foreground">{file.status}</span>
+      <span className="text-xs"><span className="text-success">+{file.additions}</span> <span className="text-destructive">−{file.deletions}</span></span>
+      {extra}
+      {view && <ViewToggle view={view.chosen} onChange={view.choose} />}
+      {options && <DiffOptions />}
+    </div>
+  );
+}
+
+/** One file's diff, read-only: header, hunks with expandable context, inline or split. `extra` sits in the header (e.g. an Open in editor link). */
+export function FileDiff({ diff, onBack, extra }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode }) {
+  const { file, rows, side, loading, switching, error, expand, reload } = diff;
+  const prefs = useDiffPrefs();
+  const textFile = !!file && !file.binary && !file.tooLarge;
+  const [limit, setLimit] = useState(CHUNK_ROWS);
+  const diffView = useDiffView();
+  const wide = useMediaQuery(WIDE_QUERY);
+  const tokenize = useTokenizer(true);
+  const lang = file ? languageFor(file.path) : null;
+  const decos = useMemo(() => decorateRows(rows, lang, tokenize, { side, ignoreWhitespace: prefs.ignoreWhitespace }), [rows, lang, tokenize, side, prefs.ignoreWhitespace]);
+  useEffect(() => { setLimit(CHUNK_ROWS); }, [file?.path]);
+
+  if (loading && !file) return <Loading label="Loading diff" rows={8} />;
+  if (error) return <ErrorState error={error} onRetry={reload} />;
+  if (!file) return <Empty title="That file isn’t in this view" />;
+
+  const split = diffView.view === 'split';
+  // A narrow screen wraps long lines (as split does) rather than scrolling each hunk sideways, which clips the code off-screen.
+  const wrap = !wide;
+  const gutterW = textFile ? gutterWidth(file, wrap) : undefined;
+  const shown = rows.slice(0, limit);
+  const items: (Row | SplitRowT)[] = split ? splitRows(shown) : shown;
+  const blocks: (Row | SplitRowT)[][] = [];
+  for (const r of items) {
+    if (r.kind === 'hunk' || !blocks.length) blocks.push([r]);
+    else blocks[blocks.length - 1].push(r);
+  }
+  const lastGap = [...rows].reverse().find((r) => r.kind === 'gap');
+
+  const render = (r: Row | SplitRowT, bi: number) => {
+    if (r.kind === 'hunk') return <HunkHeader key={r.key} row={r} />;
+    if (r.kind === 'gap') {
+      return <GapRow key={r.key} row={r} first={r.gapKey === 'pre'} last={r === lastGap && r.gapKey.startsWith('after:') && bi === blocks.length - 1} onExpand={(how) => expand(r.gapKey, how)} />;
+    }
+    if (r.kind === 'pair') return <SplitRow key={r.key} pair={r} decos={decos} />;
+    return <InlineRow key={r.key} line={r.line} segs={decos.get(r.line)} wrap={wrap} />;
+  };
+
+  return (
+    <div ref={diffView.paneRef} aria-busy={switching || undefined} inert={switching || undefined} className={cn('flex min-w-0 flex-col', switching && 'opacity-60')}>
+      <FileHeader file={file} onBack={onBack} extra={extra} view={textFile && diffView.available ? diffView : undefined} options={textFile} />
+      {!textFile && <p className="p-3 text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>}
+      {textFile && (
+        <div role="grid" aria-label={`Changes in ${file.path}`} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5 pointer-coarse:leading-7">
+          {blocks.map((block, bi) => (
+            <div key={block[0].key} role="rowgroup" className={cn(!split && !wrap && 'overflow-x-auto', '[contain-intrinsic-size:auto_400px] [content-visibility:auto]')}>
+              {block.map((r) => render(r, bi))}
+            </div>
+          ))}
+          {rows.length > limit && (
+            <div className="p-3">
+              <Button variant="outline" size="sm" onClick={() => setLimit(limit + CHUNK_ROWS)}>Show next {CHUNK_ROWS} lines ({rows.length - limit} left)</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

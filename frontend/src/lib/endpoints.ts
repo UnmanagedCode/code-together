@@ -1,0 +1,18 @@
+import { api } from '@/core/lib/api';
+import type { Side } from '@/core/lib/types';
+import type { DiffResponse, FileLines, SessionDetail, SessionSummary, ViewName } from './types';
+
+/** Every backend call the UI makes, one function per route (see docs/protocol.md). */
+const query = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined) q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : '';
+};
+const base = (id: string) => `api/sessions/${encodeURIComponent(id)}`;
+
+export const sessions = (status: 'open' | 'all') => api<{ ok: true; sessions: SessionSummary[] }>(`api/sessions${query({ status })}`);
+export const session = (id: string) => api<SessionDetail>(base(id));
+export const diff = (id: string, p: { view: ViewName; path?: string; commit?: string }) => api<DiffResponse>(`${base(id)}/diff${query(p)}`);
+export const fileLines = (id: string, p: { view: ViewName; path: string; side: Side; start: number; end: number; commit?: string }) =>
+  api<FileLines>(`${base(id)}/file${query(p)}`);

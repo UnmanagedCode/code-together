@@ -1,0 +1,145 @@
+/* Copied from code-review frontend/src/index.css; adapted: --ct-token-* */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './cc-theme-fallback.css';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Syntax token colours (TOKEN_CLASS, lib/highlight/index.ts): plugin-specific syntax hues, fixed oklch per theme, tuned
+   against the palette's --background and the diff tints, so they live here and never in the copied host palette
+   (cc-theme-fallback.css). Floors: at least 4.5:1 on every row tint (context, added, deleted, target, selection) and 3:1
+   under word emphasis. App.test.tsx pins the shape. */
+:root {
+  --ct-token-keyword: oklch(0.48 0.2 300);
+  --ct-token-string: oklch(0.44 0.13 145);
+  --ct-token-number: oklch(0.47 0.11 55);
+  --ct-token-function: oklch(0.46 0.13 250);
+  --ct-token-tag: oklch(0.48 0.19 15);
+  --ct-token-comment: oklch(0.45 0.07 195);
+}
+.dark {
+  --ct-token-keyword: oklch(0.76 0.14 300);
+  --ct-token-string: oklch(0.73 0.2 145);
+  --ct-token-number: oklch(0.76 0.16 55);
+  --ct-token-function: oklch(0.75 0.13 250);
+  --ct-token-tag: oklch(0.77 0.13 15);
+  --ct-token-comment: oklch(0.74 0.07 195);
+}
+
+@theme inline {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-plan: var(--plan);
+  --color-token-keyword: var(--ct-token-keyword);
+  --color-token-string: var(--ct-token-string);
+  --color-token-number: var(--ct-token-number);
+  --color-token-function: var(--ct-token-function);
+  --color-token-tag: var(--ct-token-tag);
+  --color-token-comment: var(--ct-token-comment);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Rendered message bodies (features/threads/Markdown.tsx). Compact: headings stay body-sized and
+   wide code or tables scroll inside the card, so an inline thread never widens the diff. */
+@layer components {
+  .md {
+    @apply text-sm break-words;
+  }
+  .md > * + *,
+  .md li > * + *,
+  .md blockquote > * + * {
+    @apply mt-2;
+  }
+  .md :is(h1, h2, h3, h4, h5, h6) {
+    @apply text-sm font-semibold;
+  }
+  .md :is(h1, h2) {
+    @apply border-b pb-0.5;
+  }
+  .md code {
+    @apply rounded bg-muted px-1 font-mono text-[0.92em];
+  }
+  .md pre {
+    @apply max-w-full overflow-x-auto rounded-md border bg-muted p-2 text-xs;
+  }
+  .md pre code {
+    @apply bg-transparent p-0 whitespace-pre break-normal;
+  }
+  .md blockquote {
+    @apply border-l-2 pl-2 text-muted-foreground;
+  }
+  .md ul {
+    @apply list-disc pl-5;
+  }
+  .md ol {
+    @apply list-decimal pl-5;
+  }
+  .md-table {
+    @apply overflow-x-auto;
+  }
+  .md :is(th, td) {
+    @apply border px-2 py-0.5 align-top;
+  }
+  .md th {
+    @apply font-semibold;
+  }
+  .md .md-align-left {
+    @apply text-left;
+  }
+  .md .md-align-center {
+    @apply text-center;
+  }
+  .md .md-align-right {
+    @apply text-right;
+  }
+  .md hr {
+    @apply border-border;
+  }
+  .md a {
+    @apply text-primary underline underline-offset-2;
+  }
+}

@@ -1,0 +1,70 @@
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Empty, ErrorState, Loading } from '@/core/common/States';
+import { FileDiff } from '@/core/diff/FileDiff';
+import type { FileEntry } from '@/core/lib/types';
+import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
+import { useFileDiff } from '@/core/state/fileDiff';
+import { openFileLink } from '@/lib/openLink';
+import { navigate, type Route } from '@/lib/route';
+import type { SessionDetail, SessionSummary, ViewName } from '@/lib/types';
+import { useCommitFiles } from '@/state/session';
+import { CommitList } from './CommitList';
+import { FileList } from './FileList';
+
+const EMPTY: Record<ViewName, string> = {
+  round: 'No unstaged changes',
+  staged: 'Nothing staged',
+  whole: 'No changes against the base branch',
+};
+const LIST_LABEL: Record<ViewName, string> = { round: 'Round files', staged: 'Staged files', whole: 'Whole worktree files' };
+
+/** The open file's diff; Whole worktree (outside a commit) offers Open in editor on files the working tree still has. */
+function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSummary; view: ViewName; commit?: string; entry: FileEntry; onBack?: () => void }) {
+  const diff = useFileDiff({ sessionId: session.id, view, commit, path: entry.path, sig: entry.sig });
+  const link = view === 'whole' && !commit && entry.status !== 'deleted' ? openFileLink({ project: session.project, worktree: session.worktree, path: entry.path }) : null;
+  const extra = (
+    <>
+      {commit && <Badge variant="info">commit {commit.slice(0, 7)} · read-only</Badge>}
+      {link && <Button asChild variant="ghost" size="sm"><a href={link}>Open in editor</a></Button>}
+    </>
+  );
+  return <FileDiff diff={diff} onBack={onBack} extra={extra} />;
+}
+
+/**
+ * One view of the session: its file list (and in Whole worktree the commits) beside the open file's diff; on a phone the
+ * list, or the open file with a way back.
+ */
+export function ViewPane({ detail, view, route }: { detail: SessionDetail; view: ViewName; route: Route }) {
+  const wide = useMediaQuery(WIDE_QUERY);
+  const listing = detail.views![view];
+  const commit = view === 'whole' ? route.commit : undefined;
+  const commitFiles = useCommitFiles(detail.session.id, commit);
+  const files: FileEntry[] | undefined = commit ? commitFiles.data?.files : listing.files;
+  const commits = view === 'whole' ? detail.views!.whole.commits : null;
+
+  const chosen = route.file ?? (wide ? files?.[0]?.path : undefined);
+  const entry = files?.find((f) => f.path === chosen);
+  const list = (
+    <>
+      {commits && commits.length > 0 && <CommitList commits={commits} selected={commit} />}
+      {commit && commitFiles.error ? <ErrorState error={commitFiles.error} onRetry={() => commitFiles.reload()} />
+        : !files ? <Loading label="Loading files" />
+          : files.length ? <FileList files={files} selected={chosen} label={LIST_LABEL[view]} />
+            : <Empty title={commit ? 'This commit changes no files' : EMPTY[view]} />}
+    </>
+  );
+  const diff = !files ? null
+    : entry ? <OpenFile key={`${commit}\0${entry.path}`} session={detail.session} view={view} commit={commit} entry={entry} onBack={wide ? undefined : () => navigate({ file: undefined })} />
+      : chosen ? <Empty title="That file is no longer in this view" />
+        : files.length ? <Empty title="Select a file to see its changes" /> : null;
+
+  if (!wide) return <div className="min-h-0 flex-1 overflow-auto">{route.file ? diff : list}</div>;
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div className="w-64 shrink-0 overflow-auto border-r">{list}</div>
+      <div className="min-w-0 flex-1 overflow-auto">{diff}</div>
+    </div>
+  );
+}
