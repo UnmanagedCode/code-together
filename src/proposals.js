@@ -94,7 +94,7 @@ export const setVerdict = (id, pid, verdict) => attempt(() => inSession(id, asyn
   const round = currentRound(session);
   if (p.round !== round.n || round.state !== 'review') return refuse('ROUND_NOT_IN_REVIEW', `${pid} is not in a round under review`);
   if (verdict === 'approved') {
-    const live = await liveRound(session, await env.snapshot());
+    const live = liveRound(session, await env.snapshot());
     if (live.proposals[pid].live === 'lost') return refuse('PROPOSAL_LOST', `${pid}'s lines can't be found after your edits: reject it, or leave it without a verdict`);
   }
   if ((p.verdict?.value ?? null) !== verdict) {

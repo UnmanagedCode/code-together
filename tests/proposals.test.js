@@ -6,6 +6,7 @@ import { lines } from './_git.js';
 import { getSession } from '../src/detail.js';
 import { proposalState, setVerdict, MAX_WHY_CHARS } from '../src/proposals.js';
 import * as store from '../src/core/store.js';
+import { MAX_FILE_BYTES } from '../src/core/git.js';
 
 let w;
 afterEach(() => { w?.cleanup(); w = null; });
@@ -142,6 +143,30 @@ test('verdicts are the human\'s, on the current round in review only; a lost pro
   assert.equal((await setVerdict(id, 'p1', 'rejected')).proposal.verdict, 'rejected');
   await ok('close_session', { session: id, outcome: 'abandoned' }, conductor());
   assert.equal((await setVerdict(id, 'p2', 'approved')).code, 'SESSION_CLOSED');
+});
+
+test('a region file past the prefetch size cap is recorded and attributed by file, with no read of its own beside the snapshot', async () => {
+  // Invariant: working-tree reads for attribution are the snapshot's bounded prefetch only: a file over MAX_FILE_BYTES
+  // is never read whole (no third exec call), the read still answers, and its region follows its hunk id.
+  w = await world();
+  const big = Array.from({ length: Math.ceil(MAX_FILE_BYTES / 12) + 1000 }, (_, i) => `line ${String(i).padStart(6, '0')}`);
+  const text = (edits) => big.map((l, i) => edits[i + 1] ?? l).join('\n') + '\n';
+  w.repo.commit({ 'big.txt': text({}) }, 'big');
+  w.wt.git('merge', '-q', '--ff-only', 'main');
+  const id = await openPair();
+  w.wt.write('big.txt', text({ 10: 'ten' }));
+  const h = await roundHunks(id);
+  await ok('propose', { session: id, proposals: [{ title: 'Ten', why: 'w', hunks: h['big.txt'] }] }, worker());
+  await ok('ready_round', { session: id }, worker());
+  assert.equal(store.read(id).proposals[0].regions[0].kind, 'file');
+  w.wt.write('big.txt', text({ 10: 'ten', 5000: 'mine' }));
+  const before = w.cc.state.execCalls.length;
+  const got = await getSession(id);
+  assert.equal(got.ok, true);
+  assert.equal(w.cc.state.execCalls.length - before, 2, 'the scan and the finish, nothing else');
+  const { attribution } = got.proposals[0];
+  assert.deepEqual([attribution.live, attribution.regions[0].kind, attribution.liveHunks.length], ['unchanged', 'file', 2]);
+  assert.deepEqual(got.userChanges, []);
 });
 
 test('proposalState: the outcome, else the verdict, else proposed; the flags come from the live attribution', () => {

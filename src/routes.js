@@ -12,6 +12,9 @@ import { handle as handleMcp } from './mcpTools.js';
 
 export const HEARTBEAT_MS = 25000;
 
+/** The largest JSON body the API reads: past every documented field limit, a MAX_SPEC_CHARS spec escaped included. */
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
 function send(res, result) {
   if (result?.ok === false) return res.status(HTTP_STATUS[result.code] ?? 500).json(result);
   return res.json(result);
@@ -46,7 +49,7 @@ export function apiRouter() {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || jsonType) return next();
     return res.status(415).json(refuse('UNSUPPORTED_MEDIA_TYPE', 'mutating requests must send Content-Type: application/json'));
   });
-  r.use(express.json());
+  r.use(express.json({ limit: MAX_BODY_BYTES }));
 
   r.get('/sessions', route((req) => listSessions({ status: one(req.query, 'status') })));
   r.get('/sessions/:id', route((req) => getSession(req.params.id)));
@@ -81,6 +84,7 @@ export function apiRouter() {
 
   // Malformed JSON bodies and other router errors answer JSON, like every other /api response.
   r.use((err, _req, res, _next) => {
+    if (err.type === 'entity.too.large') return res.status(413).json(refuse('BODY_TOO_LARGE', `the request body is over ${MAX_BODY_BYTES} bytes`));
     const status = err.status && err.status < 500 ? err.status : 500;
     res.status(status).json(refuse(status === 400 ? 'INVALID_ARGUMENT' : 'INTERNAL', err.message));
   });

@@ -27,7 +27,7 @@ export const getSession = (id) => attempt(() => viewSession(id, async (session, 
   const views = snap && Object.fromEntries(VIEWS.map((v) => [v, listed(snap.views[v].files)]));
   if (views) views.whole.commits = snap.commits.map(({ sha, short, subject }) => ({ sha, short, subject }));
   const round = currentRound(session);
-  const live = snap && (await liveRound(session, snap));
+  const live = snap && liveRound(session, snap);
   return {
     ok: true, session: summaryOf(session), spec: specView(session, currentSpec(session).v), views, viewError,
     proposals: roundProposals(session, round.n).map((p) => proposalView(p, live?.proposals[p.id])),
@@ -50,7 +50,7 @@ export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id,
   const round = n === undefined ? currentRound(session) : session.rounds.find((r) => r.n === n);
   if (!round) return refuse('ROUND_UNKNOWN', `session ${id} has no round ${n}`);
   const snap = await env.snapshot();
-  const live = round === currentRound(session) ? await liveRound(session, snap) : null;
+  const live = round === currentRound(session) ? liveRound(session, snap) : null;
   const spec = specView(session, currentSpec(session).v);
   return {
     ok: true,

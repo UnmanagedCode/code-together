@@ -25,13 +25,29 @@ export function regionFiles(session) {
   return unique(roundProposals(session, round.n).flatMap((p) => p.regions.filter((r) => r.kind === 'lines').map((r) => r.file)));
 }
 
+/** How many working-tree lines, over all of a read's region files, are attributed line by line. */
+export const MAX_ATTRIBUTED_LINES = 1_000_000;
+
+/**
+ * Lines of the region `files` as the snapshot prefetched them (`prefetchedLines`; nothing is read past it): a file over
+ * the prefetch caps, or past MAX_ATTRIBUTED_LINES in path order, answers undefined (not read: attributed by file).
+ */
+function regionLines(snap, files) {
+  const read = new Map();
+  let total = 0;
+  for (const f of [...files].sort()) {
+    const lines = snap.prefetchedLines(f);
+    total += lines?.length ?? 0;
+    read.set(f, total > MAX_ATTRIBUTED_LINES ? undefined : lines);
+  }
+  return (f) => read.get(f);
+}
+
 /** The current round under review, attributed over the snapshot (`attribute`); null while it is not in review. */
-export async function liveRound(session, snap) {
+export function liveRound(session, snap) {
   const round = currentRound(session);
   if (round.state !== 'review') return null;
-  const files = regionFiles(session);
-  const read = new Map(await Promise.all(files.map(async (f) => [f, await snap.worktreeLines(f)])));
-  return attribute({ files: snap.views.round.files, proposals: roundProposals(session, round.n), linesOf: (f) => read.get(f) ?? null });
+  return attribute({ files: snap.views.round.files, proposals: roundProposals(session, round.n), linesOf: regionLines(snap, regionFiles(session)) });
 }
 
 /** Live Round hunks (with their file) that no proposal of the current round lists. */
@@ -66,10 +82,10 @@ export const readyRound = (id, caller) => attempt(() => inSession(id, async (ses
   if (unproposed.length) {
     return { ...refuse('UNPROPOSED_HUNKS', `${unproposed.length} live hunks are in no proposal: propose or revert them`), hunks: unproposed.map(hunkRef) };
   }
-  const read = new Map(await Promise.all(draftFiles(session).map(async (f) => [f, await snap.worktreeLines(f)])));
+  const linesOf = regionLines(snap, draftFiles(session));
   for (const p of proposals) {
     p.hunks = p.hunks.map((h) => live.get(h.id));
-    p.regions = regionsOf(p.hunks, (f) => read.get(f) ?? null, round.n);
+    p.regions = regionsOf(p.hunks, linesOf, round.n);
   }
   round.state = 'review';
   round.readyAt = new Date().toISOString();

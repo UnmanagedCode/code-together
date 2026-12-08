@@ -1,6 +1,6 @@
 // Copied from code-review src/git.js; adapted: SCAN takes the base ref ($5) and prints five parts (staged, unstaged,
 // whole, others, commits) after a merge-base header field; FINISH restages and redoes the whole diff only, and prefetches
-// working-tree reads (`n<path>`) only; added blobLines and splitLines, MAX_SESSION_COMMITS; dropped PROBE, PATCH_IDS,
+// working-tree reads (`n<path>`) only, copying at most the size cap plus a byte of each; added blobLines and splitLines, MAX_SESSION_COMMITS; dropped PROBE, PATCH_IDS,
 // OBJECTS_EXIST, OLD_LINE_COUNTS, refOf, isAncestor, renames, patchIds and the helpers only they used; the private dir
 // is `ct-index-<id>` and LEFT_MARK says code-together; SCAN makes a split private index whole in a shadow git dir and copies only regular files (INDEX_UNREADABLE otherwise); hooks off on every call.
 import { randomBytes } from 'node:crypto';
@@ -286,7 +286,7 @@ for a; do p=\${a#?}
       if [ "$e" -ge 126 ]; then echo L >> "$d/meta"; continue; fi
       f=\${f%.}; f=\${f%?}
       if [ "$e" -ne 0 ] || ! case $f in "$r"/*) true ;; *) false ;; esac || [ ! -f "$f" ]; then echo - >> "$d/meta"; continue; fi
-      cat -- "$f" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
+      head -c "$((max + 1))" -- "$f" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
   esac
   s=$(($(wc -c < "$d/one")))
   if [ "$s" -gt "$max" ] || [ $((pre + s)) -gt "$budget" ]; then echo L >> "$d/meta"; continue; fi

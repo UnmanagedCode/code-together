@@ -115,8 +115,14 @@ export async function buildSessionSnapshot(place, base, prefetch = [], given = {
     const content = got !== undefined && got !== 'lazy' ? got?.content ?? null : await git.readWorktreeFile(place, rel);
     return content === null ? null : git.splitLines(content);
   }
+  /** Working-tree lines of `rel` as prefetched: null when absent, undefined when not read (not asked for, or past the prefetch caps). */
+  function prefetchedLines(rel) {
+    const got = prefetched.get(rel);
+    if (got === undefined || got === 'lazy') return undefined;
+    return got === null ? null : git.splitLines(got.content);
+  }
   return {
-    headSha: scan.head, mergeBase: scan.mergeBase, views, commits: scan.commits, worktreeLines,
+    headSha: scan.head, mergeBase: scan.mergeBase, views, commits: scan.commits, worktreeLines, prefetchedLines,
     /** Lines of `f` (an entry of view `name`) on `side`, or null when the file is absent there. */
     lines: (name, f, side) => sideLines(place, f, side, name === 'staged' ? null : worktreeLines),
   };
