@@ -20,7 +20,7 @@ const SHA = 'c'.repeat(40);
 const summary = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   id: 's-0123456789', title: 'Validate the port', project: 'app', worktree: 'pair', branch: 'pair', baseBranch: 'main', worker: 'w1', conductor: 'c1',
   status: 'active', outcome: null, round: { n: 1, state: 'drafting' }, specVersion: 1, turn: 'worker', lastSubmission: null,
-  createdAt: '2026-01-01T00:00:00.000Z', lastActivityAt: '2026-01-01T00:00:00.000Z', link: 'http://cc.internal/#plugin/code-together/?session=s-0123456789', ...over,
+  counts: { threads: { open: 0, resolved: 0, outdated: 0 } }, createdAt: '2026-01-01T00:00:00.000Z', lastActivityAt: '2026-01-01T00:00:00.000Z', link: 'http://cc.internal/#plugin/code-together/?session=s-0123456789', ...over,
 });
 const entry = (p: string, over: Partial<FileEntry> = {}): FileEntry => ({ path: p, oldPath: null, status: 'modified', binary: false, tooLarge: false, additions: 1, deletions: 1, hunkIds: ['h1'], sig: `sig-${p}`, ...over });
 const fileDiff = (p: string, text: string): DiffFile => ({
@@ -38,6 +38,7 @@ const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
   viewError: null,
   proposals: [], userChanges: [],
   unproposed: [{ ...fileDiff('a.js', 'round:a.js').hunks[0], file: 'a.js', fileStatus: 'modified' }],
+  threads: [],
   ...over,
 });
 

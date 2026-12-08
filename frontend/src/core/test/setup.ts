@@ -5,6 +5,7 @@ import { resetRoute } from '@/lib/route';
 import { resetSse } from '@/core/lib/sse';
 import { resetDiffPrefs } from '@/core/state/diffPrefs';
 import { resetResources } from '@/core/state/resource';
+import { resetDrafts } from '@/core/state/drafts';
 
 afterEach(() => {
   cleanup();
@@ -15,6 +16,7 @@ afterEach(() => {
   delete window.ccBridge;
   localStorage.clear();
   resetDiffPrefs();
+  resetDrafts();
   history.replaceState(null, '', '?');
   resetRoute();
 });

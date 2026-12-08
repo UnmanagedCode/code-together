@@ -12,6 +12,7 @@ const ID = 's-0123456789';
 const summary = (state: SessionSummary['round']['state']): SessionSummary => ({
   id: ID, title: 'Validate the port', project: 'app', worktree: 'pair', branch: 'pair', baseBranch: 'main', worker: 'w1', conductor: 'c1',
   status: 'active', outcome: null, round: { n: 1, state }, specVersion: 2, turn: state === 'review' ? 'human' : 'worker', lastSubmission: null,
+  counts: { threads: { open: 0, resolved: 0, outdated: 0 } },
   createdAt: '2026-01-01T00:00:00.000Z', lastActivityAt: '2026-01-01T00:00:00.000Z', link: `http://cc.internal/#plugin/code-together/?session=${ID}`,
 });
 const hunk = (file: string, id: string, text: string, at = 10): FileHunk => ({
@@ -23,7 +24,7 @@ const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => {
   const h = hunk('a.js', `h-${id}`, `draft ${id}`);
   return {
     id, round: 1, title: `Title ${id}`, why: `Because **${id}**`, specRef: null, proposedBy: { kind: 'session', sessionId: 'w1', role: 'worker' },
-    createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, state: 'proposed', edited: false, lost: false, entangled: false,
+    createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, state: 'proposed', edited: false, lost: false, entangled: false, commented: false,
     attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', byFile: null, live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
     ...over,
   };
@@ -40,7 +41,7 @@ function detail(state: SessionSummary['round']['state'], over: Partial<SessionDe
     ok: true, session: summary(state),
     spec: { version: 2, text: '# Port check\n\n- range 1..65535\n', by: { kind: 'session', sessionId: 'w1', role: 'worker' }, at: 'x', note: 'range', diff: [{ kind: 'add', oldN: null, newN: 3, text: '- range 1..65535' }] },
     views: { round: { files: [], hunks: 0 }, staged: { files: [], hunks: 0 }, whole: { files: [], hunks: 0, commits: [] } },
-    viewError: null, proposals: [], userChanges: [], unproposed: [], ...over,
+    viewError: null, proposals: [], userChanges: [], unproposed: [], threads: [], ...over,
   };
 }
 

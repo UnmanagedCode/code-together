@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, ErrorState, Loading } from '@/core/common/States';
@@ -9,6 +10,7 @@ import { openFileLink } from '@/lib/openLink';
 import { navigate, type Route } from '@/lib/route';
 import type { SessionDetail, SessionSummary, ViewName } from '@/lib/types';
 import { useCommitFiles } from '@/state/session';
+import { useThreads } from '@/state/threads';
 import { CommitList } from './CommitList';
 import { FileList } from './FileList';
 
@@ -21,17 +23,23 @@ const EMPTY: Record<FileView, string> = {
 };
 const LIST_LABEL: Record<FileView, string> = { staged: 'Staged files', whole: 'Whole worktree files' };
 
-/** The open file's diff; Whole worktree (outside a commit) offers Open in editor on files the working tree still has. */
+/**
+ * The open file's diff. Whole worktree outside a commit shows the working tree, so it carries the file's line threads,
+ * takes new ones and offers Open in editor on files the working tree still has; Staged and a commit show neither.
+ */
 function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSummary; view: FileView; commit?: string; entry: FileEntry; onBack?: () => void }) {
   const diff = useFileDiff({ sessionId: session.id, view, commit, path: entry.path, sig: entry.sig });
-  const link = view === 'whole' && !commit && entry.status !== 'deleted' ? openFileLink({ project: session.project, worktree: session.worktree, path: entry.path }) : null;
+  const { threads, writable } = useThreads();
+  const worktree = view === 'whole' && !commit;
+  const mine = useMemo(() => (worktree ? threads.filter((t) => t.anchor.kind === 'lines' && t.anchor.file === entry.path) : []), [worktree, threads, entry.path]);
+  const link = worktree && entry.status !== 'deleted' ? openFileLink({ project: session.project, worktree: session.worktree, path: entry.path }) : null;
   const extra = (
     <>
       {commit && <Badge variant="info">commit {commit.slice(0, 7)} · read-only</Badge>}
       {link && <Button asChild variant="ghost" size="sm"><a href={link}>Open in editor</a></Button>}
     </>
   );
-  return <FileDiff diff={diff} onBack={onBack} extra={extra} />;
+  return <FileDiff diff={diff} onBack={onBack} extra={extra} threads={mine} commentable={worktree && writable} />;
 }
 
 /**

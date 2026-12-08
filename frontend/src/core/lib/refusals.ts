@@ -23,6 +23,7 @@ const BACKEND: Record<string, string> = {
   PROPOSAL_UNKNOWN: 'That proposal is no longer in this round',
   ROUND_NOT_IN_REVIEW: 'This round is not in review: verdicts wait until the worker readies it',
   PROPOSAL_LOST: 'This proposal’s lines can’t be found after your edits, so it can’t be approved',
+  THREAD_UNKNOWN: 'That thread no longer exists',
   INVALID_ARGUMENT: 'The request was invalid',
   UNSUPPORTED_MEDIA_TYPE: 'Unexpected backend error',
   INTERNAL: 'Unexpected backend error',

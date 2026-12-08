@@ -1,0 +1,218 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test } from 'vitest';
+import { App } from '@/App';
+import type { DiffFile, FileEntry } from '@/core/lib/types';
+import { FakeEventSource, installFakeEventSource } from '@/core/test/fakeEventSource';
+import { stubFetch } from '@/core/test/stubFetch';
+import type { FileHunk, Proposal, SessionDetail, SessionSummary, Thread } from '@/lib/types';
+
+const ID = 's-0123456789';
+const WORKER = { kind: 'session', sessionId: 'w1', role: 'worker' } as const;
+const summary = (over: Partial<SessionSummary> = {}): SessionSummary => ({
+  id: ID, title: 'Validate the port', project: 'app', worktree: 'pair', branch: 'pair', baseBranch: 'main', worker: 'w1', conductor: 'c1',
+  status: 'active', outcome: null, round: { n: 2, state: 'review' }, specVersion: 2, turn: 'human', lastSubmission: null,
+  counts: { threads: { open: 0, resolved: 0, outdated: 0 } }, createdAt: 'x', lastActivityAt: 'x', link: `http://cc.internal/#plugin/code-together/?session=${ID}`, ...over,
+});
+const entry = (p: string): FileEntry => ({ path: p, oldPath: null, status: 'modified', binary: false, tooLarge: false, additions: 3, deletions: 0, hunkIds: ['h1'], sig: `sig-${p}` });
+/** A file whose working-tree lines 1–3 are all added: `one`, `two`, `three`. */
+const fileDiff = (p: string): DiffFile => ({
+  ...entry(p), lineCount: { old: 0, new: 3 },
+  hunks: [{ id: 'h1', kind: 'text', header: '@@ -0,0 +1,3 @@', oldStart: 0, oldLines: 0, newStart: 1, newLines: 3, lines: ['one', 'two', 'three'].map((text, i) => ({ t: 'add' as const, old: null, new: i + 1, text })) }],
+});
+const fileHunk = (p: string): FileHunk => ({ ...fileDiff(p).hunks[0], file: p, fileStatus: 'modified' });
+const msg = (body: string, author: Thread['messages'][number]['author'] = { kind: 'human' }, round = 1) => ({ id: `m${body.length}`, author, body, at: 'x', round });
+const linesThread = (id: string, startLine: number, endLine: number, over: Partial<Thread> = {}): Thread => ({
+  id, anchor: { kind: 'lines', file: 'a.js', round: 1, startLine, endLine, linesHash: 'h', drifted: false }, quote: ['two'],
+  status: 'open', outdated: null, openedBy: { kind: 'human' }, createdAt: 'x', messages: [msg(`about ${id}`)], ...over,
+});
+const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => ({
+  id, round: 2, title: `Title ${id}`, why: 'why', specRef: null, proposedBy: WORKER, createdAt: 'x', hunks: [fileHunk('a.js')], verdict: null,
+  state: 'proposed', edited: false, lost: false, entangled: false, commented: false, attribution: null, ...over,
+});
+const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
+  ok: true, session: summary(),
+  spec: { version: 2, text: '# Port\n\n- range 1..65535\n', by: WORKER, at: 'x', note: null, diff: null },
+  views: { round: { files: [entry('a.js')], hunks: 1 }, staged: { files: [entry('b.js')], hunks: 1 }, whole: { files: [entry('a.js')], hunks: 1, commits: [] } },
+  viewError: null, proposals: [], userChanges: [], unproposed: [], threads: [], ...over,
+});
+
+/** One session's backend: `d()` on every read; thread writes answer ok and run `onWrite` first. */
+function backend(d: () => SessionDetail, onWrite: (method: string, path: string, body: unknown) => void = () => {}) {
+  installFakeEventSource();
+  return stubFetch([
+    [/^GET api\/sessions\?status=open$/, () => ({ ok: true, sessions: [d().session] })],
+    [new RegExp(`^GET api/sessions/${ID}$`), () => d()],
+    [new RegExp(`^GET api/sessions/${ID}/spec/1$`), { ok: true, spec: { version: 1, text: '# Port v1\n', by: WORKER, at: 'x', note: null, diff: null } }],
+    [new RegExp(`^GET api/sessions/${ID}/diff\\?`), (u: URL) => ({ ok: true, view: u.searchParams.get('view'), commit: null, readOnly: false, files: [fileDiff(u.searchParams.get('path')!)] })],
+    [new RegExp(`^(POST|PATCH) api/sessions/${ID}/threads`), (u: URL, init?: RequestInit) => {
+      onWrite(init!.method!, u.pathname, JSON.parse(String(init!.body)));
+      return { ok: true, thread: linesThread('t9', 1, 1) };
+    }],
+  ]);
+}
+const open = (query = '') => { history.replaceState(null, '', `?session=${ID}${query}`); render(<App />); };
+const writes = (api: ReturnType<typeof backend>) => api.calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url.pathname, c.body]);
+const cell = (grid: HTMLElement, n: number) => within(grid).getByRole('gridcell', { name: new RegExp(`^new line ${n}\\b`) });
+
+test('selecting working-tree lines in Whole worktree posts a lines thread on exactly them, and the thread then shows under its last line', async () => {
+  // Invariant: a selection of new-side lines asks for `{kind:'lines', file, startLine, endLine}` of exactly the selected
+  // range; a line thread renders under the row of its last line, with its range on the gutter.
+  let current = detail();
+  const api = backend(() => current, () => { current = detail({ threads: [linesThread('t1', 2, 3)] }); });
+  open('&view=whole&file=a.js');
+  const user = userEvent.setup();
+  const grid = await screen.findByRole('grid', { name: 'Changes in a.js' });
+  cell(grid, 2).focus();
+  await user.keyboard('{Enter}{Shift>}{ArrowDown}{/Shift}');
+  const bar = await screen.findByRole('toolbar', { name: 'Selection' });
+  expect(bar.textContent).toContain('a.js · L2–L3');
+  await user.click(within(bar).getByRole('button', { name: 'Comment' }));
+  const form = await screen.findByRole('form', { name: 'Comment on a.js · L2–L3' });
+  await user.type(within(form).getByRole('textbox', { name: 'Message' }), 'why <b>three</b>?');
+  await user.click(within(form).getByRole('button', { name: 'Post' }));
+  await waitFor(() => expect(writes(api)).toEqual([['POST', `/api/sessions/${ID}/threads`, { anchor: { kind: 'lines', file: 'a.js', startLine: 2, endLine: 3 }, body: 'why <b>three</b>?' }]]));
+  const thread = await screen.findByRole('article', { name: 'Thread t1' });
+  // Under line 3: the row before the card is line 3's.
+  expect(thread.closest('[role=rowgroup]')).toBe(cell(grid, 3).closest('[role=rowgroup]'));
+  expect(cell(grid, 3).getAttribute('aria-label')).toContain('in thread L2–L3');
+  expect(screen.queryByRole('form', { name: /Comment on/ })).toBeNull();
+});
+
+test('only working-tree lines take a thread: Staged has no selectable line', async () => {
+  // Invariant: line threads anchor to the working tree, so a view of the index offers no selection (nor its hint).
+  backend(() => detail());
+  open('&view=staged&file=b.js');
+  const grid = await screen.findByRole('grid', { name: 'Changes in b.js' });
+  await within(grid).findAllByRole('gridcell', { name: /^new line 1/ });
+  expect(grid.querySelectorAll('[data-cell]').length).toBe(0);
+  expect(grid.getAttribute('aria-multiselectable')).toBeNull();
+});
+
+test('a thread card posts a reply and resolves; a resolved one reopens', async () => {
+  // Invariant: Reply posts the human's body to …/threads/:tid/messages; Resolve and Reopen PATCH the status.
+  let current = detail({ threads: [linesThread('t1', 2, 2)] });
+  const api = backend(() => current, (method, _p, body) => {
+    if (method === 'PATCH') current = detail({ threads: [linesThread('t1', 2, 2, { status: (body as { status: Thread['status'] }).status })] });
+  });
+  open('&view=whole&file=a.js');
+  const user = userEvent.setup();
+  const card = await screen.findByRole('article', { name: 'Thread t1' });
+  await user.type(within(card).getByRole('textbox', { name: 'Reply' }), 'agreed');
+  await user.click(within(card).getByRole('button', { name: 'Reply' }));
+  await user.click(within(card).getByRole('button', { name: 'Resolve' }));
+  await user.click(await within(screen.getByRole('article', { name: 'Thread t1' })).findByRole('button', { name: 'Reopen' }));
+  await waitFor(() => expect(writes(api)).toEqual([
+    ['POST', `/api/sessions/${ID}/threads/t1/messages`, { body: 'agreed' }],
+    ['PATCH', `/api/sessions/${ID}/threads/t1`, { status: 'resolved' }],
+    ['PATCH', `/api/sessions/${ID}/threads/t1`, { status: 'open' }],
+  ]));
+});
+
+test('an outdated thread is never placed on a line: it is listed in Threads, says since when, and quotes its last lines as text', async () => {
+  // Invariant: an outdated thread keeps its place in the session (listed, replyable) but has no row in any diff; its
+  // quote and bodies are text, never markup.
+  const gone = linesThread('t2', 2, 2, { outdated: { round: 2, seq: 7, at: 'x' }, quote: ['<img src=x onerror=alert(1)>'], messages: [msg('<script>bad()</script>')] });
+  backend(() => detail({ threads: [gone] }));
+  open('&view=whole&file=a.js');
+  await screen.findByRole('grid', { name: 'Changes in a.js' });
+  expect(screen.queryByRole('article', { name: 'Thread t2' })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  const card = await screen.findByRole('article', { name: 'Thread t2' });
+  expect(card.textContent).toContain('Outdated since round 2');
+  expect(within(card).getByLabelText('Lines thread t2 was on').textContent).toBe('<img src=x onerror=alert(1)>');
+  expect(card.querySelector('img, script')).toBeNull();
+  expect(within(card).queryByRole('button', { name: /a\.js/ })).toBeNull();
+  expect(within(card).getByRole('textbox', { name: 'Reply' })).toBeTruthy();
+});
+
+test('the Threads tab splits open from resolved, jumps a line thread to its file, and comments on the session', async () => {
+  // Invariant: the tab lists every thread by status with its place; a line thread's place opens Whole worktree on its
+  // file with the thread routed (ringed); the session composer posts `{kind:'session'}`.
+  const resolved = { ...linesThread('t3', 1, 1), status: 'resolved' as const, anchor: { kind: 'session' as const } };
+  const api = backend(() => detail({ session: summary({ counts: { threads: { open: 1, resolved: 1, outdated: 0 } } }), threads: [linesThread('t1', 2, 2), resolved] }));
+  open('&view=threads');
+  const user = userEvent.setup();
+  expect((await screen.findByRole('tab', { name: /Threads/ })).textContent).toBe('Threads1');
+  const openList = await screen.findByRole('region', { name: 'Open threads' });
+  expect(within(openList).getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Thread t1']);
+  await user.click(screen.getByRole('button', { name: /Resolved/ }));
+  expect(within(screen.getByRole('region', { name: 'Resolved threads' })).getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Thread t3']);
+  await user.click(screen.getByRole('button', { name: 'Comment on the session' }));
+  const form = screen.getByRole('form', { name: 'Comment on The session' });
+  await user.type(within(form).getByRole('textbox', { name: 'Message' }), 'overall');
+  await user.click(within(form).getByRole('button', { name: 'Post' }));
+  await waitFor(() => expect(writes(api)).toEqual([['POST', `/api/sessions/${ID}/threads`, { anchor: { kind: 'session' }, body: 'overall' }]]));
+  await user.click(screen.getByRole('button', { name: /Open/ }));
+  await user.click(within(screen.getByRole('article', { name: 'Thread t1' })).getByRole('button', { name: 'a.js · L2' }));
+  expect(new URLSearchParams(location.search).get('view')).toBe('whole');
+  expect(new URLSearchParams(location.search).get('file')).toBe('a.js');
+  expect(new URLSearchParams(location.search).get('thread')).toBe('t1');
+  const grid = await screen.findByRole('grid', { name: 'Changes in a.js' });
+  expect(within(grid).getByRole('article', { name: 'Thread t1' }).className).toContain('ring-2');
+});
+
+test('the spec source takes a spec thread on its current version only, and shows it on its line', async () => {
+  // Invariant: selected spec lines ask for `{kind:'spec', version: current, startLine, endLine}`; a past version's
+  // source selects nothing; a live spec thread sits under its line, an outdated one is listed apart.
+  const specThread: Thread = { ...linesThread('t4', 1, 1), anchor: { kind: 'spec', version: 2, startLine: 1, endLine: 1, linesHash: 'h', drifted: false }, quote: ['# Port'] };
+  const old: Thread = { ...specThread, id: 't5', outdated: { round: 1, seq: 3, at: 'x' } };
+  const api = backend(() => detail({ threads: [specThread, old] }));
+  open();
+  const user = userEvent.setup();
+  const spec = await screen.findByRole('region', { name: 'Spec' });
+  expect(within(within(spec).getByRole('region', { name: 'Spec threads' })).getAllByRole('article').length).toBe(2);
+  await user.click(within(spec).getByRole('button', { name: 'Source' }));
+  const grid = within(spec).getByRole('grid', { name: 'Spec v2 source' });
+  expect(within(grid).getByRole('article', { name: 'Thread t4' })).toBeTruthy();
+  expect(within(within(spec).getByRole('region', { name: 'Spec threads' })).getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Thread t5']);
+  cell(grid, 3).focus();
+  await user.keyboard('{Enter}c');
+  const form = await within(spec).findByRole('form', { name: 'Comment on Spec v2 · L3' });
+  await user.type(within(form).getByRole('textbox', { name: 'Message' }), 'which range?');
+  await user.click(within(form).getByRole('button', { name: 'Post' }));
+  await waitFor(() => expect(writes(api)).toEqual([['POST', `/api/sessions/${ID}/threads`, { anchor: { kind: 'spec', version: 2, startLine: 3, endLine: 3 }, body: 'which range?' }]]));
+  await user.selectOptions(within(spec).getByRole('combobox', { name: 'Spec version' }), '1');
+  const past = await within(spec).findByRole('grid', { name: 'Spec v1 source' });
+  expect(past.querySelectorAll('[data-cell]').length).toBe(0);
+  expect(within(spec).queryByRole('region', { name: 'Spec threads' })).toBeNull();
+});
+
+test('a proposal card comments on the proposal, lists its threads, and in review its live lines take line threads', async () => {
+  // Invariant: Comment on a proposal posts `{kind:'proposal', proposalId}`; the card lists the proposal's threads and
+  // flags `commented`; in review its working-tree lines are selectable, while drafting they are not.
+  const onP1: Thread = { ...linesThread('t6', 1, 1), anchor: { kind: 'proposal', proposalId: 'p1' } };
+  let current = detail({ proposals: [proposal('p1', { commented: true, attribution: { live: 'unchanged', regions: [], liveHunks: [fileHunk('a.js')], entangledWith: [] } })], threads: [onP1] });
+  const api = backend(() => current);
+  open();
+  const user = userEvent.setup();
+  const card = await screen.findByRole('article', { name: /Title p1/ });
+  expect(within(card).getByText('commented')).toBeTruthy();
+  expect(within(within(card).getByRole('region', { name: 'Threads on p1' })).getByRole('article', { name: 'Thread t6' })).toBeTruthy();
+  expect(within(card).getByRole('grid', { name: 'Changes in a.js' }).querySelectorAll('[data-cell]').length).toBe(3);
+  await user.click(within(card).getByRole('button', { name: 'Comment on p1' }));
+  const form = within(card).getByRole('form', { name: 'Comment on Proposal p1' });
+  await user.type(within(form).getByRole('textbox', { name: 'Message' }), 'split this');
+  await user.click(within(form).getByRole('button', { name: 'Post' }));
+  await waitFor(() => expect(writes(api)).toEqual([['POST', `/api/sessions/${ID}/threads`, { anchor: { kind: 'proposal', proposalId: 'p1' }, body: 'split this' }]]));
+  current = detail({ session: summary({ round: { n: 2, state: 'drafting' }, turn: 'worker' }), proposals: [proposal('p1')] });
+  act(() => FakeEventSource.last!.emit({ id: ID, rev: 2 }));
+  await waitFor(() => expect(screen.getByRole('article', { name: /Title p1/ }).textContent).not.toContain('commented'));
+  expect(within(screen.getByRole('article', { name: /Title p1/ })).getByRole('grid', { name: 'Changes in a.js' }).querySelectorAll('[data-cell]').length).toBe(0);
+});
+
+test('a closed session shows its threads read-only: no reply, resolve, comment or selectable line', async () => {
+  // Invariant: once the session is closed no UI offers a thread write.
+  backend(() => detail({ session: summary({ status: 'closed', outcome: 'abandoned' } as Partial<SessionSummary>), threads: [linesThread('t1', 2, 2)], proposals: [proposal('p1')] }));
+  open('&view=whole&file=a.js');
+  const card = await screen.findByRole('article', { name: 'Thread t1' });
+  expect(within(card).queryByRole('textbox')).toBeNull();
+  expect(within(card).queryByRole('button', { name: /Resolve|Reopen/ })).toBeNull();
+  expect(screen.getByRole('grid', { name: 'Changes in a.js' }).querySelectorAll('[data-cell]').length).toBe(0);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('tab', { name: /Round/ }));
+  expect(within(await screen.findByRole('article', { name: /Title p1/ })).queryByRole('button', { name: /Comment/ })).toBeNull();
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  expect(screen.queryByRole('button', { name: 'Comment on the session' })).toBeNull();
+});

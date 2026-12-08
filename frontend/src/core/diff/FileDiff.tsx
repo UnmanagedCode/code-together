@@ -1,6 +1,6 @@
-// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: read-only: no threads, verdicts, selection, collapse, jump nav, viewed marks or composer; takes its `FileDiffState` as a prop; imports point into `core/`
+// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
 import { ArrowLeftIcon } from 'lucide-react';
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { decorateRows } from '@/core/lib/decorate';
 import type { Row } from '@/core/lib/diffRows';
@@ -10,6 +10,12 @@ import { splitRows, type SplitRow as SplitRowT } from '@/core/lib/splitRows';
 import type { DiffFile } from '@/core/lib/types';
 import { cn } from '@/core/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
+import { TOUCH_QUERY } from '@/core/lib/textEntry';
+import { lineOn } from '@/core/lib/selection';
+import { pairLine } from '@/core/lib/splitRows';
+import type { Thread } from '@/lib/types';
+import { useRoute } from '@/lib/route';
+import { useLineThreads } from '@/features/threads/LineThreads';
 import { useDiffPrefs } from '@/core/state/diffPrefs';
 import type { FileDiffState } from '@/core/state/fileDiff';
 import { Empty, ErrorState, Loading } from '@/core/common/States';
@@ -23,6 +29,16 @@ import { useTokenizer } from './useTokenizer';
 import { ViewToggle } from './ViewToggle';
 
 export const CHUNK_ROWS = 1500;
+
+/**
+ * The line-comment cue, one line between the sticky header and the grid (the header has no room for it). Absent on touch
+ * (`(hover: none)`), where the wording would be wrong; the caller shows it only where line commenting works.
+ */
+function CommentHint() {
+  const touch = useMediaQuery(TOUCH_QUERY);
+  if (touch) return null;
+  return <p data-comment-hint="" className="truncate px-3 py-1 text-xs text-muted-foreground">Click or drag line numbers to comment</p>;
+}
 
 /**
  * The path in one text box, so a selection copies it as one string (separate flex children would copy with a newline between them).
@@ -59,9 +75,13 @@ function FileHeader({ file, onBack, extra, view, options }: { file: DiffFile; on
   );
 }
 
-/** One file's diff, read-only: header, hunks with expandable context, inline or split. `extra` sits in the header (e.g. an Open in editor link). */
-export function FileDiff({ diff, onBack, extra }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode }) {
-  const { file, rows, side, loading, switching, error, expand, reload } = diff;
+/**
+ * One file's diff: header, hunks with expandable context, inline or split. `extra` sits in the header (e.g. an Open in
+ * editor link). `threads`: the file's line threads, shown under their last line (their context opened when collapsed);
+ * `commentable`: its working-tree lines can be selected to start one.
+ */
+export function FileDiff({ diff, onBack, extra, threads = [], commentable = false }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode; threads?: Thread[]; commentable?: boolean }) {
+  const { file, rows, side, loading, switching, error, expand, reveal, reload } = diff;
   const prefs = useDiffPrefs();
   const textFile = !!file && !file.binary && !file.tooLarge;
   const [limit, setLimit] = useState(CHUNK_ROWS);
@@ -71,6 +91,28 @@ export function FileDiff({ diff, onBack, extra }: { diff: FileDiffState; onBack?
   const lang = file ? languageFor(file.path) : null;
   const decos = useMemo(() => decorateRows(rows, lang, tokenize, { side, ignoreWhitespace: prefs.ignoreWhitespace }), [rows, lang, tokenize, side, prefs.ignoreWhitespace]);
   useEffect(() => { setLimit(CHUNK_ROWS); }, [file?.path]);
+  const path = file?.path ?? '';
+  const enabled = commentable && textFile && file.status !== 'deleted';
+  const lt = useLineThreads({
+    rows, threads, enabled, resetKey: path, what: path,
+    anchorFor: (s) => ({ kind: 'lines', file: path, startLine: s.start, endLine: s.end }),
+  });
+  // Open the context hiding any line of a thread's range or of the selection.
+  const revealKey = `${path}|${lt.placed.map((t) => `${t.id}:${t.anchor.startLine}-${t.anchor.endLine}`).join()}|${diff.total}|${prefs.context}|${prefs.ignoreWhitespace}`;
+  useEffect(() => {
+    if (!file || side !== 'new') return;
+    const wanted = lt.placed.map((t) => ({ side: 'new' as const, start: t.anchor.startLine, end: t.anchor.endLine }));
+    if (lt.selection) wanted.push({ side: 'new', start: lt.selection.start, end: lt.selection.end });
+    reveal(wanted);
+  }, [revealKey]);
+  // The routed thread beyond the rendered rows widens them.
+  const routed = useRoute().thread;
+  const routedEnd = lt.placed.find((t) => t.id === routed)?.anchor.endLine;
+  useEffect(() => {
+    if (routedEnd == null) return;
+    const idx = rows.findIndex((r) => lineOn(r, 'new') === routedEnd);
+    if (idx >= limit) setLimit(idx + 200);
+  }, [rows, routedEnd]);
 
   if (loading && !file) return <Loading label="Loading diff" rows={8} />;
   if (error) return <ErrorState error={error} onRetry={reload} />;
@@ -94,16 +136,29 @@ export function FileDiff({ diff, onBack, extra }: { diff: FileDiffState; onBack?
     if (r.kind === 'gap') {
       return <GapRow key={r.key} row={r} first={r.gapKey === 'pre'} last={r === lastGap && r.gapKey.startsWith('after:') && bi === blocks.length - 1} onExpand={(how) => expand(r.gapKey, how)} />;
     }
-    if (r.kind === 'pair') return <SplitRow key={r.key} pair={r} decos={decos} />;
-    return <InlineRow key={r.key} line={r.line} segs={decos.get(r.line)} wrap={wrap} />;
+    if (r.kind === 'pair') {
+      return (
+        <Fragment key={r.key}>
+          <SplitRow pair={r} decos={decos} lines={lt.lines} />
+          {lt.below(pairLine(r, 'new'))}
+        </Fragment>
+      );
+    }
+    return (
+      <Fragment key={r.key}>
+        <InlineRow line={r.line} segs={decos.get(r.line)} wrap={wrap} lines={lt.lines} />
+        {lt.below(r.line.new)}
+      </Fragment>
+    );
   };
 
   return (
     <div ref={diffView.paneRef} aria-busy={switching || undefined} inert={switching || undefined} className={cn('flex min-w-0 flex-col', switching && 'opacity-60')}>
       <FileHeader file={file} onBack={onBack} extra={extra} view={textFile && diffView.available ? diffView : undefined} options={textFile} />
       {!textFile && <p className="p-3 text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>}
+      {enabled && <CommentHint />}
       {textFile && (
-        <div role="grid" aria-label={`Changes in ${file.path}`} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5 pointer-coarse:leading-7">
+        <div ref={lt.grid} role="grid" aria-label={`Changes in ${file.path}`} aria-multiselectable={enabled || undefined} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5 pointer-coarse:leading-7">
           {blocks.map((block, bi) => (
             <div key={block[0].key} role="rowgroup" className={cn(!split && !wrap && 'overflow-x-auto', '[contain-intrinsic-size:auto_400px] [content-visibility:auto]')}>
               {block.map((r) => render(r, bi))}

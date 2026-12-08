@@ -1,6 +1,6 @@
 import { api } from '@/core/lib/api';
 import type { Side } from '@/core/lib/types';
-import type { DiffResponse, FileLines, SessionDetail, SessionSummary, SpecVersion, ViewName } from './types';
+import type { DiffResponse, FileLines, SessionDetail, SessionSummary, SpecVersion, Thread, ThreadAnchorInput, ViewName } from './types';
 
 /** Every backend call the UI makes, one function per route (see docs/protocol.md). */
 const query = (params: Record<string, string | number | undefined>) => {
@@ -23,3 +23,9 @@ export const putSpec = (id: string, body: { text: string; base: number }) =>
   api<{ ok: true; spec: { version: number; at: string; unchanged: boolean } }>(`${base(id)}/spec`, json('PUT', body));
 export const putVerdict = (id: string, pid: string, verdict: 'approved' | 'rejected' | null) =>
   api<{ ok: true; proposal: { id: string; verdict: 'approved' | 'rejected' | null } }>(`${base(id)}/proposals/${encodeURIComponent(pid)}/verdict`, json('PUT', { verdict }));
+
+type ThreadReply = { ok: true; thread: Thread };
+const thread = (id: string, tid: string) => `${base(id)}/threads/${encodeURIComponent(tid)}`;
+export const createThread = (id: string, body: { anchor: ThreadAnchorInput; body: string }) => api<ThreadReply>(`${base(id)}/threads`, json('POST', body));
+export const postMessage = (id: string, tid: string, body: string) => api<ThreadReply>(`${thread(id, tid)}/messages`, json('POST', { body }));
+export const patchThread = (id: string, tid: string, status: Thread['status']) => api<ThreadReply>(thread(id, tid), json('PATCH', { status }));

@@ -12,6 +12,7 @@ export interface SessionSummary {
   worker: string; conductor: string; status: 'active' | 'finishing' | 'closed'; outcome: 'landed' | 'abandoned' | null;
   round: { n: number; state: 'drafting' | 'review' | 'submitted' }; specVersion: number; turn: Turn;
   lastSubmission: { id: string; round: number; status: string; code: string | null } | null;
+  counts: { threads: { open: number; resolved: number; outdated: number } };
   createdAt: string; lastActivityAt: string; link: string;
 }
 
@@ -41,6 +42,8 @@ export interface Proposal {
   id: string; round: number; title: string; why: string; specRef: string | null; proposedBy: Author; createdAt: string;
   hunks: FileHunk[]; verdict: 'approved' | 'rejected' | null;
   state: 'proposed' | 'approved' | 'rejected' | 'staged' | 'committed'; edited: boolean; lost: boolean; entangled: boolean;
+  /** A thread on it is open. */
+  commented: boolean;
   attribution: { live: Live; regions: Region[]; liveHunks: FileHunk[]; entangledWith: string[] } | null;
 }
 
@@ -55,7 +58,32 @@ export interface SessionDetail {
   userChanges: FileHunk[];
   /** While drafting: live hunks no proposal lists. */
   unproposed: FileHunk[];
+  /** Every thread of the session, line threads where the working tree has their lines now. */
+  threads: Thread[];
 }
+
+/** Where a thread sits: working-tree lines of a file, lines of a spec version, a proposal, or the session. */
+export type ThreadAnchor =
+  | { kind: 'lines'; file: string; startLine: number; endLine: number; round: number; linesHash: string; drifted: boolean }
+  | { kind: 'spec'; startLine: number; endLine: number; version: number; linesHash: string; drifted: boolean }
+  | { kind: 'proposal'; proposalId: string }
+  | { kind: 'session' };
+/** The anchor a new thread asks for (`POST …/threads`). */
+export type ThreadAnchorInput =
+  | { kind: 'lines'; file: string; startLine: number; endLine: number }
+  | { kind: 'spec'; version: number; startLine: number; endLine: number }
+  | { kind: 'proposal'; proposalId: string }
+  | { kind: 'session' };
+export interface Message { id: string; author: Author; body: string; at: string; round: number }
+/**
+ * A thread. `quote`: the lines a lines or spec thread last sat on. `outdated`: set once its lines could no longer be
+ * found (it keeps its last place and is never followed again); its status is the human's alone.
+ */
+export interface Thread {
+  id: string; anchor: ThreadAnchor; quote: string[] | null; status: 'open' | 'resolved';
+  outdated: { round: number; seq: number; at: string } | null; openedBy: Author; createdAt: string; messages: Message[];
+}
+export type LinesThread = Thread & { anchor: Extract<ThreadAnchor, { kind: 'lines' | 'spec' }> };
 
 export interface DiffResponse { ok: true; view: ViewName; commit: { sha: string; subject: string } | null; readOnly: boolean; files: DiffFile[] }
 export interface FileLines { ok: true; path: string; side: 'old' | 'new'; total: number; lines: { n: number; text: string }[] }

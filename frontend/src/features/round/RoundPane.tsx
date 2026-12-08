@@ -5,12 +5,17 @@ import { Empty } from '@/core/common/States';
 import { errorText } from '@/core/lib/refusals';
 import * as ep from '@/lib/endpoints';
 import { openFileLink } from '@/lib/openLink';
-import type { FileHunk, SessionDetail } from '@/lib/types';
+import type { FileHunk, SessionDetail, Thread } from '@/lib/types';
+import { useThreads } from '@/state/threads';
 import { byFile, changedSpan, Hunks } from './Hunks';
 import { ProposalCard, type Verdict } from './ProposalCard';
 
-/** Hunks outside the proposals, each file with its path (and, with `editable`, Open in editor on a file the working tree has). */
-function LooseHunks({ hunks, detail, editable }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean }) {
+/**
+ * Hunks outside the proposals, each file with its path (and, with `editable`, Open in editor on a file the working tree
+ * has); `linesOf(file)`: the line threads they show, their lines then selectable to start one.
+ */
+function LooseHunks({ hunks, detail, editable, linesOf }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean; linesOf?: (file: string) => Thread[] }) {
+  const { writable } = useThreads();
   const s = detail.session;
   return byFile(hunks).map((g) => {
     const spans = g.hunks.map(changedSpan).filter((x) => x !== null);
@@ -25,19 +30,22 @@ function LooseHunks({ hunks, detail, editable }: { hunks: FileHunk[]; detail: Se
         {link && <a href={link} className="shrink-0 text-xs text-primary underline-offset-2 hover:underline">Open in editor</a>}
       </div>
     );
-    return <Hunks key={g.file} file={g.file} hunks={g.hunks} header={header} />;
+    return <Hunks key={g.file} file={g.file} hunks={g.hunks} header={header} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />;
   });
 }
 
 /**
  * The Round tab: while the worker drafts, a banner and its proposals as they arrive, then what no proposal lists yet;
  * in review, the proposals to judge (edits in the user's own editor show here as they poll in), then the user's own
- * changes outside every proposal.
+ * changes outside every proposal. In review those changes are the working tree's lines: they show their line threads
+ * and take new ones; a drafting round's are the worker's work in progress and take none.
  */
 export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const s = detail.session;
   const review = s.round.state === 'review' && s.status !== 'closed';
+  const { threads } = useThreads();
+  const linesOf = review ? (file: string) => threads.filter((t) => t.anchor.kind === 'lines' && t.anchor.file === file) : undefined;
   const verdict = async (pid: string, v: Verdict) => {
     setBusy(pid);
     try {
@@ -61,7 +69,7 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
       {detail.proposals.length > 0 && (
         <section aria-label="Proposals" className="flex flex-col gap-3">
           {detail.proposals.map((p) => (
-            <ProposalCard key={p.id} proposal={p} session={s} review={review} busy={busy === p.id} onVerdict={(v) => verdict(p.id, v)} />
+            <ProposalCard key={p.id} proposal={p} session={s} review={review} busy={busy === p.id} onVerdict={(v) => verdict(p.id, v)} linesOf={linesOf} />
           ))}
         </section>
       )}
@@ -69,7 +77,7 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
         <section aria-labelledby="user-changes" className="flex flex-col gap-2">
           <h3 id="user-changes" className="text-sm font-semibold">Your changes outside any proposal</h3>
           <p className="text-sm text-muted-foreground">The worker keeps these and proposes them next round.</p>
-          <LooseHunks hunks={detail.userChanges} detail={detail} editable />
+          <LooseHunks hunks={detail.userChanges} detail={detail} editable linesOf={linesOf} />
         </section>
       )}
       {detail.unproposed.length > 0 && (
