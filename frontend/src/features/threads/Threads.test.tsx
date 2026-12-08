@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { App } from '@/App';
+import { focusOnArrival } from '@/core/threads/ThreadCard';
 import type { DiffFile, FileEntry } from '@/core/lib/types';
 import { FakeEventSource, installFakeEventSource } from '@/core/test/fakeEventSource';
 import { stubFetch } from '@/core/test/stubFetch';
@@ -271,4 +272,52 @@ test('a closed session shows its threads read-only: no reply, resolve, comment o
   expect(within(await screen.findByRole('article', { name: /Title p1/ })).queryByRole('button', { name: /Comment/ })).toBeNull();
   await user.click(screen.getByRole('tab', { name: /Threads/ }));
   expect(screen.queryByRole('button', { name: 'Comment on the session' })).toBeNull();
+});
+
+test('a cold link to a thread in the Threads tab rings it and scrolls to it, without taking focus', async () => {
+  // Invariant: `thread=` rings and scrolls to its card in whichever view the link names, Threads included
+  // (`sessionLink(id, {view: 'threads', thread})`); only a jump moves focus.
+  const scrolled: Element[] = [];
+  const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { scrolled.push(this); });
+  backend(() => detail({ threads: [linesThread('t1', 2, 2), linesThread('t2', 3, 3)] }));
+  open('&view=threads&thread=t2');
+  const card = await screen.findByRole('article', { name: 'Thread t2' });
+  expect([card.className.includes('ring-2'), screen.getByRole('article', { name: 'Thread t1' }).className.includes('ring-2')]).toEqual([true, false]);
+  await waitFor(() => expect(scrolled).toContain(card));
+  expect(document.activeElement).toBe(document.body);
+  spy.mockRestore();
+});
+
+test('a jump\'s focus belongs to the route it made: another route to the same thread id does not take focus', async () => {
+  // Invariant: a pending arrival is tied to the URL its jump produced; a card that never showed for it leaves nothing
+  // behind, so a later route to the same `t<n>` (another session, or another place) is a cold one.
+  history.replaceState(null, '', '?session=s-ffffffffff&view=round&thread=t1');
+  focusOnArrival('t1');
+  backend(() => detail({ threads: [linesThread('t1', 2, 2)] }));
+  open('&view=whole&file=a.js&thread=t1');
+  const card = await within(await screen.findByRole('grid', { name: 'Changes in a.js' })).findByRole('article', { name: 'Thread t1' });
+  expect(card.className).toContain('ring-2');
+  expect(document.activeElement).toBe(document.body);
+});
+
+test('the Threads tab offers a jump only to a place that shows the thread', async () => {
+  // Invariant: a proposal thread jumps only while its proposal is in the Round tab; a live line thread whose file only
+  // Round lists jumps only in review (a drafting Round shows no line threads); an outdated one only to Whole.
+  const onProposal = (id: string, proposalId: string): Thread => ({ ...linesThread(id, 1, 1), anchor: { kind: 'proposal', proposalId }, quote: null });
+  const roundOnly = (id: string, over: Partial<Thread> = {}): Thread => {
+    const t = linesThread(id, 2, 2, over);
+    return { ...t, anchor: { ...t.anchor, file: 'r.js' } as Thread['anchor'] };
+  };
+  const threads = [onProposal('t1', 'p1'), onProposal('t2', 'p7'), roundOnly('t3'), roundOnly('t4', { outdated: { round: 2, seq: 7, at: 'x' } })];
+  const views = { round: { files: [entry('r.js')], hunks: 1 }, staged: { files: [], hunks: 0 }, whole: { files: [], hunks: 0, commits: [] } };
+  let current = detail({ views, proposals: [proposal('p1')], threads });
+  backend(() => current);
+  open('&view=threads');
+  const placeOf = (id: string) => within(screen.getByRole('article', { name: `Thread ${id}` })).queryByRole('button', { name: /Proposal|r\.js/ });
+  await screen.findByRole('article', { name: 'Thread t1' });
+  expect(['t1', 't2', 't3', 't4'].map((id) => !!placeOf(id))).toEqual([true, false, true, false]);
+  current = detail({ session: summary({ round: { n: 2, state: 'drafting' }, turn: 'worker' }), views, proposals: [proposal('p1')], threads });
+  act(() => FakeEventSource.last!.emit({ id: ID, rev: 2 }));
+  await waitFor(() => expect(placeOf('t3')).toBeNull());
+  expect(!!placeOf('t1')).toBe(true);
 });

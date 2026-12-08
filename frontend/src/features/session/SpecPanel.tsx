@@ -127,8 +127,8 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
       {current && !editing && listed.length > 0 && (
         <section aria-label="Spec threads" className="flex flex-col gap-2">
           <h4 className="text-xs font-medium text-muted-foreground">{source ? 'Spec threads without a line' : 'Spec threads'}</h4>
-          {/* A live thread routed here lands on its line in Source, so its copy in this list ignores the route. */}
-          {listed.map((t) => <ThreadCard key={t.id} thread={t} showLocation routable={!onLines(t)} />)}
+          {/* A live thread routed here lands on its line in Source, so its copy in this list leaves the focus to that one. */}
+          {listed.map((t) => <ThreadCard key={t.id} thread={t} showLocation takesFocus={!onLines(t)} />)}
         </section>
       )}
     </section>

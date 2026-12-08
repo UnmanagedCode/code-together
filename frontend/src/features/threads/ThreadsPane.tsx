@@ -15,19 +15,22 @@ const FILTERS: { value: Filter; label: string; empty: string }[] = [
 ];
 
 /**
- * Where a thread's card can take the user: a line thread to its file in Whole worktree (or the Round tab when only
- * Round lists it), a spec thread to the spec (`onSpec`), a proposal thread to its card in Round. An outdated line
- * thread goes to its file in Whole worktree, where it is listed apart from the lines, while Whole lists the file; else,
- * like a session thread, it has no place to go. The card the jump lands on takes focus.
+ * Where a thread's card can take the user, only where that place shows it: a line thread to its file in Whole
+ * worktree, else (in review, when Round shows line threads) to Round; a spec thread to the spec (`onSpec`); a proposal
+ * thread to its card in Round while the round has it. An outdated line thread goes only to its file in Whole
+ * worktree, where it is listed apart from the lines. Else, like a session thread, it has no place to go. The card the
+ * jump lands on takes focus.
  */
 function jumpFor(t: Thread, detail: SessionDetail, onSpec: () => void): (() => void) | undefined {
   const a = t.anchor;
-  const go = (fn: () => void) => () => { focusOnArrival(t.id); fn(); };
+  const go = (fn: () => void) => () => { fn(); focusOnArrival(t.id); };
+  const s = detail.session;
+  const review = s.round.state === 'review' && s.status !== 'closed'; // as RoundPane: line threads show in review only
   const listed = (v: 'round' | 'whole') => a.kind === 'lines' && !!detail.views?.[v].files.some((f) => f.path === a.file);
   if (a.kind === 'lines' && listed('whole')) return go(() => navigate({ view: 'whole', file: a.file, commit: undefined, thread: t.id }));
-  if (a.kind === 'lines' && !t.outdated && listed('round')) return go(() => navigate({ view: 'round', file: undefined, commit: undefined, thread: t.id }));
+  if (a.kind === 'lines' && !t.outdated && review && listed('round')) return go(() => navigate({ view: 'round', file: undefined, commit: undefined, thread: t.id }));
   if (a.kind === 'spec') return go(() => { navigate({ thread: t.id }); onSpec(); });
-  if (a.kind === 'proposal') return go(() => navigate({ view: 'round', file: undefined, commit: undefined, thread: t.id }));
+  if (a.kind === 'proposal' && detail.proposals.some((p) => p.id === a.proposalId)) return go(() => navigate({ view: 'round', file: undefined, commit: undefined, thread: t.id }));
   return undefined;
 }
 
@@ -55,7 +58,7 @@ export function ThreadsPane({ detail, onSpec }: { detail: SessionDetail; onSpec:
       {composing && <Composer anchor={{ kind: 'session' }} label="The session" onClose={() => setComposing(false)} />}
       {shown.length ? (
         <section aria-label={`${FILTERS.find((f) => f.value === filter)!.label} threads`} className="flex flex-col gap-3">
-          {shown.map((t) => <ThreadCard key={t.id} thread={t} showLocation onJump={jumpFor(t, detail, onSpec)} routable={false} />)}
+          {shown.map((t) => <ThreadCard key={t.id} thread={t} showLocation onJump={jumpFor(t, detail, onSpec)} takesFocus={false} />)}
         </section>
       ) : <Empty title={FILTERS.find((f) => f.value === filter)!.empty} />}
     </div>
