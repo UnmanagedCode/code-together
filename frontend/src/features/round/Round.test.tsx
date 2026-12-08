@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { App } from '@/App';
 import { installBridge } from '@/core/test/fakeBridge';
-import { installFakeEventSource } from '@/core/test/fakeEventSource';
+import { FakeEventSource, installFakeEventSource } from '@/core/test/fakeEventSource';
 import { json, stubFetch } from '@/core/test/stubFetch';
 import type { DiffRow, FileHunk, Proposal, SessionDetail, SessionSummary } from '@/lib/types';
 import { IDLE_POLL_MS, REVIEW_POLL_MS } from '@/state/session';
@@ -24,15 +24,15 @@ const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => {
   return {
     id, round: 1, title: `Title ${id}`, why: `Because **${id}**`, specRef: null, proposedBy: { kind: 'session', sessionId: 'w1', role: 'worker' },
     createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, state: 'proposed', edited: false, lost: false, entangled: false,
-    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
+    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', tooLarge: false, live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
     ...over,
   };
 };
 const edited = proposal('p1', {
   edited: true,
-  attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'live1', 'TEN')], entangledWith: [] },
+  attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', tooLarge: false, live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'live1', 'TEN')], entangledWith: [] },
 });
-const lost = proposal('p2', { lost: true, attribution: { live: 'lost', regions: [{ hunkId: 'h-p2', file: 'b.js', kind: 'lines', live: 'lost', startLine: null, endLine: null, edit: null }], liveHunks: [], entangledWith: [] } });
+const lost = proposal('p2', { lost: true, attribution: { live: 'lost', regions: [{ hunkId: 'h-p2', file: 'b.js', kind: 'lines', tooLarge: false, live: 'lost', startLine: null, endLine: null, edit: null }], liveHunks: [], entangledWith: [] } });
 const tangled = (id: string, other: string) => proposal(id, { entangled: true, attribution: { ...proposal(id).attribution!, entangledWith: [other] } });
 
 function detail(state: SessionSummary['round']['state'], over: Partial<SessionDetail> = {}): SessionDetail {
@@ -235,4 +235,47 @@ test('a verdict button keeps keyboard focus while its write is in flight, and ig
   expect(document.activeElement).toBe(approve());
   await user.keyboard('{Enter}');
   await waitFor(() => expect(api.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ verdict: 'approved' }, { verdict: null }]));
+});
+
+test('a proposal whose file is too large to show by line says the user edited it there, and rejecting it asks first', async () => {
+  // Invariant: a file-level attribution never hides the user's edit: the card is marked edited, says why it shows no
+  // proposed → yours rows, and a reject still asks before reverting the edit.
+  const big = proposal('p5', {
+    edited: true,
+    attribution: { live: 'edited', regions: [{ hunkId: 'h-p5', file: 'big.txt', kind: 'file', tooLarge: true, live: 'edited', startLine: null, endLine: null, edit: null }], liveHunks: [hunk('big.txt', 'h-p5', 'ten'), hunk('big.txt', 'u9', 'mine', 5000)], entangledWith: [] },
+  });
+  const api = backend(() => detail('review', { proposals: [big] }));
+  open();
+  const user = userEvent.setup();
+  const c = await card('p5');
+  expect(c.textContent).toContain('Your edits in big.txt aren’t shown line by line: the file is too large.');
+  await user.click(within(c).getByRole('button', { name: 'Reject' }));
+  expect((await screen.findByRole('dialog')).textContent).toContain('Rejecting reverts this region, including your edit.');
+  expect(api.calls.some((x) => x.method === 'PUT')).toBe(false);
+});
+
+test('a spec version written while the user edits is never overwritten unseen: the save goes against the version edited', async () => {
+  // Invariant: a draft keeps the version it started from. A newer version arriving is shown; a save is refused
+  // SPEC_CONFLICT; only a save after that refusal replaces the newer version.
+  let current = detail('review');
+  const api = backend(() => current, (_u, init) => {
+    const { base } = JSON.parse(String(init!.body));
+    if (base !== current.spec.version) return json({ ok: false, code: 'SPEC_CONFLICT', reason: 'moved', version: current.spec.version }, 409);
+    return { ok: true, spec: { version: current.spec.version + 1, at: 'x', unchanged: false } };
+  });
+  open();
+  const user = userEvent.setup();
+  const spec = await screen.findByRole('region', { name: 'Spec' });
+  await user.click(within(spec).getByRole('button', { name: 'Edit' }));
+  const box = within(spec).getByRole('textbox', { name: 'Spec text' });
+  await user.clear(box);
+  await user.type(box, 'mine');
+  current = detail('review', { spec: { ...current.spec, version: 3, text: '# worker v3\n', note: null } });
+  act(() => FakeEventSource.last!.emit({ id: ID, rev: 2 }));
+  expect(await within(spec).findByText(/The spec changed to v3 while you were editing/)).toBeTruthy();
+  expect((within(spec).getByRole('textbox', { name: 'Spec text' }) as HTMLTextAreaElement).value).toBe('mine');
+  await user.click(within(spec).getByRole('button', { name: 'Save as v4' }));
+  expect(await within(spec).findByText(/then save to replace it/)).toBeTruthy();
+  await user.click(within(spec).getByRole('button', { name: 'Save as v4' }));
+  await waitFor(() => expect(api.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ text: 'mine', base: 2 }, { text: 'mine', base: 3 }]));
 });

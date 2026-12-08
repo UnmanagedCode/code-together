@@ -53,6 +53,8 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
   const chip = p.state === 'proposed' && !review ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
   const edits = (p.attribution?.regions ?? []).filter((r) => r.edit);
+  // Edited files too large to show by line: the card says so instead of proposed → yours rows.
+  const unshown = [...new Set((p.attribution?.regions ?? []).filter((r) => r.tooLarge && r.live === 'edited').map((r) => r.file))];
   // While a verdict is being written the buttons stay focusable (aria-disabled) and presses are ignored: a disabled
   // button would drop keyboard focus to the page.
   const press = (v: Exclude<Verdict, null>) => {
@@ -97,6 +99,9 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
           <h4 className="text-xs font-medium text-muted-foreground">Your edit in {r.file} (proposed → yours)</h4>
           <RowDiff rows={r.edit!} label={`Proposed → yours in ${r.file}`} />
         </section>
+      ))}
+      {unshown.map((file) => (
+        <p key={file} className="text-xs text-muted-foreground wrap-anywhere">Your edits in {file} aren’t shown line by line: the file is too large.</p>
       ))}
       {review && (
         <div className="flex flex-wrap gap-2" role="group" aria-label={`Verdict on ${p.id}`}>

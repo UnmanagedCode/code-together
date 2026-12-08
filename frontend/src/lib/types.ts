@@ -29,7 +29,8 @@ export type FileHunk = Hunk & { file: string; fileStatus: FileEntry['status'] };
 
 export type Live = 'unchanged' | 'edited' | 'lost';
 /** Where one proposed hunk's lines are in the working tree now; `edit` holds an edited lines region's proposed → yours rows. */
-export interface Region { hunkId: string; file: string; kind: 'lines' | 'file'; live: Live; startLine: number | null; endLine: number | null; edit: DiffRow[] | null }
+/** Where a proposal's hunk is now; `tooLarge`: its file is attributed as a whole (too large to follow by line), `edit` null. */
+export interface Region { hunkId: string; file: string; kind: 'lines' | 'file'; tooLarge: boolean; live: Live; startLine: number | null; endLine: number | null; edit: DiffRow[] | null }
 
 /** A proposal of the current round, with its state, flags and (in review) its live attribution. */
 export interface Proposal {

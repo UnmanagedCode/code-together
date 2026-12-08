@@ -117,13 +117,24 @@ async function longWorld(w, mcp) {
     worktreeName: LONG.worktree, worktreePath: real, branch: LONG.worktree, baseBranch: 'main', baseSha: w.repo.git('rev-parse', 'main'), parentPath: w.repo.dir,
   }];
   const wt = bindRepo(real, () => {});
-  wt.commit({ [`src/${'deeply/nested/'.repeat(6)}port.js`]: PORT_V2 }, LONG.subject);
+  // A data file over the per-file read cap (MAX_FILE_BYTES): attributed as a whole, so the user's edit there is not shown by line.
+  const big = (edits) => Array.from({ length: 100_000 }, (_, i) => edits[i + 1] ?? `row ${String(i + 1).padStart(6, '0')}`).join('\n') + '\n';
+  wt.commit({ [`src/${'deeply/nested/'.repeat(6)}port.js`]: PORT_V2, 'data/big.txt': big({}) }, LONG.subject);
   wt.write('a.js', 'changed\n');
+  wt.write('data/big.txt', big({ 10: 'row ten, corrected' }));
   w.session('w-long', { project: LONG.project, worktree: LONG.worktree });
   const { session } = await mcp('open_session', { project: LONG.project, worktree: LONG.worktree, worker: 'w-long', spec: LONG_SPEC, title: LONG.title }, conductor());
-  const hunks = (await mcp('get_session', { session: session.id }, worker('w-long'))).views.round.files.flatMap((f) => f.hunkIds);
-  await mcp('propose', { session: session.id, proposals: [{ title: LONG.title, why: `A token that never breaks: ${'y'.repeat(220)}`, hunks, spec: LONG.subject }] }, worker('w-long'));
+  const files = (await mcp('get_session', { session: session.id }, worker('w-long'))).views.round.files;
+  const hunks = (p) => files.find((f) => f.path === p).hunkIds;
+  await mcp('propose', {
+    session: session.id,
+    proposals: [
+      { title: LONG.title, why: `A token that never breaks: ${'y'.repeat(220)}`, hunks: hunks('a.js'), spec: LONG.subject },
+      { title: 'Correct row ten', why: 'The data had a typo.', hunks: hunks('data/big.txt') },
+    ],
+  }, worker('w-long'));
   await mcp('ready_round', { session: session.id }, worker('w-long'));
+  wt.write('data/big.txt', big({ 10: 'row ten, corrected', 50_000: 'row 50000, mine' }));
   return session;
 }
 

@@ -14,13 +14,14 @@ import { useSpecVersion } from '@/state/session';
 
 const byLabel = (a: Author) => (a.kind === 'human' ? 'you' : a.role);
 
-/** An unsaved edit of the spec: its text, and whether a save found the spec moved on. */
-export interface SpecDraft { text: string; conflict: boolean }
+/** An unsaved edit of the spec: its text, the version it was started from, and whether a save found the spec moved on. */
+export interface SpecDraft { text: string; base: number; conflict: boolean }
 
 /**
  * The agreed spec: any version, rendered or as its changes from the version before; the current one can be edited
- * (`editable`). The unsaved edit (`draft`) is the caller's, so it outlives this panel being unmounted. A save that finds
- * the spec moved on (SPEC_CONFLICT) keeps the draft and says so; saving again writes it over the newer version.
+ * (`editable`). The unsaved edit (`draft`) is the caller's, so it outlives this panel being unmounted. A save goes against
+ * the version the edit started from: a newer version arriving meanwhile is shown, and the save is refused
+ * (SPEC_CONFLICT), keeping the draft; saving after that refusal writes it over the version then current.
  */
 export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onChanged }: {
   sessionId: string; spec: SpecVersion; editable: boolean; draft: SpecDraft | null; onDraft: (d: SpecDraft | null) => void; onChanged: () => void;
@@ -30,6 +31,7 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
   const [saving, setSaving] = useState(false);
   const draft = edit?.text ?? null;
   const conflict = edit?.conflict ?? false;
+  const movedOn = edit !== null && spec.version !== edit.base;
   const v = picked ?? spec.version;
   const past = useSpecVersion(sessionId, v !== spec.version ? v : null);
   const shown = v === spec.version ? spec : past.data?.spec;
@@ -38,13 +40,14 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
     if (draft === null) return;
     setSaving(true);
     try {
-      await ep.putSpec(sessionId, { text: draft, base: spec.version });
+      // After a refusal the user has seen the version that is current now: the save replaces that one.
+      await ep.putSpec(sessionId, { text: draft, base: conflict ? spec.version : edit!.base });
       onDraft(null);
       setPicked(null);
       onChanged();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'SPEC_CONFLICT') {
-        onDraft({ text: draft, conflict: true });
+        onDraft({ ...edit!, conflict: true });
         onChanged();
       } else toast.error(errorText(e));
     } finally {
@@ -65,7 +68,7 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
           ))}
         </select>
         {editable && !editing && v === spec.version && (
-          <Button size="sm" variant="outline" className="ml-auto" onClick={() => onDraft({ text: spec.text, conflict: false })}>Edit</Button>
+          <Button size="sm" variant="outline" className="ml-auto" onClick={() => onDraft({ text: spec.text, base: spec.version, conflict: false })}>Edit</Button>
         )}
       </div>
       {shown && !editing && (
@@ -78,12 +81,16 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
       )}
       {editing ? (
         <div className="flex flex-col gap-2">
-          {conflict && (
+          {(conflict || movedOn) && (
             <Alert variant="destructive">
-              <AlertDescription>The spec changed to v{spec.version} while you were editing. Your text is kept: compare it with v{spec.version}, then save to replace it.</AlertDescription>
+              <AlertDescription>
+                {conflict
+                  ? <>The spec changed to v{spec.version} while you were editing. Your text is kept: compare it with v{spec.version}, then save to replace it.</>
+                  : <>The spec changed to v{spec.version} while you were editing. Your text is kept; saving asks before it replaces v{spec.version}.</>}
+              </AlertDescription>
             </Alert>
           )}
-          <Textarea aria-label="Spec text" value={draft} onChange={(e) => onDraft({ text: e.target.value, conflict })} className="min-h-48 font-mono text-xs" />
+          <Textarea aria-label="Spec text" value={draft} onChange={(e) => onDraft({ ...edit!, text: e.target.value })} className="min-h-48 font-mono text-xs" />
           <div className="flex gap-2">
             <Button size="sm" disabled={saving || !draft.trim()} onClick={save}>Save as v{spec.version + 1}</Button>
             <Button size="sm" variant="ghost" disabled={saving} onClick={() => onDraft(null)}>Cancel</Button>
