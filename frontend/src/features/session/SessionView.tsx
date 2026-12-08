@@ -12,7 +12,7 @@ import type { SessionDetail, ViewName } from '@/lib/types';
 import { turnLabel } from '@/features/sessions/turn';
 import { useSessionDetail } from '@/state/session';
 import { RoundPane } from '@/features/round/RoundPane';
-import { SpecPanel } from './SpecPanel';
+import { SpecPanel, type SpecDraft } from './SpecPanel';
 import { ViewPane } from './ViewPane';
 
 /** At this width and up the spec is a pinned panel; below it, the first tab. */
@@ -66,6 +66,8 @@ export function SessionView({ id }: { id: string }) {
   const res = useSessionDetail(id);
   // Below desktop width the spec is a tab of its own; it is page state, not route state.
   const [specTab, setSpecTab] = useState(false);
+  // The spec panel moves between the aside and the Spec tab (and unmounts behind another tab): its unsaved edit lives here.
+  const [specDraft, setSpecDraft] = useState<SpecDraft | null>(null);
   const detail = res.data;
   if (!detail) return res.error ? <ErrorState error={res.error} onRetry={() => res.reload()} /> : <Loading label="Loading session" />;
 
@@ -78,7 +80,7 @@ export function SessionView({ id }: { id: string }) {
     if (v !== view) navigate({ view: v as ViewName, file: undefined, commit: undefined });
   };
   const reload = () => res.reload();
-  const spec = <SpecPanel sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} onChanged={reload} />;
+  const spec = <SpecPanel sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft} onChanged={reload} />;
   const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto">{spec}</div>
     : detail.viewError ? <ViewError error={detail.viewError} />
       : view === 'round' ? <RoundPane detail={detail} onChanged={reload} />

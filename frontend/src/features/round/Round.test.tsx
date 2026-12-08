@@ -176,3 +176,63 @@ test('the spec: an older version and the changes since the one before; a save th
   expect((within(spec).getByRole('textbox', { name: 'Spec text' }) as HTMLTextAreaElement).value).toBe('my version');
   expect(api.calls.find((c) => c.method === 'PUT')?.body).toEqual({ text: 'my version', base: 2 });
 });
+
+/** A viewport whose `min-width` media queries match while `wide`; `set` changes it and tells the listeners. */
+function viewport(wide: boolean) {
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    media: q, get matches() { return q.includes('min-width') ? wide : false; },
+    addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f),
+  }));
+  return { set: (v: boolean) => act(() => { wide = v; listeners.forEach((f) => f()); }) };
+}
+
+test('an unsaved spec draft survives switching tabs and the window crossing the desktop breakpoint', async () => {
+  // Invariant: what the user typed into the spec is kept until they save or cancel, wherever the spec panel is shown.
+  const vp = viewport(true);
+  backend(() => detail('review'));
+  open();
+  const user = userEvent.setup();
+  const draftBox = () => within(screen.getByRole('region', { name: 'Spec' })).getByRole('textbox', { name: 'Spec text' }) as HTMLTextAreaElement;
+  await user.click(within(await screen.findByRole('region', { name: 'Spec' })).getByRole('button', { name: 'Edit' }));
+  await user.clear(draftBox());
+  await user.type(draftBox(), 'my draft');
+  await vp.set(false);
+  expect(screen.queryByRole('region', { name: 'Spec' })).toBeNull();
+  await user.click(screen.getByRole('tab', { name: 'Spec' }));
+  expect(draftBox().value).toBe('my draft');
+  await user.click(screen.getByRole('tab', { name: /Round/ }));
+  await user.click(screen.getByRole('tab', { name: 'Spec' }));
+  expect(draftBox().value).toBe('my draft');
+  await vp.set(true);
+  expect(draftBox().value).toBe('my draft');
+});
+
+test('a verdict button keeps keyboard focus while its write is in flight, and ignores presses until it lands', async () => {
+  // Invariant: the pressed button stays focused and focusable (aria-disabled, not disabled) so a keyboard user can act
+  // again once the write lands; presses while it is in flight send nothing.
+  let land!: () => void;
+  let current = detail('review', { proposals: [proposal('p3')] });
+  const api = backend(() => current, (_u, init) => new Promise((done) => {
+    land = () => {
+      const { verdict } = JSON.parse(String(init!.body));
+      current = { ...current, proposals: [{ ...current.proposals[0], verdict, state: verdict ?? 'proposed' }] };
+      done({ ok: true, proposal: { id: 'p3', verdict } });
+    };
+  }));
+  open();
+  const user = userEvent.setup();
+  const approve = () => within(screen.getByRole('article', { name: /Title p3/ })).getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+  await card('p3');
+  approve().focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(approve().getAttribute('aria-disabled')).toBe('true'));
+  expect([document.activeElement === approve(), approve().disabled]).toEqual([true, false]);
+  await user.keyboard('{Enter}');
+  expect(api.calls.filter((c) => c.method === 'PUT').length).toBe(1);
+  await act(async () => land());
+  await waitFor(() => expect(approve().getAttribute('aria-pressed')).toBe('true'));
+  expect(document.activeElement).toBe(approve());
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(api.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ verdict: 'approved' }, { verdict: null }]));
+});

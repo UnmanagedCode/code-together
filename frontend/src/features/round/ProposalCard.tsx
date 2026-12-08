@@ -53,7 +53,10 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
   const chip = p.state === 'proposed' && !review ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
   const edits = (p.attribution?.regions ?? []).filter((r) => r.edit);
+  // While a verdict is being written the buttons stay focusable (aria-disabled) and presses are ignored: a disabled
+  // button would drop keyboard focus to the page.
   const press = (v: Exclude<Verdict, null>) => {
+    if (busy) return undefined;
     if (p.verdict === v) return onVerdict(null);
     if (v === 'rejected' && p.edited) return setConfirm(true);
     return onVerdict(v);
@@ -97,11 +100,11 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
       ))}
       {review && (
         <div className="flex flex-wrap gap-2" role="group" aria-label={`Verdict on ${p.id}`}>
-          <Button size="sm" variant={p.verdict === 'approved' ? 'default' : 'outline'} aria-pressed={p.verdict === 'approved'} disabled={busy || (p.lost && p.verdict !== 'approved')}
+          <Button size="sm" variant={p.verdict === 'approved' ? 'default' : 'outline'} aria-pressed={p.verdict === 'approved'} aria-disabled={busy || undefined} disabled={p.lost && p.verdict !== 'approved'}
             title={p.lost ? 'Its lines can’t be found, so it can’t be approved' : undefined} onClick={() => press('approved')}>
             <CheckIcon />Approve
           </Button>
-          <Button size="sm" variant={p.verdict === 'rejected' ? 'destructive' : 'outline'} aria-pressed={p.verdict === 'rejected'} disabled={busy} onClick={() => press('rejected')}>
+          <Button size="sm" variant={p.verdict === 'rejected' ? 'destructive' : 'outline'} aria-pressed={p.verdict === 'rejected'} aria-disabled={busy || undefined} onClick={() => press('rejected')}>
             <XIcon />Reject
           </Button>
         </div>

@@ -167,6 +167,26 @@ try {
       if (card.pageOverflow > 0 || card.cardPastEdge > 0.5) errors.push(`layout round ${size}: ${JSON.stringify(card)}`);
       check('round', await page.evaluate(layout));
       await page.screenshot({ path: path.join(outDir, `long-round-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      // The reject confirm fits the viewport whole (no clipped or scrolled-away control, focus on a visible one), and
+      // its Close target is at least 24 px square.
+      await page.goto(q({ session: id }));
+      await page.getByRole('article', { name: 'Say which ports are valid' }).getByRole('button', { name: 'Reject' }).click();
+      await page.getByRole('dialog').waitFor();
+      await page.waitForTimeout(250); // the open animation
+      const dialog = await page.evaluate(() => {
+        const d = document.querySelector('[role="dialog"]');
+        const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= document.documentElement.clientWidth; };
+        const close = [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Close').getBoundingClientRect();
+        return {
+          scrolls: d.scrollHeight - d.clientHeight > 1,
+          clipped: [...d.querySelectorAll('button')].filter((b) => !inView(b)).map((b) => b.textContent.trim()),
+          focusHidden: d.contains(document.activeElement) && document.activeElement !== d && !inView(document.activeElement),
+          closeSize: [Math.round(close.width), Math.round(close.height)],
+        };
+      });
+      if (dialog.scrolls || dialog.clipped.length || dialog.focusHidden || dialog.closeSize.some((x) => x < 24)) errors.push(`layout reject dialog ${size}: ${JSON.stringify(dialog)}`);
+      await page.screenshot({ path: path.join(outDir, `reject-edited-${size}.png`), animations: 'disabled' });
+      await page.keyboard.press('Escape');
       console.log(`layout checked: ${size}`);
     }
     if (errors.length) throw new Error(`console/network errors:\n${errors.join('\n')}`);
