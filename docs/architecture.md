@@ -91,7 +91,7 @@ The plugin never runs git locally and never writes the checkout, the working tre
 
 - **Opening** (`startThread`, under the lock): a `lines` anchor is placed on the working-tree lines as the snapshot reads them (`placeOn`). The file must be listed, and not deleted, by Round or Whole worktree; Staged's new side is the index, so its lines are not the working tree's. A `spec` anchor is placed on the current version only. The first message is the thread's opening.
 - **Following:**
-  - Every snapshot runs `followThreads` (`sessionEnv`) before anything reads the session, on the read path and the write path alike. Each `lines` thread that is not outdated is looked for in its file as the snapshot prefetched it, whether or not the file is in any diff.
+  - Every snapshot runs `followThreads` (`sessionEnv`) before anything reads the session, on the read path and the write path alike. `reply` and `setThreadStatus` take a snapshot only to follow (`followFirst`, when a line thread is live) and swallow a refusal from it, so a checkout that can't be read never fails them. Each `lines` thread that is not outdated is looked for in its file as the snapshot prefetched it, whether or not the file is in any diff.
   - `updateSpec` runs `followSpec` over the new version's lines.
   - Located with core `locate`'s `reanchor` rules: exact lines (best context, then nearest the recorded place, then first), else the gap between unique `ctxBefore`/`ctxAfter` blocks, 1 … 2·len + 10 lines (`drifted`).
   - Found: the anchor moves there (`lines`, `linesHash` and context re-read; a spec anchor names the new version). Found exactly at its recorded place: nothing is rewritten, and it keeps `drifted`.

@@ -1,6 +1,6 @@
 import { attempt, refuse, Refusal } from './core/refusals.js';
 import { anchorView } from './core/anchor.js';
-import { placeOn } from './core/follow.js';
+import { placeOn, threadFiles } from './core/follow.js';
 import { splitLines } from './core/git.js';
 import { bump, HUMAN, needNotClosed } from './actors.js';
 import { currentSpec } from './spec.js';
@@ -118,6 +118,20 @@ const findThread = (session, tid) => {
   return t;
 };
 
+/**
+ * Best effort: follows the session's line threads before a reply or status change answers, so its view (and the
+ * stored session) has their place now. A checkout that can't be read now (a refusal: gone, unreachable, …) leaves them
+ * at their stored place: the write never fails for it, and the next read follows them.
+ */
+async function followFirst(session, env) {
+  if (!threadFiles(session).length) return;
+  try {
+    await env.snapshot();
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+  }
+}
+
 /** The human opens a thread on `anchor` ({kind: lines | spec | proposal | session, …}) with its first message `body`. */
 export const startThread = (id, { anchor, body } = {}) => attempt(() => inSession(id, async (session, env) => {
   needNotClosed(session);
@@ -134,21 +148,23 @@ export const startThread = (id, { anchor, body } = {}) => attempt(() => inSessio
   return { ok: true, thread: threadView(thread) };
 }));
 
-/** A reply on thread `tid` by `author(session)` (the human, or an agent the caller's role allows: that call's refusal otherwise). */
-export const reply = (id, tid, { body } = {}, author) => attempt(() => inSession(id, async (session) => {
+/** A reply on thread `tid` by `author(session)` (the human, or an agent the caller's role allows: that call's refusal otherwise), answering the thread where its lines are now (`followFirst`). */
+export const reply = (id, tid, { body } = {}, author) => attempt(() => inSession(id, async (session, env) => {
   const by = author(session);
   needNotClosed(session);
   needBody(body);
   const thread = findThread(session, tid);
+  await followFirst(session, env);
   thread.messages.push(message(session, by, body));
   return { ok: true, thread: threadView(thread) };
 }));
 
-/** The human resolves (`resolved`) or reopens (`open`) thread `tid`; its present status writes nothing. */
-export const setThreadStatus = (id, tid, { status } = {}) => attempt(() => inSession(id, async (session) => {
+/** The human resolves (`resolved`) or reopens (`open`) thread `tid`; its present status writes nothing (a follow it made is still stored). */
+export const setThreadStatus = (id, tid, { status } = {}) => attempt(() => inSession(id, async (session, env) => {
   needNotClosed(session);
   if (!STATUSES.includes(status)) throw invalid(`status must be ${STATUSES.join(' or ')}`);
   const thread = findThread(session, tid);
+  await followFirst(session, env);
   if (thread.status !== status) {
     thread.status = status;
     thread.statusSeq = bump(session, HUMAN);

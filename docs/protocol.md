@@ -40,6 +40,8 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | `POST /api/sessions/:id/threads` | body `{anchor: AnchorInput, body}` | `{ok, thread: Thread}`: a new open thread by the human, `body` its first message |
 | `POST /api/sessions/:id/threads/:tid/messages` | body `{body}` | `{ok, thread: Thread}`: the human's reply |
 | `PATCH /api/sessions/:id/threads/:tid` | body `{status: "open" \| "resolved"}` | `{ok, thread: Thread}`: the human resolves or reopens; the present status writes nothing |
+
+- A reply (REST or MCP `reply`) and a status change answer the Thread where its lines are now: the session's line threads are followed first and the follow is stored with the write. When the checkout can't be read then (a read refusal, e.g. `CHECKOUT_GONE`) the write still succeeds and answers the stored place.
 | `GET /api/events` | | `text/event-stream` (below) |
 | `POST /api/mcp` | | cc's MCP envelope (below) |
 

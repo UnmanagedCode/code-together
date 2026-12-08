@@ -9,7 +9,7 @@ import { mcp, ok, openPair, reviewRound, world40, a40 } from './_pair.js';
 import { HUMAN } from '../src/actors.js';
 import { getSession } from '../src/detail.js';
 import { updateSpec } from '../src/spec.js';
-import { MAX_BODY_CHARS, reply, setThreadStatus, startThread } from '../src/threads.js';
+import { MAX_BODY_CHARS, reply, roundThreads, setThreadStatus, startThread } from '../src/threads.js';
 import * as store from '../src/core/store.js';
 
 let w;
@@ -203,6 +203,50 @@ test('get_round names each proposal\'s threads and lists the round\'s: open ones
   const text = (await mcp('get_round', { session: id }, worker(), 'text')).text;
   assert.match(text, /^ {2}p1 "Ten" · proposed · commented · hunks /m);
   assert.match(text, /^\[t1\] proposal p1 · open\n {2}the user \(round 1\):\n {4}Rename it$/m);
+});
+
+test('a round\'s threads are every open thread, whatever round it was written in, and every one with a message in that round', () => {
+  // Invariant (`roundThreads`, which get_round and the next round's relay read): a thread still open belongs to every
+  // round, even with no message in it; a resolved one belongs only to the rounds it has a message in.
+  const t = (id, status, rounds) => ({ id, status, messages: rounds.map((round) => ({ round })) });
+  const session = { threads: [t('t1', 'open', [1]), t('t2', 'resolved', [1]), t('t3', 'resolved', [1, 2]), t('t4', 'open', [2])] };
+  assert.deepEqual(roundThreads(session, 2).map((x) => x.id), ['t1', 't3', 't4']);
+  assert.deepEqual(roundThreads(session, 3).map((x) => x.id), ['t1', 't4']);
+  assert.deepEqual(roundThreads(session, 1).map((x) => x.id), ['t1', 't2', 't3', 't4']);
+});
+
+test('a reply and a status change answer the thread where its lines are now, persisting the follow', async () => {
+  // Invariant: the write path follows line threads before it answers, so `reply` (MCP and REST) and the status PATCH
+  // report the thread's current place (moved, or outdated) and store it in the same write.
+  w = await world();
+  w.wt.write('a.js', editLines({ 10: 'ten' }));
+  const id = await openPair();
+  const t = await start(id, { kind: 'lines', file: 'a.js', startLine: 10, endLine: 11 });
+  w.wt.write('a.js', `added\n${editLines({ 10: 'ten' })}`);
+  const replied = await reply(id, t.id, { body: 'moved?' }, human);
+  assert.deepEqual([replied.ok, replied.thread.anchor.startLine, replied.thread.outdated], [true, 11, null]);
+  assert.equal(store.read(id).threads[0].anchor.startLine, 11, 'the reply stored the follow');
+  w.wt.write('a.js', lines(30, 'rewritten '));
+  const resolved = await setThreadStatus(id, t.id, { status: 'resolved' });
+  assert.deepEqual([resolved.thread.status, resolved.thread.outdated?.round, resolved.thread.anchor.startLine], ['resolved', 1, 11]);
+  assert.equal(store.read(id).threads[0].outdated?.round, 1, 'the status change stored the outdating');
+  const agent = await ok('reply', { session: id, thread: t.id, body: 'noted' }, worker());
+  assert.equal(agent.thread.outdated.round, 1);
+});
+
+test('a reply and a status change never fail because the worktree can\'t be read: they answer the stored place', async () => {
+  // Invariant: following on the write path is best effort. With the checkout gone (CHECKOUT_GONE) a reply and a
+  // status flip still succeed and are stored, answering the thread's last stored place; nothing is outdated by it.
+  w = await world();
+  w.wt.write('a.js', editLines({ 10: 'ten' }));
+  const id = await openPair();
+  const t = await start(id, { kind: 'lines', file: 'a.js', startLine: 10, endLine: 11 });
+  w.cc.state.worktrees.app = [];
+  const replied = await reply(id, t.id, { body: 'still there?' }, human);
+  assert.deepEqual([replied.ok, replied.thread.anchor.startLine, replied.thread.outdated, replied.thread.messages.length], [true, 10, null, 2]);
+  const resolved = await setThreadStatus(id, t.id, { status: 'resolved' });
+  assert.deepEqual([resolved.ok, resolved.thread.status, resolved.thread.anchor.startLine, resolved.thread.outdated], [true, 'resolved', 10, null]);
+  assert.deepEqual([store.read(id).threads[0].status, store.read(id).threads[0].messages.length], ['resolved', 2]);
 });
 
 test('a random walk of edits, readings and thread writes never loses a thread', async () => {
