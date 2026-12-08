@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { world, conductor, editLines, SPEC } from './_world.js';
 import { localPlace } from './_git.js';
 import { buildSessionSnapshot, sessionDiff, sessionFile } from '../src/views.js';
-import { openSession, getSession } from '../src/sessions.js';
+import { openSession } from '../src/sessions.js';
+import { getSession } from '../src/detail.js';
 
 let w;
 afterEach(() => { w?.cleanup(); w = null; });

@@ -1,0 +1,151 @@
+// Attribution of a round under review, on the stored shapes: proposal hunks and regions as `propose` and `ready_round`
+// store them, live Round files as the views parse them. The hunks come from real `git diff` runs (index → working
+// tree) so they carry git's own -U3 hunking; the attribution itself is pure.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeRepo, lines } from './_git.js';
+import { parseDiff } from '../src/core/diff.js';
+import { DIFF_FLAGS, splitLines } from '../src/core/git.js';
+import { attribute, regionsOf, withFile } from '../src/attribution.js';
+
+const A40 = lines(40);
+const edit = (text, edits) => splitLines(text).map((l, i) => (i + 1 in edits ? edits[i + 1] : l)).filter((l) => l !== null).join('\n') + '\n';
+
+/**
+ * A round: `files` maps a path to {base, draft, now} contents (null: absent). `base` is committed (the index), `draft`
+ * is the working tree when the worker readied the round, `now` the working tree after the user's edits. `proposals`
+ * groups the draft's hunks (by [path, index]) into proposals p1, p2, …; their regions are recorded on the draft.
+ */
+function round(files, proposals) {
+  const repo = makeRepo();
+  try {
+    const write = (which) => {
+      for (const [p, v] of Object.entries(files)) if (v[which] === null) repo.remove(p); else repo.write(p, v[which]);
+      const fresh = Object.entries(files).filter(([, v]) => v.base === null && v[which] !== null).map(([p]) => p);
+      if (fresh.length) repo.git('add', '-N', '--', ...fresh);
+    };
+    const snap = () => ({ files: parseDiff(repo.git(...DIFF_FLAGS)) });
+    repo.commit(Object.fromEntries(Object.entries(files).filter(([, v]) => v.base !== null).map(([p, v]) => [p, v.base])), 'base');
+    write('draft');
+    const draft = snap().files;
+    repo.git('reset', '-q'); // forget intent-to-add entries: `now` decides again what is new
+    write('now');
+    const live = snap().files;
+    const linesAt = (which) => (p) => (files[p]?.[which] == null ? null : splitLines(files[p][which]));
+    const hunk = (p, i) => withFile(draft.find((f) => f.path === p), draft.find((f) => f.path === p).hunks[i]);
+    const props = proposals.map((group, n) => {
+      const hunks = group.map(([p, i]) => hunk(p, i));
+      return { id: `p${n + 1}`, hunks, regions: regionsOf(hunks, linesAt('draft'), 1) };
+    });
+    return { draft, live, proposals: props, result: attribute({ files: live, proposals: props, linesOf: linesAt('now') }) };
+  } finally {
+    repo.cleanup();
+  }
+}
+
+const two = { 'a.js': { base: A40, draft: edit(A40, { 10: 'ten', 30: 'thirty' }) } };
+const ids = (hunks) => hunks.map((h) => h.id);
+
+test('an unchanged region at a shifted offset is unchanged; the lines added above it are a user change', () => {
+  const r = round({ 'a.js': { ...two['a.js'], now: `x\ny\nz\n${two['a.js'].draft}` } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const p1 = r.result.proposals.p1;
+  assert.equal(p1.live, 'unchanged');
+  assert.deepEqual([p1.regions[0].startLine, p1.regions[0].endLine], [10, 16]);
+  assert.deepEqual(ids(p1.liveHunks), ids(r.proposals[0].hunks));
+  assert.equal(r.result.userChanges.length, 1);
+  assert.deepEqual(r.result.userChanges[0].lines.filter((l) => l.t === 'add').map((l) => l.text), ['x', 'y', 'z']);
+});
+
+test('an edit inside a region is that proposal\'s edit, with proposed → yours rows', () => {
+  const now = edit(two['a.js'].draft, { 10: 'TEN!', 12: 'twelve' });
+  const r = round({ 'a.js': { ...two['a.js'], now } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const { p1, p2 } = r.result.proposals;
+  assert.equal(p1.live, 'edited');
+  assert.equal(p2.live, 'unchanged');
+  const changed = p1.regions[0].edit.filter((row) => row.kind !== 'ctx').map((row) => `${row.kind} ${row.text}`);
+  assert.deepEqual(changed, ['del ten', 'add TEN!', 'del l12', 'add twelve']);
+  assert.equal(p1.liveHunks.length, 1);
+  assert.deepEqual(p1.liveHunks[0].lines.filter((l) => l.t === 'add').map((l) => l.text), ['TEN!', 'twelve']);
+  assert.deepEqual(r.result.userChanges, []);
+});
+
+test('a region the user emptied is edited (a gap of none) and keeps the hunk that empties it', () => {
+  const now = edit(two['a.js'].draft, { 7: null, 8: null, 9: null, 10: null, 11: null, 12: null, 13: null });
+  const r = round({ 'a.js': { ...two['a.js'], now } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const { p1 } = r.result.proposals;
+  assert.equal(p1.live, 'edited');
+  assert.deepEqual([p1.regions[0].startLine, p1.regions[0].endLine], [7, 6]);
+  assert.ok(p1.regions[0].edit.every((row) => row.kind === 'del'));
+  assert.equal(p1.liveHunks.length, 1);
+  assert.deepEqual(r.result.userChanges, []);
+});
+
+test('an added file the user edited stays attributed to its proposal', () => {
+  const draft = lines(5, 'n');
+  const r = round({ 'n.js': { base: null, draft, now: `${edit(draft, { 3: 'N3' })}n6\n` } }, [[['n.js', 0]]]);
+  const { p1 } = r.result.proposals;
+  assert.equal(p1.live, 'edited');
+  assert.deepEqual([p1.regions[0].startLine, p1.regions[0].endLine], [1, 6]);
+  assert.equal(p1.liveHunks.length, 1);
+  assert.deepEqual(r.result.userChanges, []);
+});
+
+test('a file-level hunk (binary) whose id changed is edited; gone from the view it is lost', () => {
+  const bin = (s) => `\u0000${s}\u0000`;
+  const edited = round({ 'b.bin': { base: bin('a'), draft: bin('b'), now: bin('c') } }, [[['b.bin', 0]]]);
+  assert.equal(edited.draft[0].hunks[0].kind, 'file');
+  assert.equal(edited.result.proposals.p1.live, 'edited');
+  assert.equal(edited.result.proposals.p1.regions[0].kind, 'file');
+  assert.equal(edited.result.proposals.p1.liveHunks.length, 1);
+  const reverted = round({ 'b.bin': { base: bin('a'), draft: bin('b'), now: bin('a') } }, [[['b.bin', 0]]]);
+  assert.equal(reverted.result.proposals.p1.live, 'lost');
+});
+
+test('a deleted file is a file region: unchanged while still deleted, edited when the user brings it back changed', () => {
+  const del = round({ 'd.js': { base: lines(5, 'd'), draft: null, now: null } }, [[['d.js', 0]]]);
+  assert.deepEqual([del.proposals[0].regions[0].kind, del.result.proposals.p1.live], ['file', 'unchanged']);
+  const back = round({ 'd.js': { base: lines(5, 'd'), draft: null, now: edit(lines(5, 'd'), { 2: 'D2' }) } }, [[['d.js', 0]]]);
+  assert.equal(back.result.proposals.p1.live, 'edited');
+  assert.equal(back.result.proposals.p1.liveHunks.length, 1);
+});
+
+test('a change outside every region is a user change; the proposals stay unchanged', () => {
+  const r = round({ 'a.js': { ...two['a.js'], now: edit(two['a.js'].draft, { 20: 'twenty' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
+  assert.deepEqual([r.result.proposals.p1.live, r.result.proposals.p2.live], ['unchanged', 'unchanged']);
+  assert.equal(r.result.userChanges.length, 1);
+  assert.deepEqual(r.result.userChanges[0].lines.filter((l) => l.t === 'add').map((l) => l.text), ['twenty']);
+});
+
+test('a new untracked file is a user change', () => {
+  const r = round({ ...{ 'a.js': { ...two['a.js'], now: two['a.js'].draft } }, 'u.txt': { base: null, draft: null, now: 'mine\n' } }, [[['a.js', 0], ['a.js', 1]]]);
+  assert.equal(r.result.proposals.p1.live, 'unchanged');
+  assert.deepEqual(r.result.userChanges.map((h) => [h.file, h.fileStatus]), [['u.txt', 'added']]);
+});
+
+test('an edit joining two regions entangles both proposals', () => {
+  const base = { 'a.js': { base: A40, draft: edit(A40, { 10: 'ten', 20: 'twenty' }) } };
+  const r = round({ 'a.js': { ...base['a.js'], now: edit(base['a.js'].draft, { 15: 'fifteen' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const { p1, p2 } = r.result.proposals;
+  assert.deepEqual([p1.entangledWith, p2.entangledWith], [['p2'], ['p1']]);
+  assert.deepEqual(ids(p1.liveHunks), ids(p2.liveHunks), 'the one merged hunk belongs to both');
+  assert.deepEqual(r.result.userChanges, []);
+});
+
+test('an edit that destroys a region\'s context makes its proposal lost and its hunk a user change', () => {
+  const now = edit(two['a.js'].draft, Object.fromEntries(Array.from({ length: 11 }, (_, i) => [5 + i, `rewritten ${i}`])));
+  const r = round({ 'a.js': { ...two['a.js'], now } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const { p1, p2 } = r.result.proposals;
+  assert.deepEqual([p1.live, p1.regions[0].startLine, p1.liveHunks], ['lost', null, []]);
+  assert.equal(p2.live, 'unchanged');
+  assert.equal(r.result.userChanges.length, 1);
+  assert.ok(r.result.userChanges[0].lines.some((l) => l.text === 'rewritten 0'));
+});
+
+test('a live hunk with a proposal hunk\'s id is that proposal\'s, wherever its regions are', () => {
+  const r = round({ 'a.js': { ...two['a.js'], now: two['a.js'].draft } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const props = r.proposals.map((p) => ({ ...p, regions: [] }));
+  const got = attribute({ files: r.live, proposals: props, linesOf: () => null });
+  assert.deepEqual(ids(got.proposals.p1.liveHunks), ids(r.proposals[0].hunks));
+  assert.deepEqual(ids(got.proposals.p2.liveHunks), ids(r.proposals[1].hunks));
+  assert.deepEqual(got.userChanges, []);
+});

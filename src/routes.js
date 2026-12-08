@@ -2,8 +2,12 @@ import express from 'express';
 import * as store from './core/store.js';
 import { HTTP_STATUS, attempt, refuse, Refusal } from './core/refusals.js';
 import { errorLine, oneLine, stackFrames } from './core/text.js';
-import { listSessions, getSession } from './sessions.js';
+import { listSessions } from './sessions.js';
+import { getSession } from './detail.js';
 import { sessionDiff, sessionFile } from './views.js';
+import { HUMAN } from './actors.js';
+import { getSpecVersion, updateSpec } from './spec.js';
+import { setVerdict } from './proposals.js';
 import { handle as handleMcp } from './mcpTools.js';
 
 export const HEARTBEAT_MS = 25000;
@@ -50,6 +54,14 @@ export function apiRouter() {
   r.get('/sessions/:id/file', route((req) => sessionFile(req.params.id, {
     ...viewQuery(req.query), side: one(req.query, 'side'), start: one(req.query, 'start'), end: one(req.query, 'end'),
   })));
+
+  // The UI acts as the human: every write here is theirs.
+  r.put('/sessions/:id/spec', route((req) => updateSpec(req.params.id, { text: req.body?.text, base: req.body?.base, note: req.body?.note }, () => HUMAN)));
+  r.get('/sessions/:id/spec/:v', route((req) => getSpecVersion(req.params.id, req.params.v)));
+  r.put('/sessions/:id/proposals/:pid/verdict', route((req) => {
+    if (!req.body || !('verdict' in req.body)) throw new Refusal('INVALID_ARGUMENT', 'verdict is required (approved, rejected or null)');
+    return setVerdict(req.params.id, req.params.pid, req.body.verdict);
+  }));
 
   r.get('/events', (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

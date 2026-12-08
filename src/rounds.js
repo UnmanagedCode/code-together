@@ -1,0 +1,78 @@
+import { attempt, refuse } from './core/refusals.js';
+import { attribute, regionsOf, withFile } from './attribution.js';
+import { bump, needNotClosed, needWorker } from './actors.js';
+import { inSession } from './views.js';
+import { sessionLink } from './links.js';
+
+// The round machine as this card owns it: a round opens `drafting` (the worker writes the working tree and proposes),
+// and `ready_round` moves it to `review` (the worker's turn ends; every working-tree change is now the user's), recording
+// each proposal's regions so the reads can attribute the user's edits.
+
+export const currentRound = (session) => session.rounds[session.rounds.length - 1];
+
+/** The proposals of round `n`, in file → line order of their first hunk. */
+export const roundProposals = (session, n) => session.proposals.filter((p) => p.round === n).sort(byPlace);
+
+const firstLine = (h) => (h.kind === 'text' ? h.newStart : 0);
+const byPlace = (a, b) => a.hunks[0].file.localeCompare(b.hunks[0].file) || firstLine(a.hunks[0]) - firstLine(b.hunks[0]);
+
+const unique = (xs) => [...new Set(xs)];
+
+/** Working-tree files a read of the session needs beside its views: those holding a `lines` region of a round in review. */
+export function regionFiles(session) {
+  const round = currentRound(session);
+  if (round.state !== 'review') return [];
+  return unique(roundProposals(session, round.n).flatMap((p) => p.regions.filter((r) => r.kind === 'lines').map((r) => r.file)));
+}
+
+/** The current round under review, attributed over the snapshot (`attribute`); null while it is not in review. */
+export async function liveRound(session, snap) {
+  const round = currentRound(session);
+  if (round.state !== 'review') return null;
+  const files = regionFiles(session);
+  const read = new Map(await Promise.all(files.map(async (f) => [f, await snap.worktreeLines(f)])));
+  return attribute({ files: snap.views.round.files, proposals: roundProposals(session, round.n), linesOf: (f) => read.get(f) ?? null });
+}
+
+/** Live Round hunks (with their file) that no proposal of the current round lists. */
+export function unproposedHunks(session, snap) {
+  const listed = new Set(roundProposals(session, currentRound(session).n).flatMap((p) => p.hunks.map((h) => h.id)));
+  return snap.views.round.files.flatMap((f) => f.hunks.filter((h) => !listed.has(h.id)).map((h) => withFile(f, h)));
+}
+
+const hunkRef = ({ id, file, header }) => ({ id, file, header });
+// The text-hunk files of the drafting round's proposals: `ready_round` reads them with its snapshot to record regions.
+const draftFiles = (session) => unique(roundProposals(session, currentRound(session).n).flatMap((p) => p.hunks.filter((h) => h.kind === 'text').map((h) => h.file)));
+
+/**
+ * Worker only. Ends the worker's turn: the drafting round goes to review, and each proposal's hunks are re-read from
+ * the live Round view (same ids) and its regions recorded on the working tree. Every live hunk must be proposed
+ * (UNPROPOSED_HUNKS, `hunks`) and every proposed hunk still live (STALE_PROPOSALS, `proposals`).
+ */
+export const readyRound = (id, caller) => attempt(() => inSession(id, async (session, env) => {
+  const author = needWorker(session, caller);
+  needNotClosed(session);
+  const round = currentRound(session);
+  if (round.state !== 'drafting') return refuse('ROUND_NOT_DRAFTING', `round ${round.n} is ${round.state}, not drafting`);
+  const proposals = roundProposals(session, round.n);
+  if (!proposals.length) return refuse('NO_PROPOSALS', `round ${round.n} has no proposals: propose the changes first`);
+  const snap = await env.snapshot();
+  const live = new Map(snap.views.round.files.flatMap((f) => f.hunks.map((h) => [h.id, withFile(f, h)])));
+  const stale = proposals.map((p) => ({ id: p.id, hunks: p.hunks.filter((h) => !live.has(h.id)).map((h) => h.id) })).filter((p) => p.hunks.length);
+  if (stale.length) {
+    return { ...refuse('STALE_PROPOSALS', `the working tree changed since ${stale.map((p) => p.id).join(', ')} were proposed: propose again`), proposals: stale };
+  }
+  const unproposed = unproposedHunks(session, snap);
+  if (unproposed.length) {
+    return { ...refuse('UNPROPOSED_HUNKS', `${unproposed.length} live hunks are in no proposal: propose or revert them`), hunks: unproposed.map(hunkRef) };
+  }
+  const read = new Map(await Promise.all(draftFiles(session).map(async (f) => [f, await snap.worktreeLines(f)])));
+  for (const p of proposals) {
+    p.hunks = p.hunks.map((h) => live.get(h.id));
+    p.regions = regionsOf(p.hunks, (f) => read.get(f) ?? null, round.n);
+  }
+  round.state = 'review';
+  round.readyAt = new Date().toISOString();
+  bump(session, author);
+  return { ok: true, round: { n: round.n, state: round.state }, link: sessionLink(session.id) };
+}, { prefetch: draftFiles }));

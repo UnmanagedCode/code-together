@@ -1,10 +1,11 @@
 import * as store from './core/store.js';
 import { withLock } from './core/mutex.js';
 import { attempt, refuse, Refusal } from './core/refusals.js';
-import { lookupCheckout, isConductorProject, sessionRow } from './core/checkouts.js';
+import { lookupCheckout, sessionRow } from './core/checkouts.js';
+import { bump, needConductor } from './actors.js';
 import { checkSpec, currentSpec } from './spec.js';
+import { currentRound } from './rounds.js';
 import { sessionLink } from './links.js';
-import { fileEntry, viewSession, VIEWS } from './views.js';
 
 export const OUTCOMES = ['landed', 'abandoned'];
 /** Longest session title, in characters; a longer one is clipped. */
@@ -12,29 +13,6 @@ export const MAX_TITLE_CHARS = 120;
 
 const now = () => new Date().toISOString();
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
-
-/** The calling agent session of an MCP write: CALLER_UNKNOWN without one. `conductor`: it calls from cc's conductor project. */
-export function needCaller(caller) {
-  if (!caller?.sessionId) throw new Refusal('CALLER_UNKNOWN', 'this tool needs the calling session; call it from a Claude Code session');
-  return { sessionId: caller.sessionId, conductor: isConductorProject(caller.project) };
-}
-
-/** The caller as a conductor, or NOT_CONDUCTOR. */
-export function needConductor(caller) {
-  const actor = needCaller(caller);
-  if (!actor.conductor) throw new Refusal('NOT_CONDUCTOR', 'only the conductor may do this');
-  return actor;
-}
-
-/** Advances the session's change counter for one event by `actor` ('human' or 'agent'); returns the new seq. */
-export function bump(session, actor) {
-  session.seq += 1;
-  if (actor === 'human') session.humanSeq = session.seq; else session.agentSeq = session.seq;
-  session.lastActivityAt = now();
-  return session.seq;
-}
-
-export const currentRound = (session) => session.rounds[session.rounds.length - 1];
 
 /** Whose move it is: the worker drafts, the human reviews, a submission is on its way, or the session is over. */
 export function turnOf(session) {
@@ -86,10 +64,11 @@ export const openSession = (args, caller) => attempt(async () => {
       worker: args.worker, conductor: actor.sessionId,
       status: 'active', outcome: null, createdAt: at, closedAt: null, lastActivityAt: at,
       spec: [{ v: 1, text: spec, by, at, round: 1, note: null }],
-      rounds: [{ n: 1, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, commit: null }],
+      rounds: [{ n: 1, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null }],
+      proposals: [], nextProposal: 1,
       submissions: [], nextSubmission: 1,
     };
-    bump(session, 'agent');
+    bump(session, by);
     store.write(session);
     return { ok: true, session: summaryOf(session) };
   });
@@ -103,35 +82,16 @@ export const listSessions = ({ status = 'open' } = {}) => attempt(async () => {
   return { ok: true, sessions: rows.map(summaryOf) };
 });
 
-/** The view file list as the API shows it. */
-const listed = (files) => ({ files: files.map(fileEntry), hunks: files.reduce((n, f) => n + f.hunks.length, 0) });
-
-/**
- * The session with its current spec and its live views (one snapshot), or a `viewError` when the checkout cannot be
- * read now. `views` is keyed by VIEWS; Whole worktree also lists the commits of merge-base..HEAD, newest first.
- */
-export const getSession = (id) => attempt(() => viewSession(id, async (session, env) => {
-  const { snap, viewError } = await env.readable();
-  const spec = currentSpec(session);
-  const views = snap && Object.fromEntries(VIEWS.map((v) => [v, listed(snap.views[v].files)]));
-  if (views) views.whole.commits = snap.commits.map(({ sha, short, subject }) => ({ sha, short, subject }));
-  return {
-    ok: true, session: summaryOf(session),
-    spec: { version: spec.v, text: spec.text, by: spec.by, at: spec.at, diff: null },
-    views, viewError,
-  };
-}));
-
 /** Closes a session with its outcome. Conductor only; a closed session refuses SESSION_CLOSED. */
 export const closeSession = (id, { outcome } = {}, caller) => attempt(async () => {
-  needConductor(caller);
+  const actor = needConductor(caller);
   if (!OUTCOMES.includes(outcome)) throw invalid(`outcome must be one of ${OUTCOMES.join(', ')}`);
   return store.mutate(id, (session) => {
     if (session.status === 'closed') return refuse('SESSION_CLOSED', `session ${id} is already closed`);
     session.status = 'closed';
     session.outcome = outcome;
     session.closedAt = now();
-    bump(session, 'agent');
+    bump(session, { kind: 'session', sessionId: actor.sessionId, role: 'conductor' });
     return { ok: true, session: summaryOf(session) };
   });
 });

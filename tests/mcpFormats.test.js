@@ -2,6 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { world, conductor, worker, editLines, SPEC } from './_world.js';
+import { draft, reviewRound, roundHunks, world40, a40 } from './_pair.js';
 import { handle, _toolNames } from '../src/mcpTools.js';
 import { validate } from './_schema.js';
 
@@ -58,6 +59,67 @@ test('a refusal is {error, code} with its extra fields under details, in both fo
   }
   assert.equal((await handle({ tool: 'nope', arguments: {}, format: 'json' })).body.code, 'TOOL_UNKNOWN');
   assert.equal((await handle({ tool: 'get_session', arguments: {}, format: 'xml' })).status, 400);
+});
+
+test('the round tools\' json replies validate while drafting and in review with an edited, a lost and an entangled proposal and a user change', async () => {
+  w = await world();
+  world40(w);
+  const open = async () => (await typed('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const id = await open();
+  await typed('update_spec', { session: id, spec: `${SPEC}more\n`, base: 1, note: 'more' }, worker());
+  assert.equal((await typed('update_spec', { session: id, spec: `${SPEC}more\n`, base: 2 }, worker())).spec.unchanged, true);
+  draft(w.wt);
+  const h = await roundHunks(id);
+  await typed('propose', { session: id, proposals: [{ title: 'Ten', why: 'w', hunks: [h['a.js'][0]] }] }, worker());
+  assert.equal((await typed('get_session', { session: id }, worker())).views.round.unproposed.length, 3);
+  assert.equal((await typed('get_round', { session: id }, worker())).unproposed.length, 3);
+  await typed('propose', { session: id, proposals: [{ title: 'All', why: 'w', hunks: Object.values(h).flat() }] }, worker());
+  await typed('ready_round', { session: id }, worker());
+
+  // p1 (a.js@10 with the rest) lost: its context rewritten; the user's own file.
+  w.wt.write('a.js', a40({ ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [5 + i, `gone ${i}`])), 30: 'THIRTY' }));
+  w.wt.write('mine.txt', 'mine\n');
+  const lost = await typed('get_round', { session: id }, worker());
+  assert.equal(lost.proposals[0].lost, true);
+  assert.ok(lost.userChanges.some((u) => u.file === 'mine.txt'));
+  assert.ok((await typed('get_session', { session: id }, worker())).views.round.userChanges.length > 0);
+  await typed('close_session', { session: id, outcome: 'abandoned' }, conductor());
+
+  // A fresh round: p2 edited, then p1 and p2 entangled.
+  w.wt.write('a.js', a40());
+  w.wt.write('b.js', 'b1\nb2\nb3\nb4\nb5\nb6\nb7\nb8\nb9\nb10\n');
+  w.wt.remove('n.txt');
+  w.wt.remove('mine.txt');
+  const id2 = await open();
+  await reviewRound(w, id2);
+  w.wt.write('a.js', a40({ 10: 'ten', 30: 'THIRTY' }));
+  const edited = await typed('get_round', { session: id2 }, worker());
+  assert.equal(edited.proposals.find((p) => p.id === 'p2').edited, true);
+  w.wt.write('a.js', a40({ 10: 'ten', 14: 'j', 18: 'j', 22: 'j', 26: 'j', 30: 'thirty' }));
+  assert.deepEqual((await typed('get_round', { session: id2 }, worker())).proposals.find((p) => p.id === 'p1').entangledWith, ['p2']);
+});
+
+test('the round tools\' text replies name the proposals, the regions and what is left over', async () => {
+  w = await world();
+  world40(w);
+  const text = async (tool, args, caller) => (await handle({ tool, arguments: args, caller, format: 'text' })).body.text;
+  const id = (await typed('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  draft(w.wt);
+  const h = await roundHunks(id);
+  assert.match(await text('propose', { session: id, proposals: [{ title: 'Ten', why: 'w', hunks: [h['a.js'][0]] }] }, worker()),
+    /^round 1 drafting: 1 proposals\n {2}p1 "Ten" · hunks [0-9a-f]{12}\nunproposed hunks \(propose or revert them before ready_round\): /);
+  assert.match(await text('get_round', { session: id }, worker()), /^unproposed hunks: 3$/m);
+  assert.match(await text('update_spec', { session: id, spec: `${SPEC}x\n`, base: 1 }, worker()), /^spec v2 written$/);
+  w.wt.write('a.js', a40());
+  w.wt.write('b.js', 'b1\nb2\nb3\nb4\nb5\nb6\nb7\nb8\nb9\nb10\n');
+  w.wt.remove('n.txt');
+  w.wt.write('a.js', a40({ 10: 'ten' }));
+  assert.match(await text('ready_round', { session: id }, worker()), /^round 1 is in review: .*\nlink: http:\/\/cc\.internal\//);
+  w.wt.write('a.js', a40({ 10: 'TEN' }));
+  const round = await text('get_round', { session: id }, worker());
+  assert.match(round, /^ {2}p1 "Ten" · proposed · edited by the user · hunks /m);
+  assert.match(round, /^ {4}a\.js L7-L13 · edited\n {6}proposed → yours:\n(.*\n)* {6}-ten\n {6}\+TEN$/m);
+  assert.match(await text('get_session', { session: id }, worker()), /^proposals of round 1: 1\n {2}p1 "Ten" · proposed · edited by the user/m);
 });
 
 test('the tools this backend implements are exactly the manifest\'s', () => {

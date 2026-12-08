@@ -62,3 +62,17 @@ test('start() runs the migration steps before it listens', async () => {
     fs.rmSync(dist, { recursive: true, force: true });
   }
 });
+
+test('STEPS bring a session stored before proposals to the current shape, once', async () => {
+  // Invariant: application code reads the current shape only: an older session gains `proposals`, `nextProposal` and each round's `record`.
+  const rounds = [{ n: 1, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, commit: null }];
+  seed('s-000000000a', { rounds, submissions: [], nextSubmission: 1 });
+  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null }], proposals: [{ id: 'p1' }], nextProposal: 2, submissions: [], nextSubmission: 1 });
+  await migrateStore(STEPS);
+  const a = store.read('s-000000000a');
+  assert.deepEqual([a.proposals, a.nextProposal, a.rounds[0].record, a.rev], [[], 1, null, 4]);
+  const b = store.read('s-000000000b');
+  assert.deepEqual([b.proposals, b.nextProposal, b.rev], [[{ id: 'p1' }], 2, 3], 'a current session is not written');
+  await migrateStore(STEPS);
+  assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
+});

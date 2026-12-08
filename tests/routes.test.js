@@ -78,3 +78,22 @@ test('an unbuilt UI answers its entry pages 503 and every other path 404', async
     fs.rmSync(empty, { recursive: true, force: true });
   }
 });
+
+test('the human\'s writes: the spec (SPEC_CONFLICT 409 with the version) and a verdict (PROPOSAL_UNKNOWN 404, a missing verdict 400); spec versions read back', async () => {
+  w = await world();
+  const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const send = async (method, p, body) => {
+    const res = await fetch(base + p, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  const [status, put] = await send('PUT', `/api/sessions/${id}/spec`, { text: `${SPEC}x\n`, base: 1 });
+  assert.deepEqual([status, put.spec.version], [200, 2]);
+  const [conflict, body] = await send('PUT', `/api/sessions/${id}/spec`, { text: `${SPEC}y\n`, base: 1 });
+  assert.deepEqual([conflict, body.code, body.version], [409, 'SPEC_CONFLICT', 2]);
+  const v2 = await (await fetch(`${base}/api/sessions/${id}/spec/2`)).json();
+  assert.deepEqual([v2.spec.version, v2.spec.by], [2, { kind: 'human' }]);
+  assert.deepEqual((await send('PUT', `/api/sessions/${id}/proposals/p1/verdict`, { verdict: 'approved' }))[1].code, 'PROPOSAL_UNKNOWN');
+  assert.deepEqual((await send('PUT', `/api/sessions/${id}/proposals/p1/verdict`, {}))[0], 400);
+  const res = await fetch(`${base}/api/sessions/${id}/spec`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x' });
+  assert.equal(res.status, 415);
+});

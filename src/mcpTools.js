@@ -1,24 +1,43 @@
 import { createHandle } from './core/mcp.js';
-import { openSession, getSession, closeSession } from './sessions.js';
-import { renderSessionAck, renderSession } from './render.js';
+import { openSession, closeSession } from './sessions.js';
+import { getSession, getRound } from './detail.js';
+import { needAgent } from './actors.js';
+import { updateSpec } from './spec.js';
+import { propose } from './proposals.js';
+import { readyRound } from './rounds.js';
+import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound } from './render.js';
 
 // Every handler returns a service result or a refusal; `views` turns a success into json (validated against the tool's
 // `outputSchema` in conductor.plugin.json) or text. Neither view carries `ok`; json drops the UI-only file `sig`.
 const handlers = {
   open_session: (a, caller) => openSession(a, caller),
   get_session: (a) => getSession(a.session),
+  update_spec: (a, caller) => updateSpec(a.session, { text: a.spec, base: a.base, note: a.note }, (s) => needAgent(s, caller)),
+  propose: (a, caller) => propose(a.session, a.proposals, caller),
+  ready_round: (a, caller) => readyRound(a.session, caller),
+  get_round: (a) => getRound(a.session, { round: a.round }),
   close_session: (a, caller) => closeSession(a.session, { outcome: a.outcome }, caller),
 };
 
 const noSig = ({ sig, ...rest }) => rest;
 const noSigs = (v) => ({ ...v, files: v.files.map(noSig) });
+const ids = (hunks) => hunks.map((h) => h.id);
+
+// get_session json: the views without `sig`, Round naming its unproposed and user-change hunks by id; the proposals are get_round's.
+function sessionJson({ ok, views: v, proposals, userChanges, unproposed, ...rest }) {
+  if (!v) return { ...rest, views: v };
+  const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, noSigs(x)]));
+  out.round = { ...out.round, unproposed: ids(unproposed), userChanges: ids(userChanges) };
+  return { ...rest, views: out };
+}
 
 const views = {
   open_session: { json: (res) => ({ session: res.session }), text: (res) => renderSessionAck('opened', res.session) },
-  get_session: {
-    json: ({ ok, views: v, ...rest }) => ({ ...rest, views: v && Object.fromEntries(Object.entries(v).map(([k, x]) => [k, noSigs(x)])) }),
-    text: renderSession,
-  },
+  get_session: { json: sessionJson, text: renderSession },
+  update_spec: { json: (res) => ({ spec: res.spec }), text: renderSpecAck },
+  propose: { json: ({ ok, ...rest }) => rest, text: renderPropose },
+  ready_round: { json: ({ ok, ...rest }) => rest, text: renderReady },
+  get_round: { json: ({ ok, ...rest }) => rest, text: renderRound },
   close_session: { json: (res) => ({ session: res.session }), text: (res) => renderSessionAck('closed', res.session) },
 };
 
