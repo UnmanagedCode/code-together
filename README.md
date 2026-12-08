@@ -25,6 +25,7 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **Edits made while the worker is drafting are read as the worker's**: only a round in review attributes working-tree changes to you.
 - **An edit that destroys a proposal's surrounding lines makes it `lost`**: it can be rejected or left without a verdict, not approved.
 - **`-U3` hunks can merge nearby edits into one unit**: your edit within a few lines of a proposed change joins that proposal's live hunk.
+- **Large files are attributed by file, not by line**: a region file over `MAX_FILE_BYTES` (`src/core/git.js`), or past `MAX_ATTRIBUTED_LINES` over a read (`src/rounds.js`), follows its hunk id, and every edit in it belongs to its proposals.
 - **Working-tree edits show by polling** (`REVIEW_POLL_MS` in review, else `IDLE_POLL_MS`, `frontend/src/state/session.ts`): an edit in the worktree emits no event.
 - **Open in editor** renders only inside cc (it needs the cc bridge).
 - **A fresh worktree of this repo needs `npm install`** (dependencies and the built UI are not tracked).

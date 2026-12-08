@@ -14,7 +14,7 @@
 | `src/lineDiff.js` | `lineDiff`: the line diff of spec versions and of proposed → yours edits (pure) |
 | `src/rounds.js` | the round machine: the current round, a round's proposals in place order, `ready_round` (`readyRound`), the live attribution of a round in review (`liveRound`), the unproposed hunks |
 | `src/proposals.js` | `propose`, verdicts (`setVerdict`), the derived state (`proposalState`) |
-| `src/attribution.js` | regions (`regionsOf`), finding them again (`locateRegion`), attributing live hunks (`attribute`) (pure) |
+| `src/attribution.js` | regions (`regionsOf`), finding a file's regions again (`locateRegions`), attributing live hunks (`attribute`) (pure) |
 | `src/mcpTools.js` | the MCP handlers and their json/text views over `createHandle` |
 | `src/render.js` | the text format of the MCP tools |
 | `src/links.js` | plugin links (`sessionLink`) |
@@ -64,18 +64,19 @@ The plugin never runs git locally and never writes the checkout, the working tre
 
 ## Attribution
 
-`attribute` (`src/attribution.js`, pure) runs on every read of a round in review (`liveRound`), over the live Round view and the working-tree lines of the region files. Nothing it computes is stored.
+`attribute` (`src/attribution.js`, pure) runs on every read of a round in review (`liveRound`, `src/rounds.js`), over the live Round view and the working-tree lines of the region files. Nothing it computes is stored.
 
-- **Region** (`regionsOf`): a text hunk covers its new-side lines `newStart … newStart+newLines−1`, context included (`newLines` 0: the zero-width place after line `newStart`). A file-level hunk, or a hunk whose file the working tree lacks (a deleted file), is a `file` region that follows `fileHunkId`.
-- **Locating a `lines` region** (`locateRegion`):
-  1. its recorded lines found exactly anywhere in the file (core `locate`, exact mode: hash match ignoring trailing whitespace, best by context then distance) → `unchanged`;
-  2. else the gap between its `ctxBefore` and `ctxAfter` blocks (`CONTEXT_LINES` lines each, from core `anchor.js`), at most `4·len + MAX_REGION_GROWTH` lines, none included → `edited` (a zero-width region with a gap of none stays `unchanged`). An empty block is the file's edge; a block cut short by the edge must still sit at that edge. Of several placements the one nearest the recorded `startLine` wins; a tie is `lost`;
+- **Which lines it reads** (`regionLines`, `src/rounds.js`): only what the snapshot prefetched in its second exec call (`prefetchedLines`, `src/views.js`); nothing is read past it. A file over the prefetch caps (`MAX_FILE_BYTES` per file, a third of `MAX_DIFF_BYTES` in all, `src/core/git.js`; FINISH copies at most the cap plus a byte of each) or past `MAX_ATTRIBUTED_LINES` lines over all region files of the read (in path order) is **not read**: `ready_round` records its regions as `file` regions, and a read attributes its `lines` regions by hunk id as `file` regions.
+- **Region** (`regionsOf`): a text hunk covers its new-side lines `newStart … newStart+newLines−1`, context included (`newLines` 0: the zero-width place after line `newStart`). A file-level hunk, or a hunk whose file the working tree lacks (a deleted file) or was not read, is a `file` region that follows `fileHunkId`.
+- **Locating a file's `lines` regions** (`locateRegions`, all of one file together; linear in the file's lines per distinct region length and context-block length):
+  1. **exact:** the region's recorded lines anywhere in the file (a rolling hash over per-line hashes, confirmed line by line; trailing whitespace ignored). Matches rank by how many of its context blocks still sit beside them, then by distance from the recorded place; the file's regions take them best first, a match overlapping one already taken is skipped, and a region whose best free match ties with an equally ranked one (its own elsewhere, or another region's here) goes to step 2 → `unchanged`;
+  2. **by context:** the gap between its `ctxBefore` and `ctxAfter` blocks (`CONTEXT_LINES` lines each, from core `anchor.js`), at most `4·len + MAX_REGION_GROWTH` lines, none included and overlapping no `unchanged` region → `edited` (a gap equal to its recorded lines → `unchanged`). For each place the before-block occurs, the end is the after-block leaving a gap nearest the recorded length (two equally near: none from there); of the starts with an end, the one nearest the recorded `startLine` wins, a tie is `lost`. A block cut short by the file's edge may be anywhere like any other. An empty recorded block is an open side: the region starts (ends) at the file's edge, then gives up the lines the user added before (after) its own first (last) shared line, so lines prepended (appended) past the edge stay out of the region and its edit rows;
   3. else, or the file is gone → `lost`.
-- **A `file` region:** `unchanged` while the view still has `fileHunkId` in that file, `edited` while the file is in the view with other hunks, else `lost`.
+- **A `file` region:** `unchanged` while the view still has `fileHunkId` (a not-read `lines` region: its `hunkId`) in that file, `edited` while the file is in the view with other hunks, else `lost`.
 - **A proposal** is `lost` if any region is, else `edited` if any is, else `unchanged`.
-- **Live hunks** (`changedLines`): a live hunk whose id is a proposal hunk's id belongs to that proposal. Any other belongs to every found region of its file one of its changed lines falls in: an added line at its new-side number, a deleted line at the number of the new-side line after it (a deletion counts up to `endLine + 1`); a found `file` region takes every hunk of its file. A hunk in two or more proposals entangles them (`entangledWith`); a hunk in none is a user change.
+- **Live hunks** (`changedLines`): a live hunk whose id is a proposal hunk's id belongs to that proposal. Any other belongs to every found region of its file one of its changed lines falls in: an added line at its new-side number, a deleted line at the number of the new-side line after it (a deletion counts up to `endLine + 1`); a found `file` region takes every hunk of its file (so two proposals in one not-read file are entangled by any edit there). A hunk in two or more proposals entangles them (`entangledWith`); a hunk in none is a user change.
 - **Edit rows:** `lineDiff(region's recorded lines, its lines now)`, renumbered as file lines.
-- **Limits:** git's `-U3` merges changes within six lines into one hunk, so a user edit next to a proposal's change joins that proposal's live hunk (and is staged or reverted with it); context lines repeated nearby can make a region `lost` or place it at the nearer copy.
+- **Limits:** git's `-U3` merges changes within six lines into one hunk, so a user edit next to a proposal's change joins that proposal's live hunk (and is staged or reverted with it), a line added past the file's edge next to a region included: the region and its edit rows leave it out, its hunk does not; context lines repeated nearby can make a region `lost`.
 
 ## Frontend
 

@@ -16,7 +16,7 @@
   - Narrower: the first tab, **Spec**.
   - **Spec version** picker: any version; the byline names who wrote it (you, the worker, the conductor) and its note.
   - **Changes since v(n−1)**: the version as a line diff from the one before (from v2 on).
-  - **Edit** (current version, session not closed): a text box, then **Save as v(n+1)** or **Cancel**. If the spec moved on meanwhile (`SPEC_CONFLICT`), the text box keeps your text and says which version is current; saving again writes your text over it.
+  - **Edit** (current version, session not closed): a text box, then **Save as v(n+1)** or **Cancel**. If the spec moved on meanwhile (`SPEC_CONFLICT`), the text box keeps your text and says which version is current; saving again writes your text over it. An unsaved edit is kept while you switch tabs or the window crosses the desktop width, until you save or cancel.
 - **Tabs:** **Round** (its proposal count) | **Staged** | **Whole worktree** (Whole on a phone), each file view with its file count; a tab list wider than the screen scrolls sideways in its own box. The tab is `view` in the route; Round is the default.
   - **Round:** the round (below).
   - **Staged:** HEAD → index.
@@ -48,7 +48,7 @@ Proposals are in file → line order of their first hunk.
 - **Your edit in `<file>` (proposed → yours):** for each region you edited, the line diff from the worker's lines (as readied) to yours (as now), numbered as file lines.
 - **Lost:** "Can’t find this proposal’s lines after your edits…": neither the region nor its surrounding lines can be found. **Approve** is disabled; reject it, or leave it without a verdict for the worker to look again. Its hunks show under your changes.
 - **Entangled:** "Your edit joined this with p4: give them the same verdict." One of your edits changed lines in both proposals' regions, so one live hunk belongs to both.
-- **Approve** / **Reject** (review only; `aria-pressed` shows the current verdict; pressing it again clears it).
+- **Approve** / **Reject** (review only; `aria-pressed` shows the current verdict; pressing it again clears it). While a verdict is being saved both stay focused and focusable but ignore presses (`aria-disabled`).
   - Approve: the worker will stage the region as it is now, your edit included.
   - Reject: the worker will revert the whole region. On an edited proposal a dialog confirms first: "Rejecting reverts this region, including your edit."
   - No verdict: the worker keeps your edit and proposes the region again.
@@ -62,9 +62,10 @@ Live Round hunks in no proposal's region while the round is in review (new untra
 When the worker readies the round, each proposal hunk's working-tree lines (context included) are recorded as its region. On every read:
 
 - the region's lines found unchanged anywhere in the file: **unchanged**;
-- else the lines between its surrounding context lines: **edited** (your edit);
+- else the lines between its surrounding context lines: **edited** (your edit); lines you add before the file's first line or after its last stay out of a region that starts or ends there;
 - else, or the file is gone: **lost**;
-- a live hunk belongs to every found region one of its changed lines falls in; a hunk with the worker's own hunk id belongs to that proposal; the rest are your changes.
+- a live hunk belongs to every found region one of its changed lines falls in; a hunk with the worker's own hunk id belongs to that proposal; the rest are your changes;
+- a file too large to attribute by line (over `MAX_FILE_BYTES`, or past `MAX_ATTRIBUTED_LINES` over all region files) is attributed by file: its region shows "whole file", is unchanged while the worker's hunk is, edited otherwise, and every change in that file is the proposal's (so two proposals in it become entangled when you edit there).
 
 The exact rules and their limits are in [architecture.md](architecture.md#attribution).
 

@@ -31,7 +31,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | Route | Query | Answer |
 |---|---|---|
 | `GET /api/sessions` | `status`: `open` (default: every session not closed) or `all` | `{ok, sessions: SessionSummary[]}`: not closed first, then latest `lastActivityAt` |
-| `GET /api/sessions/:id` | | `{ok, session: SessionSummary, spec, views, viewError}` |
+| `GET /api/sessions/:id` | | `{ok, session: SessionSummary, spec, views, viewError, proposals, userChanges, unproposed}` |
 | `GET /api/sessions/:id/diff` | `view` (required): `round`, `staged`, `whole`; `path`; `commit` (`whole` only) | `{ok, view, commit, readOnly, files}` |
 | `GET /api/sessions/:id/file` | `view`, `path` (required), `side` (`old`/`new`, default `new`), `commit`, `start`, `end` | `{ok, path, side, total, lines: [{n, text}]}` |
 | `GET /api/sessions/:id/spec/:v` | | `{ok, spec: SpecVersion}` (version `v`) |
@@ -48,6 +48,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
   - `proposals`: the current round's Proposals, in file → line order of their first hunk.
   - `userChanges`: FileHunks; in review, the live Round hunks in no proposal (else `[]`).
   - `unproposed`: FileHunks; while drafting, the live Round hunks no proposal lists (else `[]`).
+  - Differs from the MCP `get_session` json on purpose: REST carries `proposals`, `userChanges` and `unproposed` in full at the top level, and its `views.round` has no `unproposed` / `userChanges` id lists; MCP drops the three and names those hunks by id in `views.round` (`get_round` has the proposals).
 - **SpecVersion:** `{version, text, by: Author, at, note, diff}`; `diff` is DiffRows from the version before, null for v1. **Author:** `{kind: "human"}` or `{kind: "session", sessionId, role: "worker" | "conductor"}`.
 - **DiffRow** (`lineDiff`, `src/lineDiff.js`): `{kind: "ctx" | "add" | "del", oldN, newN, text}`, 1-based line numbers, null on the side a row lacks.
 - **FileHunk:** a hunk (as in **diff** below) plus `file` (its path) and `fileStatus` (its file's status).
@@ -56,7 +57,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
   - `verdict`: `"approved"`, `"rejected"` or null. `state`: `committed`/`staged` (from the worker's later outcome), else the verdict, else `"proposed"`.
   - `edited`, `lost`, `entangled`: from `attribution` (false without one).
   - `attribution`: null outside review or without a snapshot; else `{live, regions, liveHunks: FileHunk[], entangledWith: [id]}`, `live` `"unchanged"`, `"edited"` or `"lost"`.
-  - **Region:** `{hunkId, file, kind: "lines" | "file", live, startLine, endLine, edit}`; `startLine`/`endLine` where it is now (null when lost or for a `file` region; `endLine = startLine − 1` for an emptied one); `edit`: DiffRows proposed → yours of an edited `lines` region, numbered as file lines (proposed as readied, yours as now), else null.
+  - **Region:** `{hunkId, file, kind: "lines" | "file", live, startLine, endLine, edit}`; `kind` is `file` for a file-level hunk, a deleted file, or a file too large to attribute by line (`MAX_FILE_BYTES` per file, `MAX_ATTRIBUTED_LINES` per read; then it follows its hunk id and holds every hunk of its file); `startLine`/`endLine` where it is now (null when lost or for a `file` region; `endLine = startLine − 1` for an emptied one); `edit`: DiffRows proposed → yours of an edited `lines` region, numbered as file lines (proposed as readied, yours as now), else null.
 - **FileEntry:** `{path, oldPath, status (added|modified|deleted|renamed), binary, tooLarge, additions, deletions, hunkIds, sig}`. `sig` changes whenever the file's diff does; the UI refetches an open file when it moves. MCP json output drops `sig`.
 - **diff:** `files` are FileEntries with `hunks` (`{id, kind: "text", header, oldStart, oldLines, newStart, newLines, lines: [{t: ctx|add|del, old, new, text, noEol?}]}`, or `{id, kind: "file", lines: []}` for a binary or too-large file). With `path`: that one file, plus `lineCount: {old, new}` (null on a side that does not exist or for a binary file); without: every file, `lineCount: null`.
   - `commit`: a full sha or a prefix of at least 7 hex digits of a commit in merge-base..HEAD; the answer's `commit` is `{sha, subject}`, else `null`. Its diff is the commit against its parent (the empty tree for a root commit).
@@ -81,7 +82,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | Code | When |
 |---|---|
 | `INVALID_ARGUMENT` (400) | a blank spec, `base` not an integer, a `note` not a string, a `verdict` other than the three, no `verdict`, a spec version out of range |
-| `BODY_TOO_LARGE` (413) | a spec over `MAX_SPEC_CHARS` or a note over `MAX_SPEC_NOTE_CHARS` (`src/spec.js`) |
+| `BODY_TOO_LARGE` (413) | a spec over `MAX_SPEC_CHARS` or a note over `MAX_SPEC_NOTE_CHARS` (`src/spec.js`); any request body (the MCP envelope included) over `MAX_BODY_BYTES` (`src/routes.js`) |
 | `SPEC_CONFLICT` (409) | `base` is not the current version; `version` in the body names it |
 | `SESSION_CLOSED` (409) | the session is closed |
 | `PROPOSAL_UNKNOWN` (404) | no such proposal |
