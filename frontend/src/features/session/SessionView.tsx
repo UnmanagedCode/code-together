@@ -25,18 +25,21 @@ const TABS: { value: ViewName; label: string; short: string }[] = [
 function Header({ detail }: { detail: SessionDetail }) {
   const s = detail.session;
   const chip = turnLabel(s);
+  const roundChip = `Round ${s.round.n} · ${chip.text}`;
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-3 py-2">
       <Button variant="ghost" size="icon-sm" aria-label="All sessions" onClick={() => navigate({ session: undefined, view: undefined, file: undefined, commit: undefined })}><ArrowLeftIcon /></Button>
       <div className="flex min-w-0 flex-1 flex-col">
         <h1 className="text-xs font-semibold text-muted-foreground">Code Together</h1>
         <h2 className="truncate font-semibold">{s.title}</h2>
-        <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span className="font-mono">{s.project}/{s.worktree}</span>
           <span className="font-mono">{s.branch} ← {s.baseBranch}</span>
+          {/* On a phone the chip joins this line, so the title keeps the width. */}
+          <Badge variant={chip.variant} className="md:hidden">{roundChip}</Badge>
         </p>
       </div>
-      <Badge variant={chip.variant}>Round {s.round.n} · {chip.text}</Badge>
+      <Badge variant={chip.variant} className="max-md:hidden">{roundChip}</Badge>
     </header>
   );
 }
