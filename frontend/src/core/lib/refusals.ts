@@ -11,6 +11,7 @@ const BACKEND: Record<string, string> = {
   GIT_UNAVAILABLE: 'Git can’t run on the project’s system',
   TEMP_UNUSABLE: 'The project’s system has no usable temp directory (check TMPDIR there)',
   BASE_UNKNOWN: 'The base branch is missing or shares no history with the worktree',
+  INDEX_UNREADABLE: 'The worktree’s git index is not a regular file, or its split index can’t be read',
   DIFF_TOO_LARGE: 'The changes are too large to show',
   SESSION_UNKNOWN: 'Session not found',
   FILE_NOT_IN_VIEW: 'That file is no longer in this view',

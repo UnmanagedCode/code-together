@@ -20,7 +20,7 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **`caller` is unauthenticated.** The MCP envelope's `caller` (and so who counts as the conductor or the worker) is whatever the local request says: the backend listens on loopback, and any local process can pose as the conductor or the worker.
 - **Requires a cc with `POST /api/exec` and the project location route** (`/api/projects/:name/location`); every git read runs through them.
 - **Each System** (where a project lives) needs git ≥ 2.17, the POSIX sh tools the scripts use, and a `TMPDIR` that is an existing absolute directory outside the checkout and its git dir.
-- **Filter drivers run.** Working-tree reads, and the `hash-object` that restages a path the index dropped, run the clean/smudge filter drivers the repo configures; `--no-ext-diff` and `--no-textconv` keep external diff and textconv drivers off.
+- **Filter drivers run.** Working-tree reads, and the `hash-object` that restages a path the index dropped, run the clean/smudge filter drivers the repo configures. Hooks never run (`core.hooksPath=/dev/null` on every git call), and `--no-ext-diff` and `--no-textconv` keep external diff and textconv drivers off.
 - **The session is read-only.** There are no proposals, verdicts, spec edits, threads, submission or finishing; a session stays in round 1 `drafting`, and the UI has no Submit or Finish. Staged and the commit drill-down are read-only views in any case.
 - **The Round tab** shows the raw unstaged diff (index → working tree, plus untracked files).
 - **Working-tree edits show by polling** (`IDLE_POLL_MS`, `frontend/src/state/session.ts`): an edit in the worktree emits no event.

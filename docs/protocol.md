@@ -57,7 +57,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | `FILE_NOT_IN_VIEW` (404) | `path` is not listed in the view (or not on that side) |
 | `COMMIT_NOT_IN_SESSION` (404) | `commit` is not in merge-base..HEAD |
 | `BINARY_FILE` (409) | `file` on a binary or too-large file |
-| `CHECKOUT_GONE` (409), `BASE_UNKNOWN` (409), `DIFF_TOO_LARGE` (413), `TEMP_UNUSABLE` / `SYSTEM_UNREACHABLE` / `GIT_UNAVAILABLE` (502), `GIT_TIMEOUT` (504) | the checkout cannot be read now (a `viewError` in the detail) |
+| `CHECKOUT_GONE` (409), `BASE_UNKNOWN` (409), `INDEX_UNREADABLE` (409: the index is not a regular file, or a split index cannot be made whole), `DIFF_TOO_LARGE` (413), `TEMP_UNUSABLE` / `SYSTEM_UNREACHABLE` / `GIT_UNAVAILABLE` (502), `GIT_TIMEOUT` (504) | the checkout cannot be read now (a `viewError` in the detail) |
 | `CONDUCTOR_UNAVAILABLE` (502) | cc did not answer |
 | `STORE_UNCONFIGURED` (503) | `CONDUCTOR_PLUGIN_DATA_DIR` is not an absolute path |
 

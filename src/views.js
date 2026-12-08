@@ -10,7 +10,7 @@ import * as store from './core/store.js';
 export const VIEWS = ['round', 'staged', 'whole'];
 
 /** Refusals that mean the session's checkout cannot be read now: a read answers `viewError` instead of views. */
-export const UNREADABLE = ['CHECKOUT_GONE', 'TEMP_UNUSABLE', 'BASE_UNKNOWN', 'DIFF_TOO_LARGE', ...UNREACHABLE];
+export const UNREADABLE = ['CHECKOUT_GONE', 'TEMP_UNUSABLE', 'BASE_UNKNOWN', 'INDEX_UNREADABLE', 'DIFF_TOO_LARGE', ...UNREACHABLE];
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 

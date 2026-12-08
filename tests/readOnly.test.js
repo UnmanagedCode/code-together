@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { world, conductor, worker, editLines, SPEC } from './_world.js';
 import { makeRepo } from './_git.js';
 import { start } from '../server.js';
@@ -168,5 +169,75 @@ test('a split index (core.splitIndex) is read without refreshing its shared inde
   assert.deepEqual(detail.views.staged.files.map((f) => f.path).sort(), ['b.js', 'r.txt'], 'the split index was read');
   await readAll(id, w.wt.git('rev-parse', 'HEAD'));
   assert.deepEqual(roots.map(treeSig), before);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
+/** Splits the worktree's index (`core.splitIndex`), so reads take the shadow-dir path; returns its git dir. */
+function splitIndex(wt) {
+  wt.git('config', 'core.splitIndex', 'true');
+  wt.git('update-index', '--split-index');
+  const gitDir = wt.git('rev-parse', '--absolute-git-dir');
+  assert.ok(fs.readdirSync(gitDir).some((n) => n.startsWith('sharedindex.')), 'the fixture index is split');
+  return gitDir;
+}
+
+for (const where of ['.git/hooks', 'core.hooksPath']) {
+  test(`no read runs the repo's post-index-change hook (${where}), on a split index or a restage`, async () => {
+    // Invariant: hooks are off for every git command the plugin runs, so neither the shadow-dir unsplit nor FINISH's
+    // restage (`update-index`, which writes an index) runs a hook from the common dir or from core.hooksPath.
+    w = await world();
+    dirty(w.wt);
+    w.wt.git('rm', '--cached', '-q', 'a.js'); // a merge-base path the index drops: FINISH restages it
+    splitIndex(w.wt);
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const marker = path.join(tmp, 'hook-ran');
+    const hookDir = where === '.git/hooks' ? path.join(w.repo.dir, '.git', 'hooks') : path.join(w.wt.dir, '.githooks');
+    if (where === 'core.hooksPath') w.wt.git('config', 'core.hooksPath', '.githooks');
+    fs.mkdirSync(hookDir, { recursive: true });
+    fs.writeFileSync(path.join(hookDir, 'post-index-change'), `#!/bin/sh\necho ran >> '${marker}'\n`, { mode: 0o755 });
+    w.wt.git('update-index', '--force-write-index');
+    assert.ok(fs.existsSync(marker), 'the fixture hook runs on an index write');
+    fs.rmSync(marker);
+    const execTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+    cleanups.push(() => fs.rmSync(execTmp, { recursive: true, force: true }));
+    w.cc.state.execEnv = { TMPDIR: execTmp };
+    const id = (await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json')).structured.session.id;
+    const detail = await call('GET', `/sessions/${id}`);
+    assert.ok(detail.views.whole.files.some((f) => f.path === 'a.js' && f.status === 'modified'), 'the dropped path was restaged');
+    await readAll(id, w.wt.git('rev-parse', 'HEAD'));
+    assert.equal(fs.existsSync(marker), false, 'the hook never ran');
+  });
+}
+
+test('a FIFO or a symlink among the sharedindex.* files is never opened; a non-regular index refuses INDEX_UNREADABLE', async () => {
+  // Invariant: SCAN copies only regular files and follows no link: a stray FIFO cannot stall a read, a symlink cannot
+  // pull a host file into the private dir, and an index that is not a regular file is a fast, named refusal.
+  w = await world();
+  dirty(w.wt);
+  const gitDir = splitIndex(w.wt);
+  const secret = path.join(path.dirname(w.repo.dir), 'outside-secret');
+  fs.writeFileSync(secret, 'not git data\n');
+  execFileSync('mkfifo', [path.join(gitDir, 'sharedindex.fifo')]);
+  fs.symlinkSync(secret, path.join(gitDir, 'sharedindex.link'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const started = Date.now();
+  const id = (await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json')).structured.session.id;
+  const detail = await call('GET', `/sessions/${id}`);
+  assert.ok(detail.views, `views readable past the stray entries: ${JSON.stringify(detail.viewError)}`);
+  assert.ok(Date.now() - started < 5000, 'no stall on the FIFO');
+  assert.deepEqual(fs.readdirSync(tmp), []);
+
+  const index = path.join(gitDir, 'index');
+  fs.renameSync(index, `${index}.real`);
+  fs.symlinkSync(`${index}.real`, index);
+  const linked = await call('GET', `/sessions/${id}`);
+  assert.equal(linked.viewError?.code, 'INDEX_UNREADABLE');
+  fs.rmSync(index);
+  execFileSync('mkfifo', [index]);
+  const fifo = await call('GET', `/sessions/${id}`);
+  assert.equal(fifo.viewError?.code, 'INDEX_UNREADABLE');
   assert.deepEqual(fs.readdirSync(tmp), []);
 });

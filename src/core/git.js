@@ -2,7 +2,7 @@
 // whole, others, commits) after a merge-base header field; FINISH restages and redoes the whole diff only, and prefetches
 // working-tree reads (`n<path>`) only; added blobLines and splitLines, MAX_SESSION_COMMITS; dropped PROBE, PATCH_IDS,
 // OBJECTS_EXIST, OLD_LINE_COUNTS, refOf, isAncestor, renames, patchIds and the helpers only they used; the private dir
-// is `ct-index-<id>` and LEFT_MARK says code-together; SCAN makes a split private index whole in a shadow git dir.
+// is `ct-index-<id>` and LEFT_MARK says code-together; SCAN makes a split private index whole in a shadow git dir and copies only regular files (INDEX_UNREADABLE otherwise); hooks off on every call.
 import { randomBytes } from 'node:crypto';
 import { exec, EXEC_MAX_OUTPUT_BYTES } from './exec.js';
 import { Refusal } from './refusals.js';
@@ -24,8 +24,10 @@ const BASE_ENV = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 // fsmonitor off on every call: with core.fsmonitor=true even `git status` starts a detached daemon that writes into .git.
 // splitIndex off on every call: with core.splitIndex=true, writing the private index writes a new `sharedindex.*` into
 // the real .git; off, git still reads an existing split index and writes the private one whole.
+// Hooks off on every call: a write of the private index (\`update-index\`) runs post-index-change, from the common dir's
+// hooks or core.hooksPath; \`/dev/null\` is no directory, so no hook is ever found (core.hooksPath: git >= 2.9).
 // (A clean/smudge filter named by the reviewed repo's own .gitattributes still runs on working-tree paths.)
-const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false'];
+const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null'];
 // Every script that runs git spells it `${GIT}`, never a bare `git`: `cleanArgv` recognises a git-running script by
 // this string and only then prepends the `command -v git` guard (`NEED_GIT`), which turns a missing git into GIT_UNAVAILABLE.
 const GIT = `git ${BASE_ARGS.join(' ')}`;
@@ -124,6 +126,8 @@ const LEFT_MARK = 'code-together: private index dir left behind';
 
 // Exit code of a SCAN whose base ref shares no history with HEAD (or names nothing): BASE_UNKNOWN.
 const BASE_MISSING = 13;
+// Exit code of a SCAN whose index is not a regular file, or whose split index could not be made whole: INDEX_UNREADABLE.
+const INDEX_ODD = 14;
 
 // Every script enters the checkout first; `$1` is its path.
 const CD = 'cd -- "$1" || exit 3; shift';
@@ -160,7 +164,10 @@ const parseLog = (stdout) => stdout.split('\x1e').map((s) => s.trim()).filter(Bo
 // when there is none), then makes `<base>/ct-index-<id>` with a copy of the index carrying the original's exact times
 // (`touch -r`, so git's racy-clean decisions on it are the original's own; a missing index is not copied). A split index
 // (a `sharedindex.*` beside it) is made whole first, in a shadow git dir holding copies of HEAD and the shared index
-// files: git freshens the mtime of the shared index of every split index it reads, so the real one is never read. On that copy
+// files: git freshens the mtime of the shared index of every split index it reads, so the real one is never read. Only
+// regular files are copied, never through a link (\`cp -P\`; a symlinked HEAD, a symref, is copied as the link): a FIFO or
+// symlink among the \`sharedindex.*\` is skipped, and an index that is not a regular file, or a split index that cannot
+// be made whole from the regular shared index files, exits INDEX_ODD. On that copy
 // it writes the staged diff (HEAD -> index), the unstaged diff (index -> working tree), the whole diff (merge base ->
 // working tree), the untracked paths and the commits merge-base..HEAD. Removes the dir on every failure after creating it.
 // Prints "<dir>\0<objects>\0<head>\0<merge base>\0" and the five byte lengths, then the five parts.
@@ -174,15 +181,25 @@ d=$t/ct-index-$x
 mkdir -m 700 -- "$d" || exit 5
 trap 'rm -rf -- "$d" || echo "${LEFT_MARK}" >&2' EXIT
 mkdir -p "$d/objects/info" || exit 6
-if [ -e "$i" ]; then { cp -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6; fi
+reg() { [ -f "$1" ] && [ ! -L "$1" ]; }
+if [ -e "$i" ] || [ -L "$i" ]; then
+  reg "$i" || exit ${INDEX_ODD}
+  { cp -P -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6
+fi
 g=\${i%/*}
+k=0
 for f in "$g"/sharedindex.*; do
-  [ -e "$f" ] && [ -e "$d/index" ] || break
-  mkdir -- "$d/g" && cp -- "$g"/sharedindex.* "$g/HEAD" "$d/g/" && mv -- "$d/index" "$d/g/index" || exit 6
-  GIT_DIR=$d/g GIT_COMMON_DIR=$c GIT_WORK_TREE=$r ${GIT} update-index --no-split-index || exit 6
-  { mv -- "$d/g/index" "$d/index" && touch -r "$i" "$d/index" && rm -rf -- "$d/g"; } || exit 6
-  break
+  reg "$f" || continue
+  [ "$k" -gt 0 ] || { mkdir -- "$d/g" || exit 6; }
+  cp -P -- "$f" "$d/g/" || exit 6
+  k=$((k + 1))
 done
+if [ "$k" -gt 0 ] && [ -e "$d/index" ]; then
+  { reg "$g/HEAD" || [ -L "$g/HEAD" ]; } || exit ${INDEX_ODD}
+  { cp -P -- "$g/HEAD" "$d/g/HEAD" && mv -- "$d/index" "$d/g/index"; } || exit 6
+  GIT_DIR=$d/g GIT_COMMON_DIR=$c GIT_WORK_TREE=$r ${GIT} update-index --no-split-index 2>/dev/null || exit ${INDEX_ODD}
+  { mv -- "$d/g/index" "$d/index" && touch -r "$i" "$d/index" && rm -rf -- "$d/g"; } || exit 6
+fi
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 ${GIT} ${DIFF} --cached "$h" > "$d/staged" || exit 8
 ${GIT} ${DIFF} > "$d/unstaged" || exit 8
@@ -355,7 +372,7 @@ export async function scanWorktree(place, { base, maxDiffBytes }) {
   let r;
   try {
     r = await call(place, ['sh', '-c', SCAN, 'sh', place.path, id, String(maxDiffBytes), String(cap), base], 'sh script',
-      { ok: [0, PATH_MISSING, 5, 6, 7, 9, BASE_MISSING], maxBuffer: cap, bytes: true });
+      { ok: [0, PATH_MISSING, 5, 6, 7, 9, BASE_MISSING, INDEX_ODD], maxBuffer: cap, bytes: true });
   } catch (e) {
     // 3, 4 and 8 end before the dir exists or with the trap removing it; anything else (the exec failed, an unknown
     // exit) leaves the dir's fate unknown, so it is removed by id.
@@ -366,6 +383,7 @@ export async function scanWorktree(place, { base, maxDiffBytes }) {
   if (r.code !== 0 && r.stderr.includes(LEFT_MARK)) warnLeft(place, `ct-index-${id}`);
   if (r.code === PATH_MISSING) throw new Refusal('CHECKOUT_GONE', `${place.path} no longer exists`);
   if (r.code === BASE_MISSING) throw new Refusal('BASE_UNKNOWN', `${base} names no commit sharing history with HEAD`);
+  if (r.code === INDEX_ODD) throw new Refusal('INDEX_UNREADABLE', `the index of ${place.path} is not a regular file, or its split index cannot be made whole from its regular shared index files`);
   if (TEMP_TEXT[r.code]) throw new Refusal('TEMP_UNUSABLE', TEMP_TEXT[r.code](place));
   if (r.code === 9) throw new Refusal('DIFF_TOO_LARGE', 'output exceeds the size limit');
   // The script's trap is disarmed once it succeeds: from here the dir is ours, so any failure to read its output removes it.
