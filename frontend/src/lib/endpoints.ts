@@ -1,6 +1,6 @@
 import { api } from '@/core/lib/api';
 import type { Side } from '@/core/lib/types';
-import type { DiffResponse, FileLines, SessionDetail, SessionSummary, ViewName } from './types';
+import type { DiffResponse, FileLines, SessionDetail, SessionSummary, SpecVersion, ViewName } from './types';
 
 /** Every backend call the UI makes, one function per route (see docs/protocol.md). */
 const query = (params: Record<string, string | number | undefined>) => {
@@ -16,3 +16,10 @@ export const session = (id: string) => api<SessionDetail>(base(id));
 export const diff = (id: string, p: { view: ViewName; path?: string; commit?: string }) => api<DiffResponse>(`${base(id)}/diff${query(p)}`);
 export const fileLines = (id: string, p: { view: ViewName; path: string; side: Side; start: number; end: number; commit?: string }) =>
   api<FileLines>(`${base(id)}/file${query(p)}`);
+
+const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
+export const specVersion = (id: string, v: number) => api<{ ok: true; spec: SpecVersion }>(`${base(id)}/spec/${v}`);
+export const putSpec = (id: string, body: { text: string; base: number }) =>
+  api<{ ok: true; spec: { version: number; at: string; unchanged: boolean } }>(`${base(id)}/spec`, json('PUT', body));
+export const putVerdict = (id: string, pid: string, verdict: 'approved' | 'rejected' | null) =>
+  api<{ ok: true; proposal: { id: string; verdict: 'approved' | 'rejected' | null } }>(`${base(id)}/proposals/${encodeURIComponent(pid)}/verdict`, json('PUT', { verdict }));

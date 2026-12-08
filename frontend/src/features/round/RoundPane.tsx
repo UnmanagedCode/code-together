@@ -1,0 +1,84 @@
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Empty } from '@/core/common/States';
+import { errorText } from '@/core/lib/refusals';
+import * as ep from '@/lib/endpoints';
+import { openFileLink } from '@/lib/openLink';
+import type { FileHunk, SessionDetail } from '@/lib/types';
+import { byFile, changedSpan, Hunks } from './Hunks';
+import { ProposalCard, type Verdict } from './ProposalCard';
+
+/** Hunks outside the proposals, each file with its path (and, with `editable`, Open in editor on a file the working tree has). */
+function LooseHunks({ hunks, detail, editable }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean }) {
+  const s = detail.session;
+  return byFile(hunks).map((g) => {
+    const spans = g.hunks.map(changedSpan).filter((x) => x !== null);
+    const link = !editable || g.fileStatus === 'deleted' ? null : openFileLink({
+      project: s.project, worktree: s.worktree, path: g.file,
+      ...(spans.length ? { line: Math.min(...spans.map((x) => x.line)), endLine: Math.max(...spans.map((x) => x.endLine)) } : {}),
+    });
+    const header = (
+      <div className="flex min-w-0 items-center gap-2 border-b bg-muted/30 px-3 py-1">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={g.file}>{g.file}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{g.fileStatus}</span>
+        {link && <a href={link} className="shrink-0 text-xs text-primary underline-offset-2 hover:underline">Open in editor</a>}
+      </div>
+    );
+    return <Hunks key={g.file} file={g.file} hunks={g.hunks} header={header} />;
+  });
+}
+
+/**
+ * The Round tab: while the worker drafts, a banner and its proposals as they arrive, then what no proposal lists yet;
+ * in review, the proposals to judge (edits in the user's own editor show here as they poll in), then the user's own
+ * changes outside every proposal.
+ */
+export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const s = detail.session;
+  const review = s.round.state === 'review' && s.status !== 'closed';
+  const verdict = async (pid: string, v: Verdict) => {
+    setBusy(pid);
+    try {
+      await ep.putVerdict(s.id, pid, v);
+      onChanged();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+      {s.round.state === 'drafting' && s.status === 'active' && (
+        <Alert>
+          <AlertTitle>Worker is drafting round {s.round.n}</AlertTitle>
+          <AlertDescription>Leave the files alone until it is ready.</AlertDescription>
+        </Alert>
+      )}
+      {review && <p className="text-sm text-muted-foreground">Edit the files in your own editor; changes show here within seconds.</p>}
+      {detail.proposals.length > 0 && (
+        <section aria-label="Proposals" className="flex flex-col gap-3">
+          {detail.proposals.map((p) => (
+            <ProposalCard key={p.id} proposal={p} session={s} review={review} busy={busy === p.id} onVerdict={(v) => verdict(p.id, v)} />
+          ))}
+        </section>
+      )}
+      {detail.userChanges.length > 0 && (
+        <section aria-labelledby="user-changes" className="flex flex-col gap-2">
+          <h3 id="user-changes" className="text-sm font-semibold">Your changes outside any proposal</h3>
+          <p className="text-sm text-muted-foreground">The worker keeps these and proposes them next round.</p>
+          <LooseHunks hunks={detail.userChanges} detail={detail} editable />
+        </section>
+      )}
+      {detail.unproposed.length > 0 && (
+        <section aria-labelledby="unproposed" className="flex flex-col gap-2">
+          <h3 id="unproposed" className="text-sm font-semibold">Not proposed</h3>
+          <LooseHunks hunks={detail.unproposed} detail={detail} editable={false} />
+        </section>
+      )}
+      {!detail.proposals.length && !detail.unproposed.length && !detail.userChanges.length && <Empty title="No changes in this round yet" />}
+    </div>
+  );
+}
