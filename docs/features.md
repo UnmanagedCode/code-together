@@ -16,7 +16,7 @@
   - Narrower: the first tab, **Spec**.
   - **Spec version** picker: any version; the byline names who wrote it (you, the worker, the conductor) and its note.
   - **Changes since v(n−1)**: the version as a line diff from the one before (from v2 on).
-  - **Edit** (current version, session not closed): a text box, then **Save as v(n+1)** or **Cancel**. If the spec moved on meanwhile (`SPEC_CONFLICT`), the text box keeps your text and says which version is current; saving again writes your text over it. An unsaved edit is kept while you switch tabs or the window crosses the desktop width, until you save or cancel.
+  - **Edit** (current version, session not closed): a text box, then **Save as v(n+1)** or **Cancel**. If the spec moved on meanwhile (`SPEC_CONFLICT`), the text box keeps your text and says which version is current; saving again writes your text over it. A save goes against the version you started editing: if the worker or conductor writes a newer one meanwhile, the text box says so as soon as it arrives, and your save is refused once with that notice before a second save replaces it. An unsaved edit is kept while you switch tabs or the window crosses the desktop width, until you save or cancel.
 - **Tabs:** **Round** (its proposal count) | **Staged** | **Whole worktree** (Whole on a phone), each file view with its file count; a tab list wider than the screen scrolls sideways in its own box. The tab is `view` in the route; Round is the default.
   - **Round:** the round (below).
   - **Staged:** HEAD → index.
@@ -62,10 +62,11 @@ Live Round hunks in no proposal's region while the round is in review (new untra
 When the worker readies the round, each proposal hunk's working-tree lines (context included) are recorded as its region. On every read:
 
 - the region's lines found unchanged anywhere in the file: **unchanged**;
-- else the lines between its surrounding context lines: **edited** (your edit); lines you add before the file's first line or after its last stay out of a region that starts or ends there;
+- else the lines between its surrounding context lines: **edited** (your edit); lines you add before the file's first line or after its last stay out of a region that starts or ends there, unless you also changed that region's first (last) line itself;
 - else, or the file is gone: **lost**;
 - a live hunk belongs to every found region one of its changed lines falls in; a hunk with the worker's own hunk id belongs to that proposal; the rest are your changes;
-- a file too large to attribute by line (over `MAX_FILE_BYTES`, or past `MAX_ATTRIBUTED_LINES` over all region files) is attributed by file: its region shows "whole file", is unchanged while the worker's hunk is, edited otherwise, and every change in that file is the proposal's (so two proposals in it become entangled when you edit there).
+- the same change made in several identical places stays with the proposal of each place, whichever of them you edit; an identical copy of a proposal's lines elsewhere does not draw it away from its own lines once you edit them;
+- a file too large to attribute by line (over `MAX_FILE_BYTES`, past `MAX_ATTRIBUTED_LINES` over all region files, or past the locating budget `MAX_LOCATE_STEPS`) is attributed by file: its region shows "whole file", every change in that file is the proposal's (two proposals in it become entangled when you edit there), and once you change anything in that file the card reads "your edit" with the note "Your edits in `<file>` aren’t shown line by line: the file is too large." (a reject still asks first).
 
 The exact rules and their limits are in [architecture.md](architecture.md#attribution).
 
