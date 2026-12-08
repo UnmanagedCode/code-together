@@ -146,3 +146,27 @@ test('git location and trace variables in the target\'s environment make no read
   for (const f of Object.values(traces)) assert.equal(fs.existsSync(f), false, f);
   assert.deepEqual(fs.readdirSync(tmp), []);
 });
+
+test('a split index (core.splitIndex) is read without refreshing its shared index file', async () => {
+  // Invariant: reading a split index makes git touch its `sharedindex.*` file; the private index is made whole in a
+  // shadow git dir first, so the real shared index keeps its bytes and mtime and no new one is written.
+  w = await world();
+  dirty(w.wt);
+  w.wt.git('config', 'core.splitIndex', 'true');
+  w.wt.git('update-index', '--split-index');
+  const gitDir = w.wt.git('rev-parse', '--absolute-git-dir');
+  assert.ok(fs.readdirSync(gitDir).some((n) => n.startsWith('sharedindex.')), 'the fixture index is split');
+  const past = new Date(Date.now() - 60_000);
+  for (const n of fs.readdirSync(gitDir).filter((x) => x.startsWith('sharedindex.') || x === 'index')) fs.utimesSync(path.join(gitDir, n), past, past);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, w.wt.dir];
+  const before = roots.map(treeSig);
+  const id = (await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json')).structured.session.id;
+  const detail = await call('GET', `/sessions/${id}`);
+  assert.deepEqual(detail.views.staged.files.map((f) => f.path).sort(), ['b.js', 'r.txt'], 'the split index was read');
+  await readAll(id, w.wt.git('rev-parse', 'HEAD'));
+  assert.deepEqual(roots.map(treeSig), before);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});

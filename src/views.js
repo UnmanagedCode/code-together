@@ -20,13 +20,24 @@ const tooLargeFile = (rel, status = 'added') => {
   return f;
 };
 
-// What the finishing call is given, from the scan: which paths to restage (the merge base has them and the index lacks
-// them: they show deleted in the whole diff and untracked), which untracked ones to pass (up to the count cap and
-// ARGV_BUDGET), which working-tree files to prefetch. Pure.
+// What the finishing call is given, from the scan: which paths to restage, which untracked ones to pass (up to the count
+// cap and ARGV_BUDGET), which working-tree files to prefetch. Pure.
+// A restage candidate is a path the whole diff shows deleted while the index lacks it (it is not a deletion of the
+// unstaged diff): `git rm --cached` (the file is on disk, untracked or ignored) or `git rm` (it is gone). FINISH tells them
+// apart by the working tree (`-` vanished) and restages the ones on disk, so they show once, against the merge base.
+// Candidates on the untracked list come first; the others are passed up to ARGV_BUDGET, past it they stay deleted.
 function planFinish(scan, limits, prefetch) {
   const whole = parseDiff(scan.whole);
   const others = new Set(scan.others);
-  const restage = whole.filter((f) => f.status === 'deleted' && others.has(f.path)).map((f) => f.path);
+  const goneFromDisk = new Set(parseDiff(scan.unstaged).filter((f) => f.status === 'deleted').map((f) => f.path));
+  const dropped = whole.filter((f) => f.status === 'deleted' && !goneFromDisk.has(f.path)).map((f) => f.path);
+  const restage = dropped.filter((p) => others.has(p));
+  let bytes = restage.reduce((n, p) => n + Buffer.byteLength(p) + 1, 0);
+  for (const p of dropped.filter((x) => !others.has(x))) {
+    bytes += Buffer.byteLength(p) + 1;
+    if (bytes > git.ARGV_BUDGET) break;
+    restage.push(p);
+  }
   // Past the count cap a path is tooLarge whatever its size, so only the first `maxUntracked` are measured.
   const counted = scan.others.slice(0, limits.maxUntracked);
   let passed = 0;
@@ -229,7 +240,8 @@ export const sessionFile = (id, { view, path, side = 'new', commit, start, end }
   if (!all) throw new Refusal('FILE_NOT_IN_VIEW', `${path} does not exist on the ${side} side`);
   const from = start === undefined ? 1 : Number(start);
   const to = end === undefined ? all.length : Number(end);
-  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > all.length || from > to) {
+  const whole = start === undefined && end === undefined; // an empty file's whole is no lines
+  if (!whole && (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > all.length || from > to)) {
     throw invalid(`start and end must be integers within 1..${all.length}`);
   }
   return { ok: true, path, side, total: all.length, lines: all.slice(from - 1, to).map((text, i) => ({ n: from + i, text })) };

@@ -2,7 +2,7 @@
 // whole, others, commits) after a merge-base header field; FINISH restages and redoes the whole diff only, and prefetches
 // working-tree reads (`n<path>`) only; added blobLines and splitLines, MAX_SESSION_COMMITS; dropped PROBE, PATCH_IDS,
 // OBJECTS_EXIST, OLD_LINE_COUNTS, refOf, isAncestor, renames, patchIds and the helpers only they used; the private dir
-// is `ct-index-<id>` and LEFT_MARK says code-together.
+// is `ct-index-<id>` and LEFT_MARK says code-together; SCAN makes a split private index whole in a shadow git dir.
 import { randomBytes } from 'node:crypto';
 import { exec, EXEC_MAX_OUTPUT_BYTES } from './exec.js';
 import { Refusal } from './refusals.js';
@@ -158,7 +158,9 @@ const parseLog = (stdout) => stdout.split('\x1e').map((s) => s.trim()).filter(Bo
 // First call of a session snapshot. $1 the checkout, $2 the private dir id, $3 the diff limit, $4 the output cap, $5 the
 // base ref. Resolves HEAD (or the empty tree on an unborn branch) and the merge base of $5 and HEAD (exit BASE_MISSING
 // when there is none), then makes `<base>/ct-index-<id>` with a copy of the index carrying the original's exact times
-// (`touch -r`, so git's racy-clean decisions on it are the original's own; a missing index is not copied). On that copy
+// (`touch -r`, so git's racy-clean decisions on it are the original's own; a missing index is not copied). A split index
+// (a `sharedindex.*` beside it) is made whole first, in a shadow git dir holding copies of HEAD and the shared index
+// files: git freshens the mtime of the shared index of every split index it reads, so the real one is never read. On that copy
 // it writes the staged diff (HEAD -> index), the unstaged diff (index -> working tree), the whole diff (merge base ->
 // working tree), the untracked paths and the commits merge-base..HEAD. Removes the dir on every failure after creating it.
 // Prints "<dir>\0<objects>\0<head>\0<merge base>\0" and the five byte lengths, then the five parts.
@@ -173,6 +175,14 @@ mkdir -m 700 -- "$d" || exit 5
 trap 'rm -rf -- "$d" || echo "${LEFT_MARK}" >&2' EXIT
 mkdir -p "$d/objects/info" || exit 6
 if [ -e "$i" ]; then { cp -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6; fi
+g=\${i%/*}
+for f in "$g"/sharedindex.*; do
+  [ -e "$f" ] && [ -e "$d/index" ] || break
+  mkdir -- "$d/g" && cp -- "$g"/sharedindex.* "$g/HEAD" "$d/g/" && mv -- "$d/index" "$d/g/index" || exit 6
+  GIT_DIR=$d/g GIT_COMMON_DIR=$c GIT_WORK_TREE=$r ${GIT} update-index --no-split-index || exit 6
+  { mv -- "$d/g/index" "$d/index" && touch -r "$i" "$d/index" && rm -rf -- "$d/g"; } || exit 6
+  break
+done
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 ${GIT} ${DIFF} --cached "$h" > "$d/staged" || exit 8
 ${GIT} ${DIFF} > "$d/unstaged" || exit 8

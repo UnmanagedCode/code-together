@@ -41,6 +41,23 @@ test('a path the index dropped but the working tree keeps is untracked in Round,
   assert.deepEqual(status('whole'), ['b.js:modified']);
 });
 
+test('a path the index dropped that is now gitignored is modified in Whole worktree, not deleted', async () => {
+  // Invariant: whether a dropped path is restaged follows the working tree, not the untracked list: an ignored file on
+  // disk (`git rm --cached config.local` + .gitignore) shows against the merge base, and a `git rm` path stays deleted.
+  w = await world();
+  w.repo.commit({ 'config.local': 'port=1\n', 'gone.txt': 'g\n' }, 'tracked config');
+  w.wt.git('merge', '-q', '--ff-only', 'main');
+  w.wt.git('rm', '--cached', '-q', 'config.local');
+  w.wt.git('rm', '-q', 'gone.txt');
+  w.wt.write('.gitignore', 'config.local\n');
+  w.wt.write('config.local', 'port=2\n');
+  const snap = await buildSessionSnapshot(localPlace(w.wt.dir), 'main');
+  const status = (v) => snap.views[v].files.map((f) => `${f.path}:${f.status}`).sort();
+  assert.deepEqual(status('round'), ['.gitignore:added']);
+  assert.deepEqual(status('staged'), ['config.local:deleted', 'gone.txt:deleted']);
+  assert.deepEqual(status('whole'), ['.gitignore:added', 'config.local:modified', 'gone.txt:deleted']);
+});
+
 test('a snapshot is two exec calls; prefetched working-tree files are read in the second', async () => {
   // Invariant: SCAN then FINISH, whatever the views hold; a prefetched path needs no further call.
   w = await world();
@@ -116,6 +133,20 @@ test('a deleted worktree is CHECKOUT_GONE: a viewError in the detail, a refusal 
   w.cc.state.worktrees.app = [];
   assert.equal((await getSession(id)).viewError.code, 'CHECKOUT_GONE', 'also once cc no longer lists it');
   assert.equal((await sessionDiff(id, { view: 'whole' })).code, 'CHECKOUT_GONE');
+});
+
+test('an empty file read whole answers no lines; a range on it is refused', async () => {
+  // Invariant: `/file` without start/end is the whole side, even when that side has no lines.
+  w = await world();
+  w.wt.write('empty.txt', '');
+  w.wt.write('a.js', '');
+  const id = await open();
+  for (const path of ['empty.txt', 'a.js']) {
+    const got = await sessionFile(id, { view: 'round', path, side: 'new' });
+    assert.deepEqual([got.ok, got.total, got.lines], [true, 0, []], path);
+  }
+  assert.equal((await sessionFile(id, { view: 'round', path: 'a.js', side: 'new', start: 1, end: 1 })).code, 'INVALID_ARGUMENT');
+  assert.equal((await sessionDiff(id, { view: 'round', path: 'a.js' })).files[0].lineCount.new, 0);
 });
 
 test('a binary file is listed but has no lines: BINARY_FILE', async () => {
