@@ -49,7 +49,8 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
   proposal: Proposal; session: SessionSummary; review: boolean; busy: boolean; onVerdict: (v: Verdict) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
-  const chip = STATE[p.state];
+  // Before review there is nothing to judge yet: a proposal is just that.
+  const chip = p.state === 'proposed' && !review ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
   const edits = (p.attribution?.regions ?? []).filter((r) => r.edit);
   const press = (v: Exclude<Verdict, null>) => {

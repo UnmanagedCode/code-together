@@ -17,6 +17,8 @@ const VIEWPORTS = { desktop: { width: 1280, height: 800 }, phone: { width: 390, 
 
 const world = await seed();
 const id = world.session.id;
+// The pair session's row (the drafting session's title starts the same way).
+const PAIR_ROW = /^Validate the port(?! \()/;
 const q = (o = {}) => `${world.url}/?${new URLSearchParams(o)}`;
 const commit = world.commits.find((c) => c.subject === 'Validate the port range');
 try {
@@ -42,23 +44,43 @@ try {
         const open = async (url, ready) => { await page.goto(url); await ready.first().waitFor(); };
         const diffOf = (p) => page.getByRole('grid', { name: `Changes in ${p}` });
 
-        await open(q(), page.getByRole('link', { name: /Validate the port/ }));
+        const card = (title) => page.getByRole('article', { name: title });
+        const element = async (name, locator) => {
+          const file = path.join(outDir, `${name}-${scheme}-${vp}.png`);
+          await locator.screenshot({ path: file, animations: 'disabled' });
+          console.log(`screenshot: ${file}`);
+        };
+
+        await open(q(), page.getByRole('link', { name: PAIR_ROW }));
         const dark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
         if (dark !== (scheme === 'dark')) throw new Error(`${scheme}: html.dark is ${dark}`);
         await shot('list');
 
-        // The list's row opens the session on its Round tab.
-        await page.getByRole('link', { name: /Validate the port/ }).click();
+        // The list's row opens the session on its Round tab: the round in review.
+        await page.getByRole('link', { name: PAIR_ROW }).click();
         await page.getByRole('heading', { level: 2, name: 'Validate the port' }).waitFor();
+        await card('Say which ports are valid').waitFor();
+        await shot('round');
+        // One shot per card state, and the user's own changes.
+        await element('card-edited', card('Say which ports are valid'));
+        await element('card-entangled', card('Listen on loopback only'));
+        await element('card-lost', card('Test port 0'));
+        await element('user-changes', page.getByRole('region', { name: 'Your changes outside any proposal' }));
         if (phone) {
-          await page.getByRole('list', { name: 'Round files' }).waitFor();
-          await shot('round-files');
           await page.getByRole('tab', { name: /Spec/ }).click();
           await page.getByRole('region', { name: 'Spec' }).getByRole('heading', { name: 'Scope' }).waitFor();
           await shot('spec');
         }
-        await open(q({ session: id, view: 'round', file: 'src/port.js' }), diffOf('src/port.js'));
-        await shot('round');
+        // The spec's changes from v1 (the worker added a line).
+        if (phone) await page.getByRole('tab', { name: /Spec/ }).click();
+        const spec = page.getByRole('region', { name: 'Spec' });
+        await spec.getByRole('button', { name: 'Changes since v1' }).click();
+        await spec.getByRole('grid', { name: 'Changes from v1 to v2' }).waitFor();
+        await element('spec-changes', spec);
+        await spec.getByRole('button', { name: 'Changes since v1' }).click();
+        // The drafting session: the banner, a read-only card, what is not proposed yet.
+        await open(q({ session: world.drafting.id }), page.getByRole('region', { name: 'Not proposed' }));
+        await shot('round-drafting');
         await open(q({ session: id, view: 'staged', ...(phone ? { file: 'README.md' } : {}) }), diffOf('README.md'));
         await shot('staged');
         await open(q({ session: id, view: 'whole' }), page.getByRole('navigation', { name: 'Commits' }));
@@ -79,14 +101,26 @@ try {
         await shot('whole-commit');
       }
     }
-    // Embedded in cc (a stand-in bridge: only its presence matters), Whole worktree's file headers offer Open in editor.
+    // Embedded in cc (a stand-in bridge: only its presence matters), Whole worktree's file headers, the proposal cards and
+    // the user's changes offer Open in editor.
     await page.addInitScript(() => { window.ccBridge = { session: null, onSession: () => () => {} }; });
     await page.emulateMedia({ colorScheme: 'light' });
     await page.setViewportSize(VIEWPORTS.desktop);
+    const embedded = async (name) => {
+      await page.screenshot({ path: path.join(outDir, `${name}-light-desktop.png`), animations: 'disabled' });
+      console.log(`screenshot: ${path.join(outDir, `${name}-light-desktop.png`)}`);
+    };
     await page.goto(q({ session: id, view: 'whole', file: 'src/port.js' }));
     await page.getByRole('link', { name: 'Open in editor' }).waitFor();
-    await page.screenshot({ path: path.join(outDir, 'whole-embedded-light-desktop.png'), animations: 'disabled' });
-    console.log(`screenshot: ${path.join(outDir, 'whole-embedded-light-desktop.png')}`);
+    await embedded('whole-embedded');
+    await page.goto(q({ session: id }));
+    await page.getByRole('article', { name: 'Say which ports are valid' }).getByRole('link', { name: 'Open in editor' }).waitFor();
+    await embedded('round-embedded');
+    // Rejecting a proposal the user edited asks first.
+    await page.getByRole('article', { name: 'Say which ports are valid' }).getByRole('button', { name: 'Reject' }).click();
+    await page.getByRole('dialog').waitFor();
+    await embedded('reject-edited');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     // Layout with max-length unbroken names: no page overflow, the round chip never overlapped, the tabs in their own
     // box, and on a short viewport the views still get room (the page scrolls as a whole).
     await page.emulateMedia({ colorScheme: 'light' });
@@ -122,6 +156,17 @@ try {
       check('session', m);
       if (height < 480 && m.scrollable <= 0) errors.push(`layout session ${size}: a short viewport must scroll the page to reach the views`);
       await page.screenshot({ path: path.join(outDir, `long-session-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      // The Round tab: a card with a max-length title, an unbroken why and a deep path stays inside the page.
+      await page.goto(q({ session: world.long.id }));
+      await page.getByRole('article').first().waitFor();
+      const card = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth;
+        const el = document.querySelector('article');
+        return { pageOverflow: document.documentElement.scrollWidth - vw, cardPastEdge: el.getBoundingClientRect().right - vw };
+      });
+      if (card.pageOverflow > 0 || card.cardPastEdge > 0.5) errors.push(`layout round ${size}: ${JSON.stringify(card)}`);
+      check('round', await page.evaluate(layout));
+      await page.screenshot({ path: path.join(outDir, `long-round-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       console.log(`layout checked: ${size}`);
     }
     if (errors.length) throw new Error(`console/network errors:\n${errors.join('\n')}`);

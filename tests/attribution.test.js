@@ -64,6 +64,8 @@ test('an edit inside a region is that proposal\'s edit, with proposed → yours 
   assert.equal(p2.live, 'unchanged');
   const changed = p1.regions[0].edit.filter((row) => row.kind !== 'ctx').map((row) => `${row.kind} ${row.text}`);
   assert.deepEqual(changed, ['del ten', 'add TEN!', 'del l12', 'add twelve']);
+  const at = (text) => p1.regions[0].edit.find((row) => row.text === text);
+  assert.deepEqual([at('ten').oldN, at('TEN!').newN, at('l7').oldN, at('l7').newN], [10, 10, 7, 7], 'rows carry file line numbers');
   assert.equal(p1.liveHunks.length, 1);
   assert.deepEqual(p1.liveHunks[0].lines.filter((l) => l.t === 'add').map((l) => l.text), ['TEN!', 'twelve']);
   assert.deepEqual(r.result.userChanges, []);

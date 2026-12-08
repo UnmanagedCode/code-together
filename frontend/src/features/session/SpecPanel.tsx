@@ -60,15 +60,17 @@ export function SpecPanel({ sessionId, spec, editable, onChanged }: { sessionId:
             <option key={n} value={n}>v{n}{n === spec.version ? ' (current)' : ''}</option>
           ))}
         </select>
-        {!editing && v > 1 && (
-          <Button size="sm" variant={changes ? 'secondary' : 'ghost'} aria-pressed={changes} onClick={() => setChanges(!changes)}>Changes since v{v - 1}</Button>
-        )}
         {editable && !editing && v === spec.version && (
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => { setDraft(spec.text); setConflict(false); }}>Edit</Button>
         )}
       </div>
       {shown && !editing && (
-        <p className="text-xs text-muted-foreground">by {byLabel(shown.by)}{shown.note ? ` · ${shown.note}` : ''}</p>
+        <div className="flex flex-wrap items-center gap-x-2">
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground wrap-anywhere">by {byLabel(shown.by)}{shown.note ? ` · ${shown.note}` : ''}</p>
+          {v > 1 && (
+            <Button size="sm" variant={changes ? 'secondary' : 'ghost'} aria-pressed={changes} onClick={() => setChanges(!changes)}>Changes since v{v - 1}</Button>
+          )}
+        </div>
       )}
       {editing ? (
         <div className="flex flex-col gap-2">
@@ -84,7 +86,7 @@ export function SpecPanel({ sessionId, spec, editable, onChanged }: { sessionId:
           </div>
         </div>
       ) : !shown ? <Loading label="Loading spec version" rows={3} />
-        : changes && shown.diff ? <RowDiff rows={shown.diff} label={`Changes from v${shown.version - 1} to v${shown.version}`} />
+        : changes && shown.diff ? <RowDiff rows={shown.diff} label={`Changes from v${shown.version - 1} to v${shown.version}`} wrap />
           : <div className="text-sm wrap-anywhere"><Markdown body={shown.text} /></div>}
     </section>
   );

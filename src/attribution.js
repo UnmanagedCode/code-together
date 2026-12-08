@@ -68,6 +68,11 @@ export function locateRegion(anchor, lines) {
   return { live: len === 0 && e === s ? 'unchanged' : 'edited', startLine: s + 1, endLine: e };
 }
 
+// Proposed → yours rows of an edited region, numbered as file lines: the proposed side as the worker left it, yours as now.
+const editRows = (anchor, lines, at) => lineDiff(anchor.lines, lines.slice(at.startLine - 1, at.endLine)).map((row) => ({
+  ...row, oldN: row.oldN && row.oldN + anchor.startLine - 1, newN: row.newN && row.newN + at.startLine - 1,
+}));
+
 /**
  * The places a hunk changes, as new-side line numbers: an added line at its own number, a deleted line at the number of
  * the new-side line after it (`del: true`).
@@ -94,7 +99,7 @@ const inside = (c, r) => c.at >= r.startLine && c.at <= r.endLine + (c.del ? 1 :
  * `linesOf(path)`: working-tree lines (null when absent) of every file holding a `lines` region. Returns
  * `{proposals: {[id]: {live, regions, liveHunks, entangledWith}}, userChanges}`:
  * - each region `{hunkId, file, kind, live, startLine, endLine, edit}`, `edit` the proposed → yours rows of an edited
- *   `lines` region (else null); a `file` region is unchanged while the view still has its hunk id, edited while its
+ *   `lines` region (else null), numbered as file lines (proposed: as readied; yours: now); a `file` region is unchanged while the view still has its hunk id, edited while its
  *   file is still in the view with other hunks, else lost;
  * - a proposal is lost if any region is, else edited if any is, else unchanged;
  * - a live hunk with a proposal hunk's id is that proposal's; any other belongs to every found region one of its
@@ -112,7 +117,7 @@ export function attribute({ files, proposals, linesOf }) {
       }
       const lines = linesOf(r.file);
       const at = locateRegion(r.anchor, lines);
-      const edit = at.live === 'edited' ? lineDiff(r.anchor.lines, lines.slice(at.startLine - 1, at.endLine)) : null;
+      const edit = at.live === 'edited' ? editRows(r.anchor, lines, at) : null;
       return { hunkId: r.hunkId, file: r.file, kind: 'lines', live: at.live, startLine: at.startLine ?? null, endLine: at.endLine ?? null, edit };
     }),
   }));

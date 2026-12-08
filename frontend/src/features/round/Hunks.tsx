@@ -62,9 +62,9 @@ export function Hunks({ file, hunks, header }: { file: string; hunks: FileHunk[]
 
 const asLine = (r: DiffRow): DiffLine => ({ t: r.kind, old: r.oldN, new: r.newN, text: r.text });
 
-/** Rows of the backend's line diff (spec versions, proposed → yours), with each side's line numbers. */
-export function RowDiff({ rows, label }: { rows: DiffRow[]; label: string }) {
-  const wrap = !useMediaQuery(WIDE_QUERY);
+/** Rows of the backend's line diff (spec versions, proposed → yours), with each side's line numbers; `wrap` (prose) always wraps. */
+export function RowDiff({ rows, label, wrap: prose = false }: { rows: DiffRow[]; label: string; wrap?: boolean }) {
+  const wrap = !useMediaQuery(WIDE_QUERY) || prose;
   return (
     <div role="grid" aria-label={label} className="overflow-x-auto rounded-md border font-mono text-xs leading-5">
       {rows.map((r, i) => <InlineRow key={i} line={asLine(r)} wrap={wrap} />)}
