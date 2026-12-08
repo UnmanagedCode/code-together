@@ -321,3 +321,55 @@ test('the Threads tab offers a jump only to a place that shows the thread', asyn
   await waitFor(() => expect(placeOf('t3')).toBeNull());
   expect(!!placeOf('t1')).toBe(true);
 });
+
+/** A ResizeObserver whose callbacks the test fires (`resize()`), and the elements each scrollIntoView ran on. */
+function layoutSpies() {
+  type Cb = (entries: unknown[]) => void;
+  const observers = new Set<{ cb: Cb; observed: Set<Element> }>();
+  vi.stubGlobal('ResizeObserver', class {
+    o: { cb: Cb; observed: Set<Element> };
+    constructor(cb: Cb) { this.o = { cb, observed: new Set() }; observers.add(this.o); }
+    observe(el: Element) { this.o.observed.add(el); }
+    unobserve(el: Element) { this.o.observed.delete(el); }
+    disconnect() { observers.delete(this.o); }
+  });
+  const scrolled: Element[] = [];
+  const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { scrolled.push(this); });
+  return { scrolled, resize: () => act(() => observers.forEach((o) => o.observed.size && o.cb([...o.observed].map((target) => ({ target, contentRect: { width: 800, height: 600 }, borderBoxSize: [{ inlineSize: 800, blockSize: 600 }] }))))), restore: () => spy.mockRestore() };
+}
+
+test('a routed card scrolls into view again when the layout around it changes after it lands, until the user acts', async () => {
+  // Invariant: the landing scroll survives the diff settling (context revealed, rows extended above the card): a resize
+  // of anything holding the card re-applies it; once the user scrolls, presses a key or a pointer, it stops.
+  const spies = layoutSpies();
+  backend(() => detail({ threads: [linesThread('t1', 2, 2)] }));
+  open('&view=whole&file=a.js&thread=t1');
+  const card = await within(await screen.findByRole('grid', { name: 'Changes in a.js' })).findByRole('article', { name: 'Thread t1' });
+  await waitFor(() => expect(spies.scrolled).toContain(card));
+  const landed = spies.scrolled.filter((e) => e === card).length;
+  spies.resize();
+  expect(spies.scrolled.filter((e) => e === card).length).toBe(landed + 1);
+  act(() => { window.dispatchEvent(new Event('wheel')); });
+  spies.resize();
+  expect(spies.scrolled.filter((e) => e === card).length).toBe(landed + 1);
+  spies.restore();
+});
+
+test('during a jump only the card it lands on scrolls: the Threads-tab copy it left from stays put', async () => {
+  // Invariant: on a desktop spec jump the Threads tab stays beside the spec panel; the page must scroll to the focused
+  // spec card, not to the copy the user just left (it still rings). A cold link scrolls every copy (tested above).
+  const spec: Thread = { ...linesThread('t4', 1, 1), anchor: { kind: 'spec', version: 2, startLine: 1, endLine: 1, linesHash: 'h', drifted: false }, quote: ['# Port'] };
+  const spies = layoutSpies();
+  backend(() => detail({ threads: [spec] }));
+  open('&view=threads');
+  const user = userEvent.setup();
+  const paneCard = within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('article', { name: 'Thread t4' });
+  within(paneCard).getByRole('button', { name: 'Spec v2 · L1' }).focus();
+  await user.keyboard('{Enter}');
+  const specCard = await within(screen.getByRole('grid', { name: 'Spec v2 source' })).findByRole('article', { name: 'Thread t4' });
+  await waitFor(() => expect(document.activeElement).toBe(specCard));
+  spies.resize();
+  expect([spies.scrolled.includes(specCard), spies.scrolled.includes(paneCard)]).toEqual([true, false]);
+  expect(paneCard.className).toContain('ring-2');
+  spies.restore();
+});

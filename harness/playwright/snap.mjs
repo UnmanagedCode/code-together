@@ -73,11 +73,11 @@ try {
           await page.getByRole('region', { name: 'Spec', exact: true }).getByRole('heading', { name: 'Scope' }).waitFor();
           await shot('spec');
         }
-        // The spec's changes from v1 (the worker added a line).
+        // The spec's changes from v2 (the worker trimmed a line).
         if (phone) await page.getByRole('tab', { name: /Spec/ }).click();
         const spec = page.getByRole('region', { name: 'Spec', exact: true });
-        await spec.getByRole('button', { name: 'Changes since v1' }).click();
-        await spec.getByRole('grid', { name: 'Changes from v1 to v2' }).waitFor();
+        await spec.getByRole('button', { name: 'Changes since v2' }).click();
+        await spec.getByRole('grid', { name: 'Changes from v2 to v3' }).waitFor();
         await element('spec-changes', spec);
         // A shot of the whole (tall) panel can cross the desktop breakpoint for a moment, remounting the panel with its
         // toggles reset: set each toggle by its state, never by flipping it.
@@ -85,15 +85,15 @@ try {
           const b = spec.getByRole('button', { name });
           if ((await b.getAttribute('aria-pressed') === 'true') !== on) await b.click();
         };
-        await toggle('Changes since v1', false);
+        await toggle('Changes since v2', false);
         // The spec's source: its live thread under its line; selecting a line opens the composer.
         await toggle('Source', true);
-        const source = spec.getByRole('grid', { name: 'Spec v2 source' });
+        const source = spec.getByRole('grid', { name: 'Spec v3 source' });
         await source.getByRole('article', { name: `Thread ${world.threads.spec}` }).waitFor();
         await source.getByRole('gridcell', { name: /^new line 7\b/ }).focus();
         await page.keyboard.press('Enter');
         await page.keyboard.press('c');
-        await spec.getByRole('form', { name: 'Comment on Spec v2 · L7' }).waitFor();
+        await spec.getByRole('form', { name: 'Comment on Spec v3 · L7' }).waitFor();
         await shot('spec-source');
         await spec.getByRole('button', { name: 'Cancel' }).click();
         await toggle('Source', false);
@@ -176,6 +176,29 @@ try {
     await bigCard.getByText(/can’t be compared with the proposal: the file is too large/).waitFor();
     await bigCard.screenshot({ path: path.join(outDir, 'card-too-large-light-desktop.png'), animations: 'disabled' });
     console.log(`screenshot: ${path.join(outDir, 'card-too-large-light-desktop.png')}`);
+    // A keyboard jump at a short desktop height lands its focused card in view once the layout settles: the re-anchored
+    // line thread (its diff opens context and rows after the card first shows) and the outdated spec thread (the pinned
+    // spec panel's card, not the Threads-tab copy beside it).
+    for (const [width, height] of [[1024, 260], [1280, 260], [1024, 400]]) {
+      await page.setViewportSize({ width, height });
+      for (const [tid, place] of [[world.threads.drifted, 'src/serve.js · L15'], [world.threads.specOutdated, 'Spec v2 · L10']]) {
+        await page.goto(q({ session: id, view: 'threads' }));
+        const from = page.getByRole('region', { name: 'Open threads' }).getByRole('article', { name: `Thread ${tid}` });
+        await from.getByRole('button', { name: place }).focus();
+        await page.keyboard.press('Enter');
+        const landed = await page.waitForFunction((t) => {
+          const el = document.activeElement;
+          if (el?.getAttribute('data-thread') !== t) return false;
+          const r = el.getBoundingClientRect();
+          return r.bottom > 0 && r.top < innerHeight;
+        }, tid, { timeout: 5000 }).then(() => true, () => false);
+        await page.waitForTimeout(500); // past any late layout change: it must still be in view
+        const r = await page.evaluate(() => { const b = document.activeElement.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), focus: document.activeElement.getAttribute('data-thread') }; });
+        if (!landed || r.focus !== tid || r.bottom <= 0 || r.top >= height) errors.push(`landing ${tid} ${width}x${height}: ${JSON.stringify(r)}`);
+        await page.screenshot({ path: path.join(outDir, `landing-${tid}-${width}x${height}.png`), animations: 'disabled' });
+      }
+      console.log(`landing checked: ${width}x${height}`);
+    }
     // Layout with max-length unbroken names: no page overflow, the round chip never overlapped, the tabs in their own
     // box, and on a short viewport the views still get room (the page scrolls as a whole).
     await page.emulateMedia({ colorScheme: 'light' });

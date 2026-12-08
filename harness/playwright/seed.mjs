@@ -4,7 +4,7 @@
 // the files (one proposal edited, two entangled, one lost, a change of their own). A second session, on worktree `draft`,
 // is still drafting; a third has max-length unbroken project, worktree, branch, title and commit-subject names.
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
-// user's later edit re-anchored, one it outdated, a spec thread, a proposal thread and a resolved session thread; on the
+// user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
 // long session, threads with max-length unbroken bodies on its deep path.
 // Reuses the backend test helpers, so there is one implementation of the fixture world.
 import fs from 'node:fs';
@@ -32,6 +32,10 @@ The server must refuse a \`--port\` it cannot bind instead of crashing at listen
 1. \`parsePort\` has unit tests for the edges (0, 1, 65535, 65536, \`abc\`)
 2. the existing tests still pass
 `;
+
+// The worker's v2: loopback only. Its v3 (after the threads are seeded) drops the "nothing else" line.
+const SPEC_V2 = SPEC.replace('- the default port stays 8080\n', '- the default port stays 8080\n- the server listens on 127.0.0.1 only\n');
+const SPEC_V3 = SPEC_V2.replace('- nothing else in argument parsing changes\n', '');
 
 const PORT_V1 = `export const DEFAULT_PORT = 8080;
 
@@ -145,7 +149,7 @@ async function longWorld(w, mcp) {
 async function reviewRound(w, mcp, id) {
   const files = (await mcp('get_session', { session: id }, worker())).views.round.files;
   const h = (p) => files.find((f) => f.path === p).hunkIds;
-  await mcp('update_spec', { session: id, spec: SPEC.replace('- the default port stays 8080\n', '- the default port stays 8080\n- the server listens on 127.0.0.1 only\n'), base: 1, note: 'loopback only' }, worker());
+  await mcp('update_spec', { session: id, spec: SPEC_V2, base: 1, note: 'loopback only' }, worker());
   await mcp('propose', {
     session: id,
     proposals: [
@@ -176,6 +180,7 @@ async function pairThreads(w, call, mcp, id) {
   const drifted = await start({ kind: 'lines', file: 'src/serve.js', startLine: 15, endLine: 15 }, 'Should an unknown route log anything?');
   const outdated = await start({ kind: 'lines', file: 'README.md', startLine: 5, endLine: 5 }, 'Say why loopback only.');
   const spec = await start({ kind: 'spec', version: 2, startLine: 9, endLine: 9 }, 'Is IPv6 loopback in scope too?');
+  const specOutdated = await start({ kind: 'spec', version: 2, startLine: 10, endLine: 10 }, 'Does the help text count as argument parsing?');
   const proposal = await start({ kind: 'proposal', proposalId: pid('Exit 2 on a bad port') }, 'Exit code 2 matches the spec; can the message go to stderr?');
   await mcp('reply', { session: id, thread: proposal, body: 'It already does: `console.error`.' }, worker());
   const session = await start({ kind: 'session' }, 'Thanks for keeping the round small.');
@@ -184,7 +189,9 @@ async function pairThreads(w, call, mcp, id) {
   // other rewrites the README around its thread's line (it goes outdated on the next read).
   w.wt.write('src/serve.js', SERVE(...SERVE_DRAFT, "if (req.url === '/health' || req.url === '/healthz') {").replace('res.statusCode = 404;', 'res.statusCode = 404; // no such route'));
   w.wt.write('README.md', '# app\n\nUsage: `node src/main.js --port <1..65535>`.\n');
-  return { replied, drifted, outdated, spec, proposal, session };
+  // The worker trims the spec: the line under specOutdated goes, so that thread goes outdated (spec stays on its line, now v3).
+  await mcp('update_spec', { session: id, spec: SPEC_V3, base: 2, note: 'scope trimmed' }, worker());
+  return { replied, drifted, outdated, spec, specOutdated, proposal, session };
 }
 
 /** The long session's threads: max-length unbroken bodies on its deep path and on the session. */

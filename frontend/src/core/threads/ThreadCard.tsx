@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/threads/ThreadCard.tsx; adapted: code-together's anchors (lines, spec, proposal, session) and statuses (open, resolved); an outdated badge with the quoted lines it last sat on; no kinds, dispositions, compare, group, guide, jump nav, unread marks or proposed resolutions; the place's jump is the caller's (`onJump`), and a jump moves focus to the card it lands on (`focusOnArrival`, `takesFocus`); writes through `useThreads`; imports point into `core/`
+// Copied from code-review frontend/src/features/threads/ThreadCard.tsx; adapted: code-together's anchors (lines, spec, proposal, session) and statuses (open, resolved); an outdated badge with the quoted lines it last sat on; no kinds, dispositions, compare, group, guide, jump nav, unread marks or proposed resolutions; the place's jump is the caller's (`onJump`), and a jump moves focus to the card it lands on (`focusOnArrival`, `takesFocus`); the landing scroll is re-applied while the layout settles (`keepInView`); writes through `useThreads`; imports point into `core/`
 import { useEffect, useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,18 +21,39 @@ export function placeLabel(t: Thread): string {
   return 'The session';
 }
 
-// The thread a user's jump is heading for, and the URL the jump made: its card takes keyboard focus when it shows
-// there (the jump's button may be gone by then). Any other route (a link opened cold, another place, history) is not
-// that arrival: it leaves focus where it is and drops the pending one.
-let arriving: { threadId: string; search: string } | null = null;
+// The thread a user's jump is heading for, and the URL the jump made: while the route stays there, the jump is in
+// flight. Its card takes keyboard focus once when it shows (the jump's button may be gone by then), and copies that do
+// not take focus leave the scroll to it. Any other route (a link opened cold, another place, history) is not that
+// arrival: it leaves focus where it is and drops the pending one.
+let arriving: { threadId: string; search: string; landed: boolean } | null = null;
 /** Call right after navigating to a thread's place: its card, once it shows at this URL, takes focus. */
-export const focusOnArrival = (threadId: string) => { arriving = { threadId, search: location.search }; };
-const arrived = (threadId: string): boolean => {
+export const focusOnArrival = (threadId: string) => { arriving = { threadId, search: location.search, landed: false }; };
+const arrivalFor = (threadId: string) => {
   if (arriving && arriving.search !== location.search) arriving = null;
-  if (arriving?.threadId !== threadId) return false;
-  arriving = null;
-  return true;
+  return arriving?.threadId === threadId ? arriving : null;
 };
+
+/** How long after a card lands its scroll is re-applied as the layout around it settles. */
+const SETTLE_MS = 2000;
+const USER_ACTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+/**
+ * Re-applies `land` whenever anything holding `el` resizes (context revealed or rows added above it, a panel
+ * switching), until the user scrolls, touches, presses a pointer or a key, or SETTLE_MS pass. Answers the cleanup.
+ */
+function keepInView(el: HTMLElement, land: () => void): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => {};
+  const ro = new ResizeObserver(() => land());
+  for (let a: HTMLElement | null = el.parentElement; a; a = a.parentElement) ro.observe(a);
+  const stop = () => {
+    ro.disconnect();
+    clearTimeout(timer);
+    USER_ACTS.forEach((e) => window.removeEventListener(e, stop, true));
+  };
+  const timer = setTimeout(stop, SETTLE_MS);
+  USER_ACTS.forEach((e) => window.addEventListener(e, stop, { capture: true, passive: true }));
+  return stop;
+}
 
 /** The lines a thread sits on (or last sat on), as text: never markup. */
 function Quote({ lines, label }: { lines: string[]; label: string }) {
@@ -47,8 +68,9 @@ function Quote({ lines, label }: { lines: string[]; label: string }) {
  * One thread: its status, its place (`showLocation`: as a button to `onJump` there, with its lines quoted), its messages
  * and, while the session is open, the reply box and Resolve / Reopen. An outdated thread says so and quotes the lines
  * it last sat on. The routed thread (`thread=` in the route) is ringed and scrolled into view, and focused when a jump
- * led there (`focusOnArrival`). `takesFocus={false}`: a copy the jump leaves from, or one about to give way to the
- * place it lands on, rings and scrolls but leaves the focus to that place.
+ * led there (`focusOnArrival`); the scroll is kept while the layout settles. `takesFocus={false}`: a copy the jump
+ * leaves from, or one about to give way to the place it lands on, rings but leaves the focus and, during a jump, the
+ * scroll to that place.
  */
 export function ThreadCard({ thread, showLocation = false, onJump, takesFocus = true }: { thread: Thread; showLocation?: boolean; onJump?: () => void; takesFocus?: boolean }) {
   const { writable } = useThreads();
@@ -57,9 +79,16 @@ export function ThreadCard({ thread, showLocation = false, onJump, takesFocus = 
   const focused = route.thread === thread.id;
   useEffect(() => {
     const el = ref.current;
-    if (!focused || !el || el.closest('[hidden]')) return;
-    el.scrollIntoView?.({ block: 'center' });
-    if (takesFocus && arrived(thread.id)) el.focus({ preventScroll: true });
+    if (!focused || !el || el.closest('[hidden]')) return undefined;
+    const jump = arrivalFor(thread.id);
+    if (jump && !takesFocus) return undefined;
+    const land = () => el.scrollIntoView?.({ block: 'center' });
+    land();
+    if (jump && !jump.landed) {
+      jump.landed = true;
+      el.focus({ preventScroll: true });
+    }
+    return keepInView(el, land);
   }, [focused, thread.id, takesFocus]);
   const place = placeLabel(thread);
   const a = thread.anchor;
