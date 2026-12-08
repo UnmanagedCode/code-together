@@ -58,7 +58,7 @@ export function ThreadCard({ thread, showLocation = false, onJump }: { thread: T
         {thread.outdated && <Badge variant="destructive">outdated</Badge>}
         {(a.kind === 'lines' || a.kind === 'spec') && a.drifted && !thread.outdated && <Badge variant="info" title="Found again by its surrounding lines after its own lines changed">re-anchored</Badge>}
         {showLocation && onJump ? (
-          <Button variant="link" size="sm" className="h-auto min-w-0 justify-start p-0 font-mono text-xs" title={place} onClick={onJump}>
+          <Button variant="link" size="sm" className="h-auto max-w-full min-w-0 shrink justify-start p-0 font-mono text-xs" title={place} onClick={onJump}>
             <span className="truncate">{place}</span>
           </Button>
         ) : <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={place}>{place}</span>}

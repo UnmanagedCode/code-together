@@ -103,10 +103,11 @@ export function SessionView({ id }: { id: string }) {
         {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r">{spec}</aside>}
         <div className="flex min-w-0 flex-1 flex-col">
           <Tabs value={tab} onValueChange={choose} className="border-b px-3 py-1.5">
-            <TabsList>
-              {!desktop && <TabsTrigger value="spec" className="max-[22rem]:px-1.5">Spec</TabsTrigger>}
+            {/* Wraps rather than scrolls on a narrow screen: a tab scrolled out of the list would be out of sight. */}
+            <TabsList className="h-auto flex-wrap">
+              {!desktop && <TabsTrigger value="spec" className="h-auto flex-none max-[22rem]:px-1.5">Spec</TabsTrigger>}
               {TABS.map((t) => (
-                <TabsTrigger key={t.value} value={t.value} className="max-[22rem]:px-1.5">
+                <TabsTrigger key={t.value} value={t.value} className="h-auto flex-none max-[22rem]:px-1.5">
                   {t.label === t.short ? t.label : <><span className="max-md:hidden">{t.label}</span><span className="md:hidden">{t.short}</span></>}
                   {count(t.value) !== undefined && <span className="ml-1 text-xs text-muted-foreground">{count(t.value)}</span>}
                 </TabsTrigger>
