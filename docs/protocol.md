@@ -6,6 +6,26 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 - A query parameter given twice is refused `INVALID_ARGUMENT`; an empty one counts as absent.
 - Unknown `/api` paths answer `404` JSON. `GET /health` answers `{ok: true}`.
 
+## Environment
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `CONDUCTOR_PLUGIN_DATA_DIR` | `src/core/paths.js` | absolute data dir (cc sets it); else every route refuses `STORE_UNCONFIGURED` |
+| `CONDUCTOR_URL` | `src/core/ccFetch.js` | cc's base URL (cc sets it) |
+| `PORT` | `server.js` | listen port; default `DEFAULT_PORT` |
+| `CODE_TOGETHER_CC_TIMEOUT_MS` | `src/core/cc.js` | per-call cc timeout; default `DEFAULT_TIMEOUT_MS` |
+| `CODE_TOGETHER_CC_RETRY_MS` | `src/core/ccFetch.js` | retry back-off for cc calls; default `DEFAULT_RETRY_MS` |
+| `CODE_TOGETHER_GIT_TIMEOUT_MS` | `src/core/exec.js` | per-exec git timeout, capped by `EXEC_MAX_TIMEOUT_MS` |
+
+## cc routes consumed
+
+| Route | For |
+|---|---|
+| `GET /api/projects/:name/location` | a project's system and main checkout path |
+| `GET /api/projects/:p/worktrees` | a worktree's path, branch and base branch |
+| `GET /api/instances` | whether the worker is a live session in the worktree |
+| `POST /api/exec` | every git read, as an `sh -c` script on the project's system (`src/core/exec.js`) |
+
 ## REST
 
 | Route | Query | Answer |
@@ -52,7 +72,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 - `format: "json"` answers `{structured}`, validated against the tool's `outputSchema`; `"text"` (the default) answers `{text}`.
 - A refusal answers `{error: reason, code}` plus `details` when it carries more fields; an unknown tool is `{error, code: "TOOL_UNKNOWN"}`; an unexpected failure `{error}`. All with HTTP 200.
 - No `tool`, or another `format`, is HTTP 400 and runs nothing.
-- The **conductor** is a caller whose `project` is cc's conductor project (`.conduct`).
+- `caller` is **unauthenticated** input: the backend listens on loopback, and any local process can send any `sessionId` and `project`. The tools treat a caller whose `project` is cc's conductor project (`.conduct`) as the conductor; that is a role check on what the request claims, not authorization.
 
 | Tool | Arguments | json `structured` | Refusals |
 |---|---|---|---|

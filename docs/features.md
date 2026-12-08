@@ -9,11 +9,12 @@
 
 ## Session view
 
-- **Header:** back to the list, "Code Together" (h1), the session title (h2), `project/worktree`, `branch ← baseBranch`, and the chip "Round n · <turn>". On a phone the chip sits under the title.
+- **Header:** back to the list, "Code Together" (h1), the session title (h2), `project/worktree`, `branch ← baseBranch`, and the chip "Round n · <turn>". On a phone the chip sits under the title. A long title or name is cut with an ellipsis and shown whole in its tooltip; the same holds in the session list.
+- **Short viewport** (under 30rem tall): the page scrolls as a whole instead of each pane.
 - **Spec:** the current spec version, rendered markdown, read-only.
   - Desktop (≥ 1024 px wide): a pinned panel on the left with its own scroll.
   - Narrower: the first tab, **Spec**.
-- **Tabs:** **Round** | **Staged** | **Whole worktree** (Whole on a phone), each with its file count. The tab is `view` in the route; Round is the default.
+- **Tabs:** **Round** | **Staged** | **Whole worktree** (Whole on a phone), each with its file count; a tab list wider than the screen scrolls sideways in its own box. The tab is `view` in the route; Round is the default.
   - **Round:** index → working tree, plus untracked files.
   - **Staged:** HEAD → index.
   - **Whole worktree:** merge base of the base branch and HEAD → working tree, plus untracked files.

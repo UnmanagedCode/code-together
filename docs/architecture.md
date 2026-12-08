@@ -39,8 +39,8 @@ The plugin never runs git locally and never writes the checkout, the working tre
 - Every git command runs through cc's `POST /api/exec` on the project's system (`src/core/exec.js`, `src/core/git.js`), with git's location and trace variables unset first, so an inherited `GIT_DIR`, `GIT_INDEX_FILE`, alternate or `GIT_TRACE*` target never redirects a read or turns it into a write.
 - The checkout is found from cc's data alone (`lookupCheckout`: `/api/projects/:name/location`, `/api/projects/:p/worktrees`); a worktree cc no longer lists is `CHECKOUT_GONE`.
 - **Snapshot** (`buildSessionSnapshot`): two exec calls whatever the views hold.
-  1. *Scan:* computes the merge base of the base branch and HEAD (none: `BASE_UNKNOWN`), copies the index into a private temp dir (`ct-index-…` under the system's `TMPDIR`), and writes the staged (HEAD → index), unstaged (index → working tree) and whole (merge base → working tree) diffs, the untracked list and the commits of merge-base..HEAD.
-  2. *Finish:* in the private index, restages paths the index dropped but the working tree keeps (they show once in Whole), diffs untracked files against nothing, reads prefetched working-tree files, and removes the private dir on exit.
+  1. *Scan:* computes the merge base of the base branch and HEAD (none: `BASE_UNKNOWN`), copies the index into a private temp dir (`ct-index-…` under the system's `TMPDIR`; a split index is made whole there first, in a shadow git dir holding copies of `HEAD` and the `sharedindex.*` files, because git freshens the mtime of the shared index of every split index it reads), and writes the staged (HEAD → index), unstaged (index → working tree) and whole (merge base → working tree) diffs, the untracked list and the commits of merge-base..HEAD.
+  2. *Finish:* in the private index, restages the paths the index dropped (deleted in the whole diff, not deleted in the unstaged one) that the working tree still has, whether untracked or ignored (they show once in Whole, against the merge base; a `git rm` path stays deleted), diffs untracked files against nothing, reads prefetched working-tree files, and removes the private dir on exit.
 - Untracked files past `MAX_UNTRACKED_FILES`, files past `MAX_FILE_BYTES` and an output past `MAX_DIFF_BYTES` (`src/core/git.js`) are listed as too large, or refused `DIFF_TOO_LARGE`.
 - **Sides:** old and index sides are read as blobs by the ids in each file's `--full-index` header; a working-tree side is read from the file.
 - **Commits:** a drill-down diffs the commit against its parent (the empty tree for a root) and reads both sides as blobs.
@@ -54,7 +54,7 @@ frontend/src/
   App.tsx, main.tsx          the list or the session, by route; the Toaster follows the theme
   features/sessions/         SessionList, turn chip wording
   features/session/          SessionView (header, spec panel/tab, tabs), ViewPane, FileList, CommitList, SpecPanel
-  lib/                       route.ts, endpoints.ts (one function per route), refusals.ts (UI wording), openLink.ts, types.ts
+  lib/                       route.ts, endpoints.ts (one function per route), openLink.ts, types.ts
   state/session.ts           useSessions, useSessionDetail (SSE + polling), useCommitFiles
   core/                      copied from code-review (below)
   components/ui/             shadcn-style primitives
@@ -69,7 +69,9 @@ frontend/src/
 `src/core/` and `frontend/src/core/` hold files copied from the code-review plugin. Each starts with `// Copied from code-review <path>; adapted: <what changed | none>` (CSS uses `/* … */`). Files outside these folders are code-together's own.
 
 - Change a core file only to adapt it, and update its `adapted:` list in the same edit.
-- The UI shell outside `core/` (`index.html`, `public/theme-init.js`, `vite.config.ts`, `vitest.config.ts`, `tsconfig.json`, `components/ui/`) also comes from code-review; `theme-init.js` must stay in `public/` to be served as-is.
+- A frontend copy whose `@/…` imports now resolve inside `core/` says so in its header: `imports point into core/`.
+- `frontend/src/core/lib/refusals.ts` is the copy that holds the UI's wording for refusal codes.
+- The UI shell outside `core/` (`index.html`, `public/theme-init.js`, `vite.config.ts`, `vitest.config.ts`, `tsconfig.json`, `components/ui/`) also comes from code-review, without headers (`components/ui/` imports `@/core/lib/utils`); `theme-init.js` must stay in `public/` to be served as-is.
 
 ## Tests
 
@@ -83,6 +85,6 @@ frontend/src/
 
 `harness/playwright/` drives the built UI through the shared code-playwright browser (`resolve.mjs` finds it under `$CC_PROJECTS_ROOT/.plugins/code-playwright`).
 
-- `seed.mjs` builds `tests/_world.js` with a dirty `pair` worktree (two branch commits, a staged change, unstaged edits, an untracked file), boots `server.js` with `bootServer` against the temp store, the fake cc and `PROJECTS_ROOT: ''`, and opens one session over MCP.
-- `snap.mjs` screenshots the list, every tab, the phone Spec tab, a file, the commit drill-down and the embedded Open in editor link, in light and dark at 1280×800 and 390×844, into `harness/playwright/out/` (gitignored). Any console error or failed response other than cc's two host files fails the run.
+- `seed.mjs` builds `tests/_world.js` with a dirty `pair` worktree (two branch commits, a staged change, unstaged edits, an untracked file), boots `server.js` with `bootServer` against the temp store, the fake cc and `PROJECTS_ROOT: ''`, and opens one session over MCP. A second session (`LONG`) has max-length unbroken project, worktree, branch, title and commit-subject names.
+- `snap.mjs` screenshots the list, every tab, the phone Spec tab, a file, the commit drill-down and the embedded Open in editor link, in light and dark at 1280×800 and 390×844, into `harness/playwright/out/` (gitignored). It then loads the `LONG` session and the list at 1280×800, 1024×768, 900×700, 390×844, 320×568 and 390×200 (`long-*.png`) and fails on page overflow, a header text overlapping the round chip or past the edge, a tab list past the edge, or a short viewport whose page cannot scroll. Any console error or failed response other than cc's two host files also fails the run.
 - Run: `npm run prepare && CC_PROJECTS_ROOT=<projects root> node harness/playwright/snap.mjs`.
