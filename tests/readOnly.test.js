@@ -210,7 +210,7 @@ for (const where of ['.git/hooks', 'core.hooksPath']) {
   });
 }
 
-test('a FIFO or a symlink among the sharedindex.* files is never opened; a non-regular index refuses INDEX_UNREADABLE', async () => {
+test('a FIFO or a symlink among the sharedindex.* files is never opened; a non-regular index, or a split index with no regular shared index, refuses INDEX_UNREADABLE', async () => {
   // Invariant: SCAN copies only regular files and follows no link: a stray FIFO cannot stall a read, a symlink cannot
   // pull a host file into the private dir, and an index that is not a regular file is a fast, named refusal.
   w = await world();
@@ -239,5 +239,18 @@ test('a FIFO or a symlink among the sharedindex.* files is never opened; a non-r
   execFileSync('mkfifo', [index]);
   const fifo = await call('GET', `/sessions/${id}`);
   assert.equal(fifo.viewError?.code, 'INDEX_UNREADABLE');
+
+  // The split index's own shared index replaced by a symlink: no regular one is left to make it whole.
+  fs.rmSync(index);
+  fs.renameSync(`${index}.real`, index);
+  const shared = fs.readdirSync(gitDir).find((n) => /^sharedindex\.[0-9a-f]{40}$/.test(n));
+  fs.rmSync(path.join(gitDir, shared));
+  fs.symlinkSync(secret, path.join(gitDir, shared));
+  const orphan = await call('GET', `/sessions/${id}`);
+  assert.equal(orphan.viewError?.code, 'INDEX_UNREADABLE');
+  const res = await fetch(`${base}/sessions/${id}/diff?view=round`);
+  const body = await res.json();
+  assert.deepEqual([res.status, body.code], [409, 'INDEX_UNREADABLE']);
+  for (const reason of [orphan.viewError.reason, body.reason]) assert.ok(!reason.includes(tmp) && !reason.includes('ct-index-'), reason);
   assert.deepEqual(fs.readdirSync(tmp), []);
 });

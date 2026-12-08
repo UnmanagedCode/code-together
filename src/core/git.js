@@ -24,8 +24,8 @@ const BASE_ENV = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 // fsmonitor off on every call: with core.fsmonitor=true even `git status` starts a detached daemon that writes into .git.
 // splitIndex off on every call: with core.splitIndex=true, writing the private index writes a new `sharedindex.*` into
 // the real .git; off, git still reads an existing split index and writes the private one whole.
-// Hooks off on every call: a write of the private index (\`update-index\`) runs post-index-change, from the common dir's
-// hooks or core.hooksPath; \`/dev/null\` is no directory, so no hook is ever found (core.hooksPath: git >= 2.9).
+// Hooks off on every call: a write of the private index (`update-index`) runs post-index-change, from the common dir's
+// hooks or core.hooksPath; `/dev/null` is no directory, so no hook is ever found (core.hooksPath: git >= 2.9).
 // (A clean/smudge filter named by the reviewed repo's own .gitattributes still runs on working-tree paths.)
 const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null'];
 // Every script that runs git spells it `${GIT}`, never a bare `git`: `cleanArgv` recognises a git-running script by
@@ -163,11 +163,11 @@ const parseLog = (stdout) => stdout.split('\x1e').map((s) => s.trim()).filter(Bo
 // base ref. Resolves HEAD (or the empty tree on an unborn branch) and the merge base of $5 and HEAD (exit BASE_MISSING
 // when there is none), then makes `<base>/ct-index-<id>` with a copy of the index carrying the original's exact times
 // (`touch -r`, so git's racy-clean decisions on it are the original's own; a missing index is not copied). A split index
-// (a `sharedindex.*` beside it) is made whole first, in a shadow git dir holding copies of HEAD and the shared index
+// (a `sharedindex.*` beside it, or a `link` extension in it) is made whole first, in a shadow git dir holding copies of HEAD and the shared index
 // files: git freshens the mtime of the shared index of every split index it reads, so the real one is never read. Only
-// regular files are copied, never through a link (\`cp -P\`; a symlinked HEAD, a symref, is copied as the link): a FIFO or
-// symlink among the \`sharedindex.*\` is skipped, and an index that is not a regular file, or a split index that cannot
-// be made whole from the regular shared index files, exits INDEX_ODD. On that copy
+// regular files are copied, never through a link (`cp -P`; a symlinked HEAD, a symref, is copied as the link): a FIFO or
+// symlink among the `sharedindex.*` is skipped, and an index that is not a regular file, or a split index that cannot
+// be made whole from the regular shared index files (none at all included), exits INDEX_ODD. On that copy
 // it writes the staged diff (HEAD -> index), the unstaged diff (index -> working tree), the whole diff (merge base ->
 // working tree), the untracked paths and the commits merge-base..HEAD. Removes the dir on every failure after creating it.
 // Prints "<dir>\0<objects>\0<head>\0<merge base>\0" and the five byte lengths, then the five parts.
@@ -188,13 +188,12 @@ if [ -e "$i" ] || [ -L "$i" ]; then
 fi
 g=\${i%/*}
 k=0
-for f in "$g"/sharedindex.*; do
-  reg "$f" || continue
-  [ "$k" -gt 0 ] || { mkdir -- "$d/g" || exit 6; }
-  cp -P -- "$f" "$d/g/" || exit 6
-  k=$((k + 1))
-done
-if [ "$k" -gt 0 ] && [ -e "$d/index" ]; then
+for f in "$g"/sharedindex.*; do { [ -e "$f" ] || [ -L "$f" ]; } && k=1; done
+# Split: any \`sharedindex.*\` entry beside the index, or a \`link\` extension in it (those bytes can also occur in a
+# path: then the index is made whole needlessly, harmlessly).
+if [ -e "$d/index" ] && { [ "$k" -gt 0 ] || grep -q -F link "$d/index"; }; then
+  mkdir -- "$d/g" || exit 6
+  for f in "$g"/sharedindex.*; do reg "$f" || continue; cp -P -- "$f" "$d/g/" || exit 6; done
   { reg "$g/HEAD" || [ -L "$g/HEAD" ]; } || exit ${INDEX_ODD}
   { cp -P -- "$g/HEAD" "$d/g/HEAD" && mv -- "$d/index" "$d/g/index"; } || exit 6
   GIT_DIR=$d/g GIT_COMMON_DIR=$c GIT_WORK_TREE=$r ${GIT} update-index --no-split-index 2>/dev/null || exit ${INDEX_ODD}
