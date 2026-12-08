@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/GapRow.tsx; adapted: always expandable (no read-only mode)
+// Copied from code-review frontend/src/features/diff/GapRow.tsx; adapted: always expandable (no read-only mode); imports point into `core/`
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { Row } from '@/core/lib/diffRows';

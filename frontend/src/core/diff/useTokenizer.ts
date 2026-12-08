@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/useTokenizer.ts; adapted: none
+// Copied from code-review frontend/src/features/diff/useTokenizer.ts; adapted: imports point into `core/`
 import { useEffect, useState } from 'react';
 import type { Tokenize } from '@/core/lib/highlight';
 

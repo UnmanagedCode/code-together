@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/Gutter.tsx; adapted: read-only: no selection, thread rails or comment cue
+// Copied from code-review frontend/src/features/diff/Gutter.tsx; adapted: read-only: no selection, thread rails or comment cue; imports point into `core/`
 import type { Side } from '@/core/lib/types';
 import { cn } from '@/core/lib/utils';
 

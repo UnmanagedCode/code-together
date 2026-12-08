@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/threads/Markdown.tsx; adapted: no citations: a cite node renders as its label, `Markdown` takes the body only
+// Copied from code-review frontend/src/features/threads/Markdown.tsx; adapted: no citations: a cite node renders as its label, `Markdown` takes the body only; imports point into `core/`
 // Markdown AST -> React elements: the only renderer of message bodies, and so
 // the security boundary for them (the page runs same-origin with cc, whose API
 // has no auth). Elements come from the fixed node-type -> tag switch below;

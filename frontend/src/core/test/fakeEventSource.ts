@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/test/fakeEventSource.ts; adapted: emits `session` events
+// Copied from code-review frontend/src/test/fakeEventSource.ts; adapted: emits `session` events; imports point into `core/`
 import { setEventSourceFactory } from '@/core/lib/sse';
 
 /** A controllable EventSource: tests call `emit`, `fail`, `failClosed` and `reopen`. */

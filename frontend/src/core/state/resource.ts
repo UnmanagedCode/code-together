@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/state/resource.ts; adapted: SSE events are SessionEvent
+// Copied from code-review frontend/src/state/resource.ts; adapted: SSE events are SessionEvent; `resourceKey` moved in from state/checkout.ts; imports point into `core/`
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { onReconnect, subscribe, type SessionEvent } from '@/core/lib/sse';
 import type { Fetched } from './useFetch';
@@ -8,6 +8,9 @@ export const MAX_AGE_MS = 30_000;
 export const DEBOUNCE_MS = 300;
 /** Unmounted entries kept, least recently used first out: file diffs can be large. */
 const MAX_IDLE_ENTRIES = 32;
+
+/** Cache key: the parts joined by NUL, so names cannot collide; null and undefined read as ''. */
+export const resourceKey = (...parts: (string | null | undefined)[]): string => parts.map((p) => p ?? '').join('\0');
 
 export interface Spec<T> {
   fetch: () => Promise<T>;

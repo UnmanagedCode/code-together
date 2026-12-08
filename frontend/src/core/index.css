@@ -1,4 +1,4 @@
-/* Copied from code-review frontend/src/index.css; adapted: --ct-token-* */
+/* Copied from code-review frontend/src/index.css; adapted: the token properties are --ct-token-*; the comment names no harness step */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './cc-theme-fallback.css';

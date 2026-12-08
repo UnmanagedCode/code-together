@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/test/fakeBridge.ts; adapted: none
+// Copied from code-review frontend/src/test/fakeBridge.ts; adapted: imports point into `core/`
 import { vi } from 'vitest';
 import type { BridgeResult, BridgeSession, CcBridge } from '@/core/lib/bridge';
 

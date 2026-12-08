@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: read-only: no threads, verdicts, selection, collapse, jump nav, viewed marks or composer; takes its `FileDiffState` as a prop
+// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: read-only: no threads, verdicts, selection, collapse, jump nav, viewed marks or composer; takes its `FileDiffState` as a prop; imports point into `core/`
 import { ArrowLeftIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';

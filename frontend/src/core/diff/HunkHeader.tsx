@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/HunkHeader.tsx; adapted: read-only: the header line only (no verdict bar, no collapse)
+// Copied from code-review frontend/src/features/diff/HunkHeader.tsx; adapted: read-only: the header line only (no verdict bar, no collapse); imports point into `core/`
 import type { Row } from '@/core/lib/diffRows';
 
 /** A hunk's header row: git's `@@` line, or nothing for a binary or too-large file's single hunk. */

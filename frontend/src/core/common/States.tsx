@@ -1,9 +1,9 @@
-// Copied from code-review frontend/src/features/common/States.tsx; adapted: refusal wording is code-together's (`@/lib/refusals`); no Spinner
+// Copied from code-review frontend/src/features/common/States.tsx; adapted: no Spinner; imports point into `core/`
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { errorText } from '@/lib/refusals';
+import { errorText } from '@/core/lib/refusals';
 
 export function Loading({ label = 'Loading', rows = 4 }: { label?: string; rows?: number }) {
   return (

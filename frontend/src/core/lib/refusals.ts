@@ -1,3 +1,4 @@
+// Copied from code-review frontend/src/lib/refusals.ts; adapted: BACKEND holds code-together's codes the UI can meet; UNREACHABLE names code-together; no STALE_DIFF or bridge codes (nothing sends prompts)
 /** Wording for backend refusal codes (`HTTP_STATUS` in src/core/refusals.js) the UI can meet: the one place UI copy for them lives. */
 const BACKEND: Record<string, string> = {
   STORE_UNCONFIGURED: "Session store isn't configured: CONDUCTOR_PLUGIN_DATA_DIR must be an absolute path (cc sets it)",

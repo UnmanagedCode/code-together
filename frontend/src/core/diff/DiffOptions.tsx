@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/DiffOptions.tsx; adapted: no tooltip (the button's name carries the label)
+// Copied from code-review frontend/src/features/diff/DiffOptions.tsx; adapted: no tooltip (the button's name carries the label); imports point into `core/`
 import { SlidersHorizontalIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {

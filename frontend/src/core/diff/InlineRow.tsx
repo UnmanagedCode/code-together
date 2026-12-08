@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/InlineRow.tsx; adapted: read-only: no selection, target or thread marks
+// Copied from code-review frontend/src/features/diff/InlineRow.tsx; adapted: read-only: no selection, target or thread marks; imports point into `core/`
 import type { MarkedSeg } from '@/core/lib/segments';
 import type { DiffLine } from '@/core/lib/types';
 import { cn } from '@/core/lib/utils';

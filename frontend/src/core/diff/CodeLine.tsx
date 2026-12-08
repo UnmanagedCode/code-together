@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/CodeLine.tsx; adapted: none
+// Copied from code-review frontend/src/features/diff/CodeLine.tsx; adapted: imports point into `core/`
 import type { MarkedSeg } from '@/core/lib/segments';
 import type { DiffLine } from '@/core/lib/types';
 import { cn } from '@/core/lib/utils';

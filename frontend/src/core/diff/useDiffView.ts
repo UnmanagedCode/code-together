@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/useDiffView.ts; adapted: none
+// Copied from code-review frontend/src/features/diff/useDiffView.ts; adapted: imports point into `core/`
 import { useState } from 'react';
 import * as storage from '@/core/lib/storage';
 import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';

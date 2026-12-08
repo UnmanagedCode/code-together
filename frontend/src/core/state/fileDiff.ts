@@ -1,10 +1,10 @@
-// Copied from code-review frontend/src/state/fileDiff.ts; adapted: a session view's file (or a commit's) by sig; no commit-list, past-round, comparison or thread modes, no `reveal`
+// Copied from code-review frontend/src/state/fileDiff.ts; adapted: a session view's file (or a commit's) by sig; no commit-list, past-round, comparison or thread modes, no `reveal`; imports point into `core/`
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { contextBaseline, trimContext } from '@/core/lib/contextLines';
 import { buildRows, gapSpans, type Expansion, type Expansions, type Row } from '@/core/lib/diffRows';
 import * as ep from '@/lib/endpoints';
-import { errorText } from '@/lib/refusals';
+import { errorText } from '@/core/lib/refusals';
 import type { Side } from '@/core/lib/types';
 import { ignoreWhitespace } from '@/core/lib/whitespace';
 import { useDiffPrefs } from './diffPrefs';

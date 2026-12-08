@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/state/diffPrefs.ts; adapted: none
+// Copied from code-review frontend/src/state/diffPrefs.ts; adapted: imports point into `core/`
 import { useSyncExternalStore } from 'react';
 import { GIT_CONTEXT_LINES } from '@/core/lib/gitContext';
 import * as storage from '@/core/lib/storage';
