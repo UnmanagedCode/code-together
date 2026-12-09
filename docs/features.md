@@ -92,7 +92,7 @@ The exact rules and their limits are in [architecture.md](architecture.md#attrib
 
 ## History
 
-Every round, newest first: its number, state, choice ("Continue", "Commit: “message”", "Finish · Commit"), commit (short sha and subject, once the worker reports it), spec version and tally ("No proposals" for an empty round). A submitted round expands (`round` in the route) into what was frozen when it was submitted — nothing is re-read from git:
+Every round, newest first: its number, state, choice ("Continue", "Commit: “message”", "Finish · Commit"), commit (short sha and subject, once the worker reports it; a round that didn't choose Commit, whose staged work a later Commit landed, reads "committed in round n · " before it, or "committed later · " when no later Commit round carries that commit), spec version and tally ("No proposals" for an empty round). A submitted round expands (`round` in the route) into what was frozen when it was submitted — nothing is re-read from git:
 
 - its proposal cards with their verdicts, the worker's outcome as the state chip (**Staged**, **Committed `<sha>`**), their changes and "proposed → yours" edit rows as they were, and their threads among the round's; no verdict, comment or Open in editor;
 - **Your changes outside any proposal** as they were;

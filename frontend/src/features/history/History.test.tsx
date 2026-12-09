@@ -102,3 +102,27 @@ test('a submitted round with no proposals reads as having none in History', asyn
   expect(r1.textContent).toContain('No proposals');
   expect(r1.textContent).not.toContain('0 approved');
 });
+
+const cont: RoundSummary = { ...submitted, n: 1, choice: { mode: 'continue', message: null, finish: false } };
+const drafting = { round: { n: 3, state: 'drafting' as const }, turn: 'worker' as const };
+
+test('a Continue round whose staged work a later Commit landed names that round, and the Commit round shows its commit bare', async () => {
+  // Invariant: a commit shows unlabelled only on a round that chose Commit; a Continue round carrying it names the Commit round with the same sha.
+  backend(() => detail({ rounds: [cont, { ...submitted, n: 2 }, { ...current, n: 3 }], proposals: [] }, drafting));
+  openSession('view=history');
+  const r1 = await screen.findByRole('region', { name: /^Round 1/ });
+  const r2 = screen.getByRole('region', { name: /^Round 2/ });
+  expect(r1.textContent).toContain('committed in round 2 · abc1234 Validate the port');
+  expect(r1.textContent).not.toContain('Continueabc1234');
+  expect(r2.textContent).toContain('abc1234 Validate the port');
+  expect(r2.textContent).not.toContain('committed in round');
+  expect(r2.textContent).not.toContain('committed later');
+});
+
+test('a Continue round whose commit no later Commit round carries reads as committed later', async () => {
+  // Invariant: a commit stamped on a non-Commit round is never shown bare, even with no Commit round to name.
+  backend(() => detail({ rounds: [cont, { ...current, n: 2 }], proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }));
+  openSession('view=history');
+  const r1 = await screen.findByRole('region', { name: /^Round 1/ });
+  expect(r1.textContent).toContain('committed later · abc1234 Validate the port');
+});
