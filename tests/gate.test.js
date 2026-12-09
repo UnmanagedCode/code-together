@@ -3,7 +3,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { world, conductor, worker } from './_world.js';
-import { ok, openPair, reviewRound, world40, a40 } from './_pair.js';
+import { deliverRound, ok, openPair, readyAgain, reviewRound, world40, a40 } from './_pair.js';
 import * as store from '../src/core/store.js';
 import { getSession } from '../src/detail.js';
 import { setVerdict } from '../src/proposals.js';
@@ -165,4 +165,42 @@ test('a gated result recorded ok holds the round: still in review, the conductor
   assert.equal((await recordResult(id, sub.id, { ok: true })).code, 'SUBMISSION_NOT_PENDING');
   assert.equal((await checkResend(id, sub.id)).code, 'SUBMISSION_NOT_PENDING');
   assert.deepEqual(w.cc.state.sends, []);
+});
+
+/** Round 2 drafting with a held update on a new session thread, then the worker readies round 2 (superseding it). */
+async function supersededHeld({ conductorReplies = false } = {}) {
+  const id = await inReview();
+  await deliverRound(id);
+  const { thread, update } = await startThread(id, { anchor: ANCHORS.session, body: 'while you draft' });
+  assert.equal((await recordResult(id, update.id, { ok: true })).submission.status, 'held');
+  if (conductorReplies) await ok('reply', { session: id, thread: thread.id, body: 'settled with the user' }, conductor());
+  await readyAgain(id);
+  assert.equal(store.read(id).submissions.find((x) => x.id === update.id).status, 'superseded');
+  return { id, tid: thread.id };
+}
+
+test('a held update superseded at ready_round, its thread still unanswered: the user\'s Submit is held and its prompt lists the thread', async () => {
+  // Invariant 4: what a superseded held update said is never lost, and still reaches the conductor first.
+  const { id, tid } = await supersededHeld();
+  const sub = await compose(id);
+  assert.equal(sub.recipient, 'c1');
+  assert.deepEqual(sub.gate.threads.map((x) => x.id), [tid]);
+  assert.match(sub.prompt, new RegExp(`^- \\[${tid}\\] on the session: while you draft$`, 'm'));
+});
+
+test('a held update superseded at ready_round that the conductor answered: Submit goes to the worker, and its prompt still lists the thread', async () => {
+  // Invariant 4: the worker reads the user's comment even though the conductor's reply is the thread's newest.
+  const { id, tid } = await supersededHeld({ conductorReplies: true });
+  const sub = await compose(id);
+  assert.deepEqual([sub.recipient, sub.gate], ['w1', null]);
+  assert.match(sub.prompt, new RegExp(`^- \\[${tid}\\] on the session: while you draft$`, 'm'));
+});
+
+test('Finish after a held update was superseded: held like Submit, its prompt listing the thread', async () => {
+  // Invariant 4 for Finish: Finish is a round compose in review.
+  const { id, tid } = await supersededHeld();
+  const sub = await compose(id, { ...CONTINUE, finish: true });
+  assert.equal(sub.recipient, 'c1');
+  assert.match(sub.prompt, new RegExp(`^- \\[${tid}\\] on the session: while you draft$`, 'm'));
+  assert.match(sub.prompt, /^Finish: draft nothing more/m);
 });

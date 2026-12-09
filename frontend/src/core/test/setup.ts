@@ -7,6 +7,7 @@ import { resetDiffPrefs } from '@/core/state/diffPrefs';
 import { resetResources } from '@/core/state/resource';
 import { resetDrafts } from '@/core/state/drafts';
 import { resetInFlight } from '@/core/state/submit';
+import { resetUpdateChains } from '@/state/updates';
 
 afterEach(() => {
   cleanup();
@@ -19,6 +20,7 @@ afterEach(() => {
   resetDiffPrefs();
   resetDrafts();
   resetInFlight();
+  resetUpdateChains();
   history.replaceState(null, '', '?');
   resetRoute();
 });

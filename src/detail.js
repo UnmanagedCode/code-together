@@ -78,7 +78,7 @@ export const roundHistory = (id, n) => attempt(() => {
   const k = Number(n);
   const round = Number.isInteger(k) ? session.rounds.find((r) => r.n === k && r.record) : null;
   if (!round) return refuse('ROUND_UNKNOWN', `session ${id} has no submitted round ${n}`);
-  const sub = session.submissions.find((s) => s.round === round.n && s.status === 'delivered');
+  const sub = session.submissions.find((s) => s.kind === 'round' && s.round === round.n && s.status === 'delivered');
   return {
     ok: true, round: roundSummary(round),
     proposals: roundProposals(session, round.n).map((p) => proposalView(session, p, round.record.proposals[p.id])),

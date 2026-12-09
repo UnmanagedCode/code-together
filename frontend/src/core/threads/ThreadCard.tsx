@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/threads/ThreadCard.tsx; adapted: code-together's anchors (lines, spec, proposal, session) and statuses (open, resolved); an outdated badge with the quoted lines it last sat on; no kinds, dispositions, compare, group, guide, jump nav, unread marks or proposed resolutions; the place's jump is the caller's (`onJump`), and a jump moves focus to the card it lands on (`focusOnArrival`, `takesFocus`); the landing scroll is re-applied while the layout settles (`keepInView`); writes through `useThreads`; imports point into `core/`
+// Copied from code-review frontend/src/features/threads/ThreadCard.tsx; adapted: code-together's anchors (lines, spec, proposal, session) and statuses (open, resolved); an outdated badge with the quoted lines it last sat on; no kinds, dispositions, compare, group, guide, jump nav, unread marks or proposed resolutions; the place's jump is the caller's (`onJump`), and a jump moves focus to the card it lands on (`focusOnArrival`, `takesFocus`); the landing scroll is re-applied while the layout settles (`keepInView`); writes through `useThreads`; the reply box says where a reply goes (`commentHint`); imports point into `core/`
 import { useEffect, useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { useRoute } from '@/lib/route';
 import type { Thread } from '@/lib/types';
 import { useThreads } from '@/state/threads';
 import { ResolveControls } from '@/features/threads/ResolveControls';
+import { commentHint } from '@/features/threads/route';
 import { AuthorBadge } from './AuthorBadge';
 import { Markdown } from './Markdown';
 import { ReplyBox } from './ReplyBox';
@@ -73,7 +74,7 @@ function Quote({ lines, label }: { lines: string[]; label: string }) {
  * scroll to that place.
  */
 export function ThreadCard({ thread, showLocation = false, onJump, takesFocus = true }: { thread: Thread; showLocation?: boolean; onJump?: () => void; takesFocus?: boolean }) {
-  const { writable } = useThreads();
+  const { writable, session } = useThreads();
   const route = useRoute();
   const ref = useRef<HTMLElement>(null);
   const focused = route.thread === thread.id;
@@ -128,7 +129,7 @@ export function ThreadCard({ thread, showLocation = false, onJump, takesFocus = 
           </li>
         ))}
       </ol>
-      {writable && <ReplyBox threadId={thread.id} actions={<ResolveControls thread={thread} />} />}
+      {writable && <ReplyBox threadId={thread.id} actions={<ResolveControls thread={thread} />} hint={commentHint(session, a.kind)} />}
     </article>
   );
 }

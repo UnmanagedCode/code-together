@@ -6,10 +6,10 @@ import { byProposalId } from './attribution.js';
 import { currentSpec, specChange } from './spec.js';
 import { currentRound, liveRound, newRound, regionFiles, roundProposals } from './rounds.js';
 import { addThread, needBody, roundThreads } from './threads.js';
-import { anchorLabel } from './core/anchor.js';
-import { clean } from './core/text.js';
+import { firstLine, threadPlace, threadRow } from './threadRows.js';
 import { inSession, viewSession, VIEWS } from './views.js';
-import { gateOf, renderNotice, renderPrompt } from './prompt.js';
+import { supersededHeldThreads } from './updates.js';
+import { gateOf, HOLDING_ANCHORS, renderNotice, renderPrompt } from './prompt.js';
 
 // Submitting a round: the human's verdicts, edits, threads and choice become the prompt the worker receives: at once, or
 // after the conductor releases a held round (`src/release.js`). Preview writes nothing; compose freezes what the prompt
@@ -86,18 +86,6 @@ function entangledGroups(ids, att) {
   return groups;
 }
 
-/** The thread anchor kinds whose new human message holds a round for the conductor. */
-export const HOLDING_ANCHORS = ['spec', 'proposal', 'session'];
-
-const firstLine = (body) => body.split('\n').find((l) => l.trim()) ?? '';
-/** Where a thread sits, for the prompt: `on p3`, `on the session`, else its anchor label (`a.js#L2-L4`, `the spec#L5`). */
-const threadPlace = (a) => (a.kind === 'proposal' ? `on ${clean(a.proposalId)}` : a.kind === 'session' ? 'on the session' : clean(anchorLabel(a)));
-/** A thread as the prompt lists it: `line` is the first line of its newest human message. */
-export function threadRow(t) {
-  const human = t.messages.findLast((m) => m.author.kind === 'human');
-  return { id: t.id, place: threadPlace(t.anchor), outdated: !!t.outdated, status: t.status, line: firstLine(human.body) };
-}
-
 const snapshotOf = (snap) => ({
   headSha: snap.headSha, mergeBase: snap.mergeBase,
   views: Object.fromEntries(VIEWS.map((v) => [v, {
@@ -109,7 +97,7 @@ const snapshotOf = (snap) => ({
 /**
  * Everything a submission of the current round (in review) says, over one snapshot: the proposals with their verdicts
  * and live attribution, the user's changes, the threads to answer (the round's threads whose newest message is the
- * human's), the spec change, what blocks it (`blockers`, in the order compose refuses them), and the record to freeze.
+ * human's, and those of the round's updates superseded while held: `supersededHeldThreads`), the spec change, what blocks it (`blockers`, in the order compose refuses them), and the record to freeze.
  */
 function draft(session, snap, choice) {
   const round = currentRound(session);
@@ -133,7 +121,8 @@ function draft(session, snap, choice) {
     blockers.push({ code: 'FINISH_NEEDS_COMMIT', reason: 'finishing lands the worktree: commit what is approved and staged (choose Commit)' });
   }
   const unanswered = roundThreads(session, round.n).filter((t) => t.messages.at(-1).author.kind === 'human');
-  const threads = unanswered.map(threadRow);
+  const listed = new Set([...unanswered.map((t) => t.id), ...supersededHeldThreads(session, round.n)]);
+  const threads = session.threads.filter((t) => listed.has(t.id)).map(threadRow);
   const spec = specChange(session, round.n);
   const holds = {
     spec: specChange(session, round.n, (v) => v.by.kind === 'human'),
@@ -195,14 +184,17 @@ export const previewSubmission = (id, { choice } = {}) => attempt(() => viewSess
 }, { prefetch: regionFiles, persist: false }));
 
 /**
- * Whether submission `sid` may be sent again (Retry, Re-send): it is pending or failed (SUBMISSION_NOT_PENDING), its
- * round is still in review, and the Round view is as it was composed (ROUND_MOVED otherwise, with the frozen `choice`):
- * a re-send must not carry changes its frozen record does not show. Writes nothing.
+ * Whether submission `sid` may be sent again (Retry, Re-send): it is pending or failed (SUBMISSION_NOT_PENDING). A round's
+ * must still be in review, and the Round view as it was composed (ROUND_MOVED otherwise, with the frozen `choice`):
+ * a re-send must not carry changes its frozen record does not show. An update's session must not be closed; a live
+ * update means the worker still works (`ready_round` supersedes them). Writes nothing.
  */
 export const checkResend = (id, sid) => attempt(() => viewSession(id, async (session, env) => {
   const sub = session.submissions.find((s) => s.id === sid);
   if (!sub) return refuse('SUBMISSION_UNKNOWN', `unknown submission: ${sid}`);
+  if (sub.kind === 'update') needNotClosed(session);
   if (sub.status !== 'pending' && sub.status !== 'failed') return refuse('SUBMISSION_NOT_PENDING', `submission ${sid} is ${sub.status}`);
+  if (sub.kind === 'update') return { ok: true, submission: submissionView(sub) };
   needReview(session);
   const snap = await env.snapshot();
   if (snap.views.round.fingerprint !== sub.frozen.snapshot.views.round.fingerprint) {
@@ -212,7 +204,7 @@ export const checkResend = (id, sid) => attempt(() => viewSession(id, async (ses
 }, { persist: false }));
 
 /**
- * Composes the current round's submission and stores it pending (superseding a pending, failed or held one): the prompt
+ * Composes the current round's submission and stores it pending (superseding a pending, failed or held round): the prompt
  * to the worker, or, when `gateOf` finds something the conductor must settle, the notice to the conductor (the worker's
  * prompt is kept as `prompt` for the release). Refuses what `previewSubmission` lists as blockers (PROPOSAL_LOST `proposals`, ENTANGLED_VERDICTS `groups`,
  * FINISH_NEEDS_COMMIT). Freezes the verdicts, the round's record (attribution, the user's changes, its threads), the
@@ -239,7 +231,7 @@ export const composeSubmission = (id, { choice, note } = {}) => attempt(() => in
     verdicts: Object.fromEntries(d.proposals.map((x) => [x.id, x.verdict])),
     record: d.record, choice: c, specVersion: currentSpec(session).v, snapshot: snapshotOf(snap),
   };
-  const sub = storeSubmission(session, { round: d.round.n, ...(gate
+  const sub = storeSubmission(session, { kind: 'round', round: d.round.n, ...(gate
     ? { recipient: session.conductor, text: renderNotice({ session: input.session, round: d.round.n, choice: c, gate }), gate }
     : { recipient: session.worker, text: prompt, gate: null }), prompt, frozen });
   bump(session, HUMAN);
@@ -266,10 +258,10 @@ export function settle(session, sub, by = HUMAN) {
   else session.rounds.push(newRound(round.n + 1, at));
 }
 
-/** Records the UI's report of sending submission `sid` (`{ok, code?}`); a delivered one settles its round (`settle`). */
+/** Records the UI's report of sending submission `sid` (`{ok, code?}`); a delivered round settles (`settle`), a delivered update is only recorded. */
 export const recordResult = (id, sid, result) => attempt(() => store.mutate(id, (session) => {
   needNotClosed(session);
-  const sub = recordSent(session, sid, result ?? {}, (s) => settle(session, s));
-  if (sub.status !== 'delivered') bump(session, HUMAN);
+  const sub = recordSent(session, sid, result ?? {}, (s) => { if (s.kind === 'round') settle(session, s); });
+  if (sub.status !== 'delivered' || sub.kind !== 'round') bump(session, HUMAN);
   return { ok: true, submission: submissionView(sub) };
 }));

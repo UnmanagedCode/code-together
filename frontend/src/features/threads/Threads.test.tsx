@@ -6,6 +6,7 @@ import { focusOnArrival } from '@/core/threads/ThreadCard';
 import type { DiffFile, FileEntry } from '@/core/lib/types';
 import { FakeEventSource, installFakeEventSource } from '@/core/test/fakeEventSource';
 import { stubFetch } from '@/core/test/stubFetch';
+import { installBridge } from '@/core/test/fakeBridge';
 import type { FileHunk, Proposal, SessionDetail, SessionSummary, Thread } from '@/lib/types';
 
 const ID = 's-0123456789';
@@ -372,4 +373,52 @@ test('during a jump only the card it lands on scrolls: the Threads-tab copy it l
   expect([spies.scrolled.includes(specCard), spies.scrolled.includes(paneCard)]).toEqual([true, false]);
   expect(paneCard.className).toContain('ring-2');
   spies.restore();
+});
+
+const sessionThread = (id: string): Thread => ({
+  id, anchor: { kind: 'session' }, quote: null, status: 'open', outdated: null, openedBy: { kind: 'human' }, createdAt: 'x', messages: [msg('a question', { kind: 'human' }, 2)],
+});
+/** The text an element's `aria-describedby` points at ('' for none). */
+const description = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+
+for (const [what, over] of [
+  ['while the worker drafts', { round: { n: 2, state: 'drafting' }, turn: 'worker' }],
+  ['in review', { round: { n: 2, state: 'review' }, turn: 'human' }],
+  ['while a round is held', { round: { n: 2, state: 'review' }, turn: 'conductor' }],
+] as const) {
+  test(`the reply box and the session composer say where a comment goes ${what}`, async () => {
+    // Invariant (a): every comment box carries where its comment goes as its accessible description.
+    backend(() => detail({ session: summary(over), threads: [sessionThread('t1')] }));
+    open('&view=threads');
+    const card = await screen.findByRole('article', { name: 'Thread t1' });
+    expect(description(within(card).getByRole('textbox', { name: 'Reply' }))).not.toBe('');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Comment on the session' }));
+    const form = await screen.findByRole('form', { name: 'Comment on The session' });
+    expect(description(within(form).getByRole('textbox', { name: 'Message' }))).not.toBe('');
+  });
+}
+
+test('a reply while the worker drafts is sent through the bridge to the update\'s recipient, then recorded delivered', async () => {
+  // Invariant: the page delivers the update the backend composed with the message, and records the result.
+  const bridge = installBridge();
+  const update = {
+    id: 's4', kind: 'update', round: 2, recipient: 'c1', text: 'NOTICE TEXT', status: 'pending', code: null, composedAt: 'x', deliveredAt: null,
+    gate: { spec: null, note: null, threads: [{ id: 't1', place: 'on the session', line: 'more' }] }, prompt: 'UPDATE', heldAt: null, choice: null, threads: ['t1'],
+  };
+  installFakeEventSource();
+  const d = () => detail({ session: summary({ round: { n: 2, state: 'drafting' }, turn: 'worker' }), threads: [sessionThread('t1')] });
+  const api = stubFetch([
+    [/^GET api\/sessions\?status=open$/, () => ({ ok: true, sessions: [d().session] })],
+    [new RegExp(`^GET api/sessions/${ID}$`), () => d()],
+    [new RegExp(`^POST api/sessions/${ID}/threads/t1/messages$`), { ok: true, thread: sessionThread('t1'), update }],
+    [new RegExp(`^POST api/sessions/${ID}/submissions/s4/result$`), { ok: true, submission: { ...update, status: 'held' } }],
+  ]);
+  open('&view=threads');
+  const card = await screen.findByRole('article', { name: 'Thread t1' });
+  const user = userEvent.setup();
+  await user.type(within(card).getByRole('textbox', { name: 'Reply' }), 'more');
+  await user.click(within(card).getByRole('button', { name: 'Reply' }));
+  await waitFor(() => expect(writes(api).at(-1)).toEqual(['POST', `/api/sessions/${ID}/submissions/s4/result`, { ok: true }]));
+  expect(bridge.sendPrompt).toHaveBeenCalledWith('c1', 'NOTICE TEXT');
+  expect(writes(api).map((w) => w[1])).toEqual([`/api/sessions/${ID}/threads/t1/messages`, `/api/sessions/${ID}/submissions/s4/result`]);
 });

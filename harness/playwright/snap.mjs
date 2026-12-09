@@ -1,5 +1,5 @@
 // Visual check of the UI: seeds one world (seed.mjs), then screenshots each screen in light and dark at desktop and
-// phone width — the submit dialog's states and History included — measures the layout with max-length names and at
+// phone width — the submit dialog's states, History, the comment hints and the update banners included — measures the layout with max-length names and at
 // 200 px tall, and fails on a layout breach or a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/snap.mjs   (shots land in harness/playwright/out/)
 import { mkdirSync } from 'node:fs';
@@ -341,6 +341,42 @@ try {
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
       }
     }
+    // Comments while the worker works (`draft`): the update banners (one held for the conductor, one whose send failed,
+    // with Re-send), and the hint under the reply box and the session composer while drafting (the page has the stub
+    // bridge by now: they go at once); on `pair`, in review, the same two hints.
+    const draftId = world.drafting.id;
+    const hints = async (sid, thread, state, scheme, vp) => {
+      await page.goto(q({ session: sid, view: 'threads' }));
+      // A spec thread shows in the spec panel too: take the Threads tab's copy.
+      const article = page.getByRole('region', { name: 'Open threads' }).getByRole('article', { name: `Thread ${thread}` });
+      await article.waitFor();
+      const reply = article.getByRole('textbox', { name: 'Reply' });
+      if (!(await reply.getAttribute('aria-describedby'))) errors.push(`reply hint ${state} ${scheme} ${vp}: no description`);
+      await reply.scrollIntoViewIfNeeded();
+      await article.screenshot({ path: path.join(outDir, `reply-hint-${state}-${scheme}-${vp}.png`), animations: 'disabled' });
+      await page.getByRole('button', { name: 'Comment on the session' }).click();
+      const form = page.getByRole('form', { name: 'Comment on The session' });
+      await form.waitFor();
+      if (!(await form.getByRole('textbox', { name: 'Message' }).getAttribute('aria-describedby'))) errors.push(`composer hint ${state} ${scheme} ${vp}: no description`);
+      await form.screenshot({ path: path.join(outDir, `composer-hint-${state}-${scheme}-${vp}.png`), animations: 'disabled' });
+      await form.getByRole('button', { name: 'Cancel' }).click();
+    };
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        await page.goto(q({ session: draftId }));
+        const held = page.getByLabel('Comments held for the conductor');
+        await held.waitFor();
+        if (!(await held.textContent()).includes('the session waits for the conductor')) errors.push(`update held banner ${scheme} ${vp}: ${JSON.stringify(await held.textContent())}`);
+        const failed = page.getByLabel('Comments not delivered');
+        if (!(await failed.textContent()).includes('wasn’t delivered (SEND_FAILED)')) errors.push(`update failed banner ${scheme} ${vp}: ${JSON.stringify(await failed.textContent())}`);
+        await failed.getByRole('button', { name: 'Re-send' }).waitFor();
+        await dialogShot('updates-banners', scheme, vp);
+        await hints(draftId, world.drafting.threads.held, 'drafting', scheme, vp);
+        await hints(id, world.threads.spec, 'review', scheme, vp);
+      }
+    }
     await page.emulateMedia({ colorScheme: 'light' });
     for (const [width, height] of [[1280, 800], [1024, 768], [900, 700], [390, 844], [320, 568], [390, 200]]) {
       await page.setViewportSize({ width, height });
@@ -349,6 +385,11 @@ try {
       const m = await page.evaluate(bannerFit);
       if (m.banners !== 1 || m.pageOverflow > 0 || m.pastEdge) errors.push(`layout held banner ${width}x${height}: ${JSON.stringify(m)}`);
       await page.screenshot({ path: path.join(outDir, `held-banner-${width}x${height}.png`), animations: 'disabled', fullPage: height < 480 });
+      await page.goto(q({ session: draftId }));
+      await page.getByLabel('Comments not delivered').waitFor();
+      const u = await page.evaluate(bannerFit);
+      if (u.banners !== 2 || u.pageOverflow > 0 || u.pastEdge) errors.push(`layout update banners ${width}x${height}: ${JSON.stringify(u)}`);
+      await page.screenshot({ path: path.join(outDir, `updates-banners-${width}x${height}.png`), animations: 'disabled', fullPage: height < 480 });
     }
     // The dialog and History with max-length names and at 200 px tall: the dialog inside the viewport (scrolling within
     // itself when taller), nothing inside it past its edges, its buttons reachable; History's rounds and cards inside the page.

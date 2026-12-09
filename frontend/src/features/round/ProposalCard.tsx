@@ -11,6 +11,7 @@ import { openFileLink } from '@/lib/openLink';
 import type { ByFile, FileHunk, Proposal, SessionSummary, Thread } from '@/lib/types';
 import { useThreads } from '@/state/threads';
 import { byFile, Hunks, RowDiff } from './Hunks';
+import { commentHint } from '@/features/threads/route';
 
 export type Verdict = 'approved' | 'rejected' | null;
 
@@ -126,7 +127,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
           {mine.map((t) => <ThreadCard key={t.id} thread={t} />)}
         </section>
       )}
-      {composing && <Composer anchor={{ kind: 'proposal', proposalId: p.id }} label={`Proposal ${p.id}`} onClose={() => setComposing(false)} />}
+      {composing && <Composer anchor={{ kind: 'proposal', proposalId: p.id }} label={`Proposal ${p.id}`} onClose={() => setComposing(false)} hint={commentHint(session, 'proposal')} />}
       <div className="flex flex-wrap gap-2">
       {review && (
         <div className="flex flex-wrap gap-2" role="group" aria-label={`Verdict on ${p.id}`}>

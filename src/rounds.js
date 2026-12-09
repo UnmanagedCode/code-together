@@ -3,6 +3,7 @@ import { attribute, regionsOf, withFile } from './attribution.js';
 import { bump, needNotClosed, needWorker } from './actors.js';
 import { inSession } from './views.js';
 import { sessionLink } from './links.js';
+import { supersedeLive } from './core/submissions.js';
 
 // The round machine: a round opens `drafting` (the worker writes the working tree and proposes), `ready_round` moves it
 // to `review` (the worker's turn ends; every working-tree change is now the user's), recording each proposal's regions
@@ -110,6 +111,7 @@ const draftFiles = (session) => unique(roundProposals(session, currentRound(sess
  * the live Round view (same ids) and its regions recorded on the working tree. Every live hunk must be proposed
  * (UNPROPOSED_HUNKS, `hunks`) and every proposed hunk still live (STALE_PROPOSALS, `proposals`). An empty round (nothing
  * proposed, nothing live) is readied too: the worker has nothing left, and the user commits or finishes from it.
+ * Every live update is superseded: what the user wrote while the worker drafted now rides their submission.
  */
 export const readyRound = (id, caller) => attempt(() => inSession(id, async (session, env) => {
   const author = needWorker(session, caller);
@@ -132,6 +134,7 @@ export const readyRound = (id, caller) => attempt(() => inSession(id, async (ses
     p.hunks = p.hunks.map((h) => live.get(h.id));
     p.regions = regionsOf(p.hunks, linesOf, round.n);
   }
+  supersedeLive(session, 'update');
   round.state = 'review';
   round.readyAt = new Date().toISOString();
   bump(session, author);

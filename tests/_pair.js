@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { handle } from '../src/mcpTools.js';
+import { composeSubmission, recordResult } from '../src/submit.js';
 import { lines } from './_git.js';
 import { conductor, worker, SPEC } from './_world.js';
 
@@ -56,4 +57,18 @@ export async function reviewRound(w, id) {
 export function world40(w) {
   w.repo.commit({ 'a.js': a40() }, 'a40');
   w.wt.git('merge', '-q', '--ff-only', 'main');
+}
+
+/** Submits the round in review with `choice` (default Continue) and records it delivered; it must not be held. */
+export async function deliverRound(id, choice = { mode: 'continue', message: null, finish: false }) {
+  const c = await composeSubmission(id, { choice });
+  assert.equal(c.submission?.gate, null, JSON.stringify(c).slice(0, 400));
+  assert.equal((await recordResult(id, c.submission.id, { ok: true })).submission.status, 'delivered');
+}
+
+/** The worker proposes every live Round hunk as one proposal and readies the drafting round. */
+export async function readyAgain(id) {
+  const h = Object.values(await roundHunks(id)).flat();
+  await ok('propose', { session: id, proposals: [{ title: 'All', why: 'everything', hunks: h }] }, worker());
+  await ok('ready_round', { session: id }, worker());
 }

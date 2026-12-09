@@ -1,7 +1,8 @@
-// The round prompt (`renderPrompt`): the exact text the worker receives, and `renderNotice`, the notice a held round sends the conductor. Golden texts per section.
+// The round prompt (`renderPrompt`): the exact text the worker receives, and `renderNotice`, the notice a held round sends the conductor; the same pair
+// for an update (`renderUpdate`, `renderUpdateNotice`). Golden texts per section.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPrompt, renderNotice, gateOf, regionPlace, CLIP } from '../src/prompt.js';
+import { renderPrompt, renderNotice, renderUpdate, renderUpdateNotice, threadSection, gateOf, regionPlace, CLIP } from '../src/prompt.js';
 
 const S = { id: 's-0123456789', project: 'app', worktree: 'pair', worker: 'w1' };
 const at = (file, startLine, endLine) => ({ file, startLine, endLine });
@@ -146,4 +147,50 @@ test('gateOf: null when nothing holds; else the spec change, the note and the th
   assert.equal(gateOf({ spec: null, threads: [] }, null), null);
   assert.deepEqual(gateOf({ spec: null, threads: [] }, { id: 't1', body: 'n' }), { spec: null, note: { id: 't1', body: 'n' }, threads: [] });
   assert.deepEqual(gateOf(holds, null), { spec: holds.spec, note: null, threads: holds.threads });
+});
+
+const rows = [
+  { id: 't7', place: 'a.js#L12', outdated: false, status: 'open', line: 'rename this' },
+  { id: 't8', place: 'on the session', outdated: false, status: 'resolved', line: 'and that' },
+];
+
+test('threadSection is the round prompt\'s thread block: the round prompt is byte-identical with it', () => {
+  // Invariant 6: an update lists threads exactly as a round does.
+  const text = renderPrompt({ ...base, threads: rows });
+  assert.ok(text.includes(['Answer each with reply:', '- [t7] a.js#L12: rename this', '- [t8] on the session (resolved): and that'].join('\n')));
+  assert.ok(text.includes(threadSection(rows).join('\n')));
+  assert.deepEqual(threadSection([]), []);
+});
+
+test('the update prompt while drafting: header, get_round pointer, threads, then fold into the round or touch nothing after ready_round', () => {
+  assert.equal(renderUpdate({ session: S, round: 2, threads: rows, spec: null, finishing: false }), [
+    'Code Together s-0123456789 · the user commented while you work on round 2 · app/pair',
+    'code-together__get_round {session: "s-0123456789", round: 2} has the threads in full.',
+    'Answer each with reply:',
+    '- [t7] a.js#L12: rename this',
+    '- [t8] on the session (resolved): and that',
+    'Fold what they ask into round 2 while you are still drafting it; once you have called ready_round, touch no file: it rides the user\'s next submission.',
+  ].join('\n'));
+});
+
+test('the update prompt while finishing, with a spec change: the spec line, then answer only', () => {
+  assert.equal(renderUpdate({ session: S, round: 3, threads: rows.slice(0, 1), spec: { from: 2, to: 4 }, finishing: true }).split('\n').slice(2).join('\n'), [
+    'Answer each with reply:',
+    '- [t7] a.js#L12: rename this',
+    'Spec: changed v2 → v4 (agreed with the user); get_round shows the diff.',
+    'Finish: draft nothing more; answer only.',
+  ].join('\n'));
+});
+
+test('the update notice: what waits on the conductor and release_round; finishing adds before you land the session', () => {
+  // Invariant: the conductor learns from one message which comments wait on it and which tool sends them.
+  const gate = gateOf({ spec: null, threads: [{ id: 't8', place: 'on the session', line: 'x'.repeat(CLIP + 5) }] }, null);
+  assert.equal(renderUpdateNotice({ session: S, round: 2, gate, finishing: false }), [
+    'Code Together s-0123456789 · round 2 comments held for you · app/pair · worker w1',
+    'The user commented while the worker works; it reaches the worker once you release it. It waits on:',
+    `- [t8] on the session: ${'x'.repeat(CLIP - 1)}…`,
+    'Settle these with the user, then code-together__release_round {session: "s-0123456789"}.',
+  ].join('\n'));
+  assert.ok(renderUpdateNotice({ session: S, round: 2, gate, finishing: true })
+    .endsWith('Settle these with the user, then code-together__release_round {session: "s-0123456789"}, before you land the session.'));
 });

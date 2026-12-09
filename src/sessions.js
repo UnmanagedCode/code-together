@@ -7,6 +7,8 @@ import { checkSpec, currentSpec } from './spec.js';
 import { currentRound, newRound } from './rounds.js';
 import { sessionLink } from './links.js';
 import { threadCounts } from './threads.js';
+import { lastRoundSubmission } from './core/submissions.js';
+import { heldUpdates } from './updates.js';
 
 export const OUTCOMES = ['landed', 'abandoned'];
 /** Longest session title, in characters; a longer one is clipped. */
@@ -15,10 +17,10 @@ export const MAX_TITLE_CHARS = 120;
 const now = () => new Date().toISOString();
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
 
-/** Whose move it is: the worker drafts, the human reviews, a submission is on its way, the conductor holds a submitted round, or the session is over. */
+/** Whose move it is: the worker drafts, the human reviews, a round submission is on its way, the conductor holds a submitted round, or the session is over. Updates never change it. */
 export function turnOf(session) {
   if (session.status !== 'active') return 'done';
-  const last = session.submissions[session.submissions.length - 1];
+  const last = lastRoundSubmission(session);
   if (last && (last.status === 'pending' || last.status === 'failed')) return 'sending';
   if (last?.status === 'held') return 'conductor';
   return currentRound(session).state === 'review' ? 'human' : 'worker';
@@ -27,7 +29,7 @@ export function turnOf(session) {
 /** SessionSummary: identity, state and the session's link; reads only the stored session. */
 export function summaryOf(session) {
   const round = currentRound(session);
-  const last = session.submissions[session.submissions.length - 1];
+  const last = lastRoundSubmission(session);
   return {
     id: session.id, title: session.title, project: session.project, worktree: session.worktree, branch: session.branch, baseBranch: session.baseBranch,
     worker: session.worker, conductor: session.conductor, status: session.status, outcome: session.outcome,
@@ -86,12 +88,16 @@ export const listSessions = ({ status = 'open' } = {}) => attempt(async () => {
   return { ok: true, sessions: rows.map(summaryOf) };
 });
 
-/** Closes a session with its outcome. Conductor only; a closed session refuses SESSION_CLOSED. */
+/**
+ * Closes a session with its outcome. Conductor only; a closed session refuses SESSION_CLOSED; `landed` refuses
+ * UPDATE_HELD while comments are held for the conductor (`heldUpdates`).
+ */
 export const closeSession = (id, { outcome } = {}, caller) => attempt(async () => {
   const actor = needConductor(caller);
   if (!OUTCOMES.includes(outcome)) throw invalid(`outcome must be one of ${OUTCOMES.join(', ')}`);
   return store.mutate(id, (session) => {
     if (session.status === 'closed') return refuse('SESSION_CLOSED', `session ${id} is already closed`);
+    if (outcome === 'landed' && heldUpdates(session).length) return refuse('UPDATE_HELD', `session ${id} has comments held for you: release_round them, then close`);
     session.status = 'closed';
     session.outcome = outcome;
     session.closedAt = now();

@@ -15,6 +15,7 @@ import { RoundPane } from '@/features/round/RoundPane';
 import { HistoryPane } from '@/features/history/HistoryPane';
 import { SubmitControls } from '@/features/submit/SubmitControls';
 import { ThreadsPane } from '@/features/threads/ThreadsPane';
+import { UpdatesBanner } from '@/features/threads/UpdatesBanner';
 import { ThreadsProvider } from '@/state/threads';
 import { SpecPanel, type SpecDraft } from './SpecPanel';
 import { ViewPane } from './ViewPane';
@@ -55,6 +56,7 @@ function Header({ detail, onRecorded }: { detail: SessionDetail; onRecorded: () 
       </div>
       <Badge variant={chip.variant} className="mt-1 max-md:hidden">{roundChip}</Badge>
       <SubmitControls detail={detail} onRecorded={onRecorded} />
+      <UpdatesBanner detail={detail} onRecorded={onRecorded} />
     </header>
   );
 }
@@ -68,7 +70,7 @@ function ViewError({ error }: { error: NonNullable<SessionDetail['viewError']> }
   );
 }
 
-/** A session: header (with Submit round and Finish session), the spec (pinned panel or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
+/** A session: header (with Submit round and Finish session, and the banners of comments written while the worker works), the spec (pinned panel or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
 export function SessionView({ id }: { id: string }) {
   const route = useRoute();
   const desktop = useMediaQuery(DESKTOP_QUERY);

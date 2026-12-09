@@ -8,6 +8,8 @@ import type { Selection } from '@/core/lib/selection';
 import { Composer } from '@/core/threads/Composer';
 import { ThreadCard } from '@/core/threads/ThreadCard';
 import { useRoute } from '@/lib/route';
+import { useThreads } from '@/state/threads';
+import { commentHint } from './route';
 import type { LinesThread, Thread, ThreadAnchorInput } from '@/lib/types';
 
 const byId = (a: Thread, b: Thread) => a.id.localeCompare(b.id, undefined, { numeric: true });
@@ -22,6 +24,7 @@ export function useLineThreads({ rows, threads, enabled, resetKey, anchorFor, wh
   rows: Row[]; threads: Thread[]; enabled: boolean; resetKey: string; anchorFor: (s: Selection) => ThreadAnchorInput; what: string;
 }) {
   const route = useRoute();
+  const { session } = useThreads();
   const sel = useLineSelection(rows, enabled, resetKey);
   const placed = useMemo(() => threads.filter(onLines), [threads]);
   const marks = useMemo(() => rangeMarks(placed, route.thread), [placed, route.thread]);
@@ -48,7 +51,7 @@ export function useLineThreads({ rows, threads, enabled, resetKey, anchorFor, wh
         )}
         {ends && (
           <div className="sticky left-0 min-w-0 px-3 py-2 font-sans text-sm">
-            {sel.composing ? <Composer anchor={anchorFor(s)} label={label(s)} onClose={sel.clear} /> : (
+            {sel.composing ? <Composer anchor={anchorFor(s)} label={label(s)} onClose={sel.clear} hint={commentHint(session, anchorFor(s).kind)} /> : (
               <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-1.5">
                 <span className="min-w-0 truncate">{label(s)}</span>
                 <Button size="sm" onClick={sel.openComposer}>Comment</Button>

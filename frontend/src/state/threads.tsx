@@ -2,11 +2,13 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { errorText } from '@/core/lib/refusals';
 import * as ep from '@/lib/endpoints';
-import type { SessionSummary, Thread, ThreadAnchorInput } from '@/lib/types';
+import type { SessionSummary, Submission, Thread, ThreadAnchorInput } from '@/lib/types';
+import { useUpdateDelivery } from './updates';
 
 /**
  * The open session's threads and the human's thread writes, for every component that shows a thread. A write that
- * succeeds reloads the session (its SSE event would too) and answers true; a refusal is a toast and answers false.
+ * succeeds reloads the session (its SSE event would too) and answers true; a refusal is a toast and answers false. A
+ * comment that composed an update (written while the worker works) is handed to its delivery (`useUpdateDelivery`).
  */
 export interface ThreadsCtx {
   session: SessionSummary;
@@ -21,6 +23,7 @@ export interface ThreadsCtx {
 const Ctx = createContext<ThreadsCtx | null>(null);
 
 export function ThreadsProvider({ session, threads, onChanged, children }: { session: SessionSummary; threads: Thread[]; onChanged: () => void; children: ReactNode }) {
+  const delivery = useUpdateDelivery(session.id, onChanged);
   const value = useMemo<ThreadsCtx>(() => {
     const write = async (fn: () => Promise<unknown>) => {
       try {
@@ -32,13 +35,18 @@ export function ThreadsProvider({ session, threads, onChanged, children }: { ses
         return false;
       }
     };
+    // The delivery runs on: the comment box is done once the message is stored.
+    const comment = (fn: () => Promise<{ update: Submission | null }>) => write(async () => {
+      const { update } = await fn();
+      if (update) void delivery.deliver(update);
+    });
     return {
       session, threads, writable: session.status !== 'closed',
-      create: (anchor, body) => write(() => ep.createThread(session.id, { anchor, body })),
-      reply: (tid, body) => write(() => ep.postMessage(session.id, tid, body)),
+      create: (anchor, body) => comment(() => ep.createThread(session.id, { anchor, body })),
+      reply: (tid, body) => comment(() => ep.postMessage(session.id, tid, body)),
       setStatus: (tid, status) => write(() => ep.patchThread(session.id, tid, status)),
     };
-  }, [session, threads, onChanged]);
+  }, [session, threads, onChanged, delivery]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

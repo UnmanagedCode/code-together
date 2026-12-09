@@ -45,8 +45,8 @@ export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; 
   const moved = sub.state.phase === 'recap' ? sub.state.moved : undefined;
   useEffect(() => {
     if (!moved) return;
-    sentFinish.current = moved.choice.finish;
-    if (moved.choice.finish && !finish) navigate({ finish: '1' });
+    sentFinish.current = !!moved.choice?.finish;
+    if (moved.choice?.finish && !finish) navigate({ finish: '1' });
   }, [moved]); // eslint-disable-line react-hooks/exhaustive-deps
   // Once the recap is done with (sent, or handed to the fallback), the route forgets `finish`; Cancel forgets it in `close`.
   useEffect(() => {

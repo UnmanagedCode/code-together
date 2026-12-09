@@ -95,7 +95,7 @@ test('STEPS bring a session stored before threads to the current shape, once, ke
 test('STEPS give a submission stored before the gate its gate, worker prompt and held time, once, keeping any it has', async () => {
   // Invariant: an older submission gains `gate: null`, `prompt` (its text) and `heldAt: null`; a current one is not written.
   const old = { id: 's1', round: 1, recipient: 'c1', text: 'relay text', status: 'delivered', code: null };
-  const current = { ...old, gate: { spec: null, note: null, threads: [] }, prompt: 'worker text', heldAt: 'x' };
+  const current = { ...old, gate: { spec: null, note: null, threads: [] }, prompt: 'worker text', heldAt: 'x', kind: 'round' };
   const base = { rounds: [{ n: 1, record: null }], proposals: [], nextProposal: 1, threads: [], nextThread: 1, nextSubmission: 2 };
   seed('s-000000000a', { ...base, submissions: [old] });
   seed('s-000000000b', { ...base, submissions: [current] });
@@ -104,6 +104,19 @@ test('STEPS give a submission stored before the gate its gate, worker prompt and
   assert.deepEqual([a.submissions[0].gate, a.submissions[0].prompt, a.submissions[0].heldAt, a.rev], [null, 'relay text', null, 4]);
   const b = store.read('s-000000000b');
   assert.deepEqual([b.submissions[0], b.rev], [current, 3]);
+  await migrateStore(STEPS);
+  assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
+});
+
+test('STEPS give a submission stored before updates its kind `round`, once, keeping an update\'s kind', async () => {
+  // Invariant: application code reads `kind` on every submission; every one stored before updates is a round's.
+  const old = { id: 's1', round: 1, recipient: 'w1', text: 't', status: 'delivered', code: null, gate: null, prompt: 't', heldAt: null };
+  const update = { ...old, id: 's2', kind: 'update' };
+  const base = { rounds: [{ n: 1, record: null }], proposals: [], nextProposal: 1, threads: [], nextThread: 1, nextSubmission: 3 };
+  seed('s-000000000a', { ...base, submissions: [old, update] });
+  await migrateStore(STEPS);
+  const a = store.read('s-000000000a');
+  assert.deepEqual([a.submissions.map((x) => x.kind), a.rev], [['round', 'update'], 4]);
   await migrateStore(STEPS);
   assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
 });

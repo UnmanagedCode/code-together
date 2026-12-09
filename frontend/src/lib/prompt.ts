@@ -1,6 +1,8 @@
 // The backend's own renderPrompt (pure, no Node imports): the dialog's prompt preview is rendered from the preview's
 // `prompt` input exactly as compose will render it, so typing a note or message never asks the backend again.
 import { gateOf, renderPrompt } from '../../../src/prompt.js';
+
+export { HOLDING_ANCHORS } from '../../../src/prompt.js';
 import type { Choice, Gate, Recap } from './types';
 
 /** The prompt compose would send for `recap` with this choice and note, trimmed as compose trims them. */

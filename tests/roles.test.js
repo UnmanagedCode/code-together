@@ -2,6 +2,9 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, conductor, worker, SPEC } from './_world.js';
 import { handle } from '../src/mcpTools.js';
+import { openPair, reviewRound, world40, deliverRound } from './_pair.js';
+import { startThread } from '../src/threads.js';
+import { recordResult } from '../src/submit.js';
 import { MAX_SPEC_CHARS } from '../src/spec.js';
 import * as store from '../src/core/store.js';
 import fs from 'node:fs';
@@ -146,4 +149,31 @@ test('mark_staged and mark_committed are the session worker\'s alone', async () 
   assert.equal((await call('mark_committed', { session: id, sha: 'abcdef0' }, worker())).code, 'NOTHING_STAGED');
   const manifest = (await import('../conductor.plugin.json', { with: { type: 'json' } })).default;
   for (const n of ['mark_staged', 'mark_committed']) assert.equal(manifest.mcp.tools.find((t) => t.name === n).audience, 'worker', n);
+});
+
+test('close_session landed refuses UPDATE_HELD while comments are held, its reason naming release_round; abandoned closes regardless', async () => {
+  // Invariant 5: nothing held at landing; the refusal's reason is the conductor's only channel for the remedy.
+  const finishing = async () => {
+    w?.cleanup();
+    w = await world();
+    world40(w);
+    const id = await openPair();
+    await reviewRound(w, id);
+    await deliverRound(id, { mode: 'continue', message: null, finish: true });
+    assert.equal(store.read(id).status, 'finishing');
+    const { update } = await startThread(id, { anchor: { kind: 'spec', version: 1, startLine: 1 }, body: 'one more thing' });
+    assert.match(update.text, /release_round \{session: "s-\S+"\}, before you land the session\.$/);
+    assert.equal((await recordResult(id, update.id, { ok: true })).submission.status, 'held');
+    return id;
+  };
+  let id = await finishing();
+  const refused = await call('close_session', { session: id, outcome: 'landed' }, conductor());
+  assert.equal(refused.code, 'UPDATE_HELD');
+  assert.match(refused.error, /release_round/);
+  assert.equal(store.read(id).status, 'finishing');
+  assert.ok((await call('release_round', { session: id }, conductor())).structured);
+  assert.match(w.cc.state.sends[0].text, /^Finish: draft nothing more; answer only\.$/m);
+  assert.equal((await call('close_session', { session: id, outcome: 'landed' }, conductor())).structured.session.outcome, 'landed');
+  id = await finishing();
+  assert.equal((await call('close_session', { session: id, outcome: 'abandoned' }, conductor())).structured.session.outcome, 'abandoned');
 });
