@@ -5,6 +5,7 @@ export function turnLabel(s: SessionSummary): { text: string; variant: 'info' | 
   if (s.status === 'closed') return { text: s.outcome === 'landed' ? 'Closed · landed' : 'Closed · abandoned', variant: 'outline' };
   if (s.status === 'finishing') return { text: 'Finishing', variant: 'warning' };
   if (s.turn === 'human') return { text: 'Your turn', variant: 'info' };
+  if (s.turn === 'conductor') return { text: 'Waiting for the conductor', variant: 'warning' };
   if (s.turn === 'sending') return { text: 'Sending', variant: 'warning' };
   return { text: 'Worker drafting', variant: 'secondary' };
 }

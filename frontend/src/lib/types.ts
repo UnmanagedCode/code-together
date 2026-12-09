@@ -2,7 +2,7 @@ import type { DiffFile, FileEntry, Hunk } from '@/core/lib/types';
 
 /** One of a session's live views: Round (index → working tree), Staged (HEAD → index), Whole worktree (merge base → working tree). */
 export type ViewName = 'round' | 'staged' | 'whole';
-export type Turn = 'worker' | 'human' | 'sending' | 'done';
+export type Turn = 'worker' | 'human' | 'sending' | 'conductor' | 'done';
 
 export type Author = { kind: 'human' } | { kind: 'session'; sessionId: string; role: 'conductor' | 'worker' };
 
@@ -53,10 +53,20 @@ export interface Proposal {
 /** What the user chose for a submitted round: keep the staged set or commit it (`message` null: the worker writes it), and whether it is the last. */
 export interface Choice { mode: 'continue' | 'commit'; message: string | null; finish: boolean }
 
-/** A composed round prompt to the conductor and how its delivery went. */
+/** What holds a submission for the conductor (the backend's `gateOf`): the user's spec change, the note, and the threads with a new comment. */
+export interface Gate {
+  spec: { from: number; to: number } | null;
+  note: { id: string; body: string } | null;
+  threads: { id: string; place: string; line: string }[];
+}
+/** What a recap says would hold a submission, before the note is typed. */
+export interface Holds { spec: { from: number; to: number } | null; threads: Gate['threads'] }
+
+/** A composed round and how its delivery went: `text` is what the page sends `recipient` (the worker, or the conductor when `gate` holds the round), `prompt` what the worker receives. */
 export interface Submission {
-  id: string; round: number; recipient: string; text: string; status: 'pending' | 'delivered' | 'failed' | 'superseded'; code: string | null;
+  id: string; round: number; recipient: string; text: string; status: 'pending' | 'held' | 'delivered' | 'failed' | 'superseded'; code: string | null;
   composedAt: string; deliveredAt: string | null;
+  gate: Gate | null; prompt: string; heldAt: string | null;
   /** What it was composed with: a re-compose starts from it. */
   choice: Choice;
 }
@@ -80,6 +90,8 @@ export interface Recap {
   /** Threads whose newest message is the user's: the worker answers them. */
   threads: number;
   spec: { from: number; to: number } | null;
+  /** What would hold the submission for the conductor (see `gateOf`). */
+  holds: Holds;
   /** Files in Staged. */
   staged: number;
   /** Something is approved or staged: Commit is possible (and finishing must commit). */

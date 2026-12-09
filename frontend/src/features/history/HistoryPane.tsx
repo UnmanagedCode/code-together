@@ -80,7 +80,7 @@ function RoundRecord({ detail, data }: { detail: SessionDetail; data: RoundHisto
       {data.submission && (
         <details className="text-sm">
           <summary className="cursor-pointer font-semibold">The prompt sent</summary>
-          <pre aria-label={`Prompt of round ${data.round.n}`} className="mt-1 max-h-80 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap">{data.submission.text}</pre>
+          <pre aria-label={`Prompt of round ${data.round.n}`} className="mt-1 max-h-80 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap">{data.submission.prompt}</pre>
         </details>
       )}
     </div>

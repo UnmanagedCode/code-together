@@ -11,8 +11,8 @@ import { errorText } from '@/core/lib/refusals';
 import { clearDraft, useDraft } from '@/core/state/drafts';
 import type { useSubmission } from '@/core/state/submit';
 import type { SubmitInput } from '@/lib/endpoints';
-import { promptText } from '@/lib/prompt';
-import type { Blocker, Choice, Recap } from '@/lib/types';
+import { heldFor, holdReasons, promptText } from '@/lib/prompt';
+import type { Blocker, Choice, Gate, Recap } from '@/lib/types';
 import { useRecap } from '@/state/recap';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -42,9 +42,16 @@ function blockerText(b: Blocker): { title: string; body: string } {
   return { title: 'Finishing must commit', body: 'Finishing lands the worktree: choose Commit.' };
 }
 
+/** What happens to the round once sent: straight to the worker, or held for the conductor (and, finishing, landed by it). */
+function describe(gate: Gate | null, finish: boolean): string {
+  if (!gate) return finish ? 'It goes straight to the worker; when the worker is done, the conductor lands the worktree.' : 'It goes straight to the worker.';
+  const held = `It waits for the conductor (${holdReasons(gate).join(' · ')}), who settles it with you, then sends it to the worker.`;
+  return finish ? `${held} Then the conductor lands the worktree.` : held;
+}
+
 /**
  * The dialog behind Submit round and (`finish`) Finish session: the recap, Continue vs Commit (with an optional commit
- * message), a note to the worker, what blocks the submission, and the prompt preview. In finish mode Commit is forced
+ * message), a note, what blocks the submission, and the prompt preview. In finish mode Commit is forced
  * while anything is approved or staged. `changeKey` (`recapKey`) moves when the session detail changed what the recap
  * shows, so it stays live. Opened by a refused re-send (`moved`), it says so and starts from that submission's choice.
  */
@@ -79,6 +86,7 @@ export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose
   useEffect(() => { if (!open) { setPreviewOpen(false); setRefusal(undefined); } }, [open]);
 
   const blockers = recap?.blockers ?? [];
+  const gate = recap ? heldFor(recap, note) : null;
   const send = async () => {
     setRefusal(undefined);
     const e = await sub.send(input);
@@ -94,7 +102,7 @@ export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose
         {/* Clear of the close button in the corner. */}
         <DialogHeader>
           <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
-          <DialogDescription>{finish ? 'The worker finishes this round, then the conductor lands the worktree.' : 'The conductor relays this round to the worker.'}</DialogDescription>
+          <DialogDescription>{describe(gate, finish)}</DialogDescription>
         </DialogHeader>
         {moved && (
           <Alert variant="info"><AlertDescription>Round {moved.round} changed after its prompt was composed, so it wasn’t sent again. Check the recap, then send it afresh.</AlertDescription></Alert>
@@ -140,15 +148,16 @@ export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose
           </section>
         )}
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="submit-note">Note to the worker (optional)</Label>
+          <Label htmlFor="submit-note">Note (optional)</Label>
           <Textarea id="submit-note" rows={3} className="max-h-40 overflow-y-auto" value={note} onChange={(e) => setNote(e.target.value)} aria-describedby="submit-note-hint" />
-          <p id="submit-note-hint" className="text-xs text-muted-foreground">Kept in the session as a thread the worker answers.</p>
+          <p id="submit-note-hint" className="text-xs text-muted-foreground">Kept in the session as a thread. A note goes to the conductor first.</p>
         </div>
         <div className="flex flex-col gap-1.5">
           <button type="button" aria-expanded={previewOpen} aria-controls="submit-preview" onClick={() => setPreviewOpen((v) => !v)} className="flex w-fit items-start gap-1 text-left text-sm font-medium">
             {previewOpen ? <ChevronDownIcon className="mt-0.5 size-4 shrink-0" /> : <ChevronRightIcon className="mt-0.5 size-4 shrink-0" />}
             Prompt preview
           </button>
+          {gate && <p className="text-xs text-muted-foreground">The worker gets this once the conductor releases it, with the spec and threads as they are then.</p>}
           {previewOpen && (
             <div id="submit-preview">
               {recap ? <pre aria-label="Prompt preview" className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap">{promptText(recap, input.choice, note)}</pre> : <Skeleton className="h-24" />}
