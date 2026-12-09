@@ -120,6 +120,8 @@ export const LONG = {
   worktree: 'pairontheportvalidationandargumentparsingrefactorbranchoftheenterprisepaymentsplatform',
   title: 'T'.repeat(120),
   subject: 'S'.repeat(160),
+  // Folders in the Whole worktree's deep, uncompactable file tree.
+  treeDepth: 17,
 };
 const LONG_SPEC = `# ${LONG.title}\n\nA token that never breaks: ${'x'.repeat(220)}\n`;
 
@@ -135,7 +137,9 @@ async function longWorld(w, mcp) {
   const wt = bindRepo(real, () => {});
   // A data file over the per-file read cap (MAX_FILE_BYTES): attributed as a whole, so the user's edit there is not shown by line.
   const big = (edits) => Array.from({ length: 100_000 }, (_, i) => edits[i + 1] ?? `row ${String(i + 1).padStart(6, '0')}`).join('\n') + '\n';
-  wt.commit({ [`src/${'deeply/nested/'.repeat(6)}port.js`]: PORT_V2, 'data/big.txt': big({}) }, LONG.subject);
+  // A folder tree with a file at every level (d0/s.js … d0/…/d16/s.js): nothing compacts, so the file tree renders it at full depth.
+  const deepTree = Object.fromEntries(Array.from({ length: LONG.treeDepth }, (_, i) => [`${Array.from({ length: i + 1 }, (_, j) => `d${j}`).join('/')}/s.js`, `level ${i}\n`]));
+  wt.commit({ [`src/${'deeply/nested/'.repeat(6)}port.js`]: PORT_V2, 'data/big.txt': big({}), ...deepTree }, LONG.subject);
   wt.write('a.js', 'changed\n');
   wt.write('data/big.txt', big({ 10: 'row ten, corrected' }));
   w.session('w-long', { project: LONG.project, worktree: LONG.worktree });

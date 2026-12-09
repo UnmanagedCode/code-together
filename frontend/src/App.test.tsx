@@ -42,15 +42,15 @@ const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
   ...over,
 });
 
-/** The backend of one session: its detail, per-view file diffs (text `<view>:<path>`) and one commit's listing. */
-function sessionWorld(d = detail()) {
+/** The backend of one session: its detail, per-view file diffs (text `<view>:<path>`) and one commit's listing (`commitFiles`). */
+function sessionWorld(d = detail(), commitFiles = ['c.js']) {
   installFakeEventSource();
   return stubFetch([
     [/^GET api\/sessions\?status=open$/, { ok: true, sessions: [d.session] }],
     [/^GET api\/sessions\/s-0123456789$/, d],
     [/^GET api\/sessions\/s-0123456789\/diff\?/, (u: URL) => {
       const view = u.searchParams.get('view')!; const p = u.searchParams.get('path'); const commit = u.searchParams.get('commit');
-      if (!p) return { ok: true, view, commit: { sha: SHA, subject: 'first step' }, readOnly: true, files: [{ ...fileDiff('c.js', 'x'), lineCount: null }] };
+      if (!p) return { ok: true, view, commit: { sha: SHA, subject: 'first step' }, readOnly: true, files: commitFiles.map((f) => ({ ...fileDiff(f, 'x'), lineCount: null })) };
       return { ok: true, view, commit: null, readOnly: !!commit, files: [fileDiff(p, `${commit ? 'commit' : view}:${p}`)] };
     }],
   ]);
@@ -88,7 +88,7 @@ test('a session shows its spec and Round\'s changes; the tabs switch the view an
   const user = userEvent.setup();
   await user.click(screen.getByRole('tab', { name: /Staged/ }));
   expect(parseRoute(location.search)).toEqual({ session: 's-0123456789', view: 'staged' });
-  expect(within(screen.getByRole('list', { name: 'Staged files' })).getAllByRole('button').map((b) => b.textContent)).toEqual([expect.stringContaining('b.js')]);
+  expect(within(screen.getByRole('tree', { name: 'Staged files' })).getAllByRole('treeitem').map((b) => b.textContent)).toEqual([expect.stringContaining('b.js')]);
   expect(await code('staged:b.js')).toBeTruthy();
   expect(api.calls.some((c) => c.url.searchParams.get('view') === 'staged' && c.url.searchParams.get('path') === 'b.js')).toBe(true);
 });
@@ -105,6 +105,78 @@ test('Whole worktree drills into a commit read-only and back to all changes', as
   expect(screen.getByText(/read-only/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: /All changes/ }));
   expect(await code('whole:a.js')).toBeTruthy();
+});
+
+test('a collapsed folder stays collapsed across a refetch, an opened file and tab switches, the default file\'s folder included; each file view keeps its own', async () => {
+  // Invariant: collapse is session-page state per file view; only a file named in the route opens folders, never the wide default.
+  const d = detail();
+  d.views!.whole.files = [entry('README.md'), entry('src/x.js'), entry('test/y.js')];
+  d.views!.staged.files = [entry('lib/s.js')];
+  const api = sessionWorld(d);
+  history.replaceState(null, '', '?session=s-0123456789&view=whole');
+  render(<App />);
+  const user = userEvent.setup();
+  const tree = (name: string) => screen.getByRole('tree', { name });
+  const expanded = (name: string, label: string) => within(tree(name)).getByRole('treeitem', { name: label }).getAttribute('aria-expanded');
+  // `src` holds the wide default, src/x.js: every return to the tab below opens that file again with no `file=`.
+  await code('whole:src/x.js');
+  await user.click(within(tree('Whole worktree files')).getByRole('treeitem', { name: 'src' }));
+  expect(expanded('Whole worktree files', 'src')).toBe('false');
+  const before = api.count('GET api/sessions/s-0123456789');
+  act(() => FakeEventSource.last!.emit({ id: 's-0123456789', rev: 2 }));
+  await waitFor(() => expect(api.count('GET api/sessions/s-0123456789')).toBe(before + 1));
+  expect(expanded('Whole worktree files', 'src')).toBe('false');
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  await user.click(screen.getByRole('tab', { name: /Whole/ }));
+  expect(await code('whole:src/x.js')).toBeTruthy();
+  expect(expanded('Whole worktree files', 'src')).toBe('false');
+  await user.click(screen.getByRole('tab', { name: /Staged/ }));
+  expect(await code('staged:lib/s.js')).toBeTruthy();
+  expect(expanded('Staged files', 'lib')).toBe('true');
+  await user.click(within(tree('Staged files')).getByRole('treeitem', { name: 'lib' }));
+  await user.click(screen.getByRole('tab', { name: /Whole/ }));
+  expect(await code('whole:src/x.js')).toBeTruthy();
+  expect(expanded('Whole worktree files', 'src')).toBe('false');
+  expect(within(tree('Whole worktree files')).queryByRole('treeitem', { name: /x\.js/ })).toBeNull();
+  await user.click(within(tree('Whole worktree files')).getByRole('treeitem', { name: /README\.md/ }));
+  expect(await code('whole:README.md')).toBeTruthy();
+  expect(expanded('Whole worktree files', 'src')).toBe('false');
+  await user.click(screen.getByRole('tab', { name: /Staged/ }));
+  expect(await code('staged:lib/s.js')).toBeTruthy();
+  expect(expanded('Staged files', 'lib')).toBe('false');
+});
+
+test('the commit drill-down shares Whole worktree\'s collapsed folders both ways', async () => {
+  // Invariant: a commit's file tree reads and writes Whole worktree's collapse set.
+  const d = detail();
+  d.views!.whole.files = [entry('README.md'), entry('src/x.js')];
+  sessionWorld(d, ['src/c.js']);
+  history.replaceState(null, '', '?session=s-0123456789&view=whole');
+  render(<App />);
+  const user = userEvent.setup();
+  const src = () => within(screen.getByRole('tree', { name: 'Whole worktree files' })).getByRole('treeitem', { name: 'src' });
+  await code('whole:src/x.js');
+  await user.click(src());
+  await user.click(screen.getByRole('button', { name: /first step/ }));
+  expect(await code('commit:src/c.js')).toBeTruthy();
+  expect(src().getAttribute('aria-expanded')).toBe('false');
+  await user.click(src());
+  expect(src().getAttribute('aria-expanded')).toBe('true');
+  await user.click(screen.getByRole('button', { name: /All changes/ }));
+  expect(await code('whole:src/x.js')).toBeTruthy();
+  expect(src().getAttribute('aria-expanded')).toBe('true');
+  expect(within(screen.getByRole('tree', { name: 'Whole worktree files' })).getByRole('treeitem', { name: /x\.js/ })).toBeTruthy();
+});
+
+test('on a wide screen with no file chosen, the tree\'s first file opens', async () => {
+  // Invariant: the default open file is the top file row of the tree (folders first), not the listing's first entry.
+  const d = detail();
+  d.views!.whole.files = [entry('README.md'), entry('src/x.js')];
+  sessionWorld(d);
+  history.replaceState(null, '', '?session=s-0123456789&view=whole');
+  render(<App />);
+  expect(await code('whole:src/x.js')).toBeTruthy();
+  expect(within(screen.getByRole('tree', { name: 'Whole worktree files' })).getByRole('treeitem', { name: /x\.js/ }).getAttribute('aria-selected')).toBe('true');
 });
 
 test('Open in editor appears on Whole worktree files, and Open L… on each of their hunks, only with the cc bridge', async () => {

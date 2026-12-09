@@ -18,7 +18,7 @@ import { ThreadsPane } from '@/features/threads/ThreadsPane';
 import { UpdatesBanner } from '@/features/threads/UpdatesBanner';
 import { ThreadsProvider } from '@/state/threads';
 import { SpecPanel, type SpecDraft, type SpecView } from './SpecPanel';
-import { ViewPane } from './ViewPane';
+import { ViewPane, type FileView } from './ViewPane';
 
 type Tab = ViewName | 'threads' | 'history';
 
@@ -86,6 +86,8 @@ export function SessionView({ id }: { id: string }) {
   const wide = specView !== 'rendered' || specDraft !== null;
   const [sideBySide, setSideBySide] = useState(false);
   useEffect(() => { if (!wide) setSideBySide(false); }, [wide]);
+  // Each file view's collapsed folders are page state: they outlive refetches, an open file, a commit drill-down and tab switches.
+  const [collapsed, setCollapsed] = useState<Record<FileView, ReadonlySet<string>>>(() => ({ staged: new Set(), whole: new Set() }));
   const detail = res.data;
   if (!detail) return res.error ? <ErrorState error={res.error} onRetry={() => res.reload()} /> : <Loading label="Loading session" />;
 
@@ -112,7 +114,7 @@ export function SessionView({ id }: { id: string }) {
     : view === 'history' ? <HistoryPane detail={detail} route={route} />
     : detail.viewError ? <ViewError error={detail.viewError} />
       : view === 'round' ? <RoundPane detail={detail} onChanged={reload} />
-        : <ViewPane detail={detail} view={view} route={route} />;
+        : <ViewPane detail={detail} view={view} route={route} collapsed={collapsed[view]} onCollapsedChange={(next) => setCollapsed((c) => ({ ...c, [view]: next }))} />;
   // Round counts its proposals, Threads its open threads, History its submitted rounds, the other tabs their files.
   const count = (v: Tab) => (v === 'round' ? detail.proposals.length : v === 'threads' ? detail.session.counts.threads.open
     : v === 'history' ? detail.rounds.filter((r) => r.state === 'submitted').length : detail.views?.[v].files.length);
