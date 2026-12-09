@@ -14,7 +14,15 @@
     "icon": "message-square-code"
   },
   "claudePlugin": ".",
-  "conventions": [],
+  "conventions": [
+    {
+      "slug": "pair-in-code-together",
+      "name": "Pair in code-together (opt-in)",
+      "description": "Only when the user asks to pair on a small change: shape a spec in chat, start a code-together session in a fresh worktree, relay each submitted round to its worker, and land it when the user finishes.",
+      "scope": "conductor",
+      "file": "conventions/conductor-together.md"
+    }
+  ],
   "mcp": {
     "endpoint": "/api/mcp",
     "tools": [
@@ -1076,7 +1084,7 @@
       },
       {
         "name": "get_round",
-        "description": "One round (default: the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`); the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`). Each proposal names its threads (`commented`: one of them is open); `threads` are every thread still open and every one written in that round, each with its messages: answer them with reply.",
+        "description": "One round (default: the last submitted one while you draft the next, else the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`), and its `patch`; the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`). A submitted round's flags, regions and user changes are as the user submitted them. Each proposal names its threads (`commented`: one of them is open); `threads` are every thread still open and every one written in that round, each with its messages: answer them with reply.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1088,7 +1096,7 @@
             "round": {
               "type": "integer",
               "minimum": 1,
-              "description": "Round number; default the current round."
+              "description": "Round number; default the last submitted round while the next one is drafting, else the current round."
             }
           },
           "required": [
@@ -1395,6 +1403,13 @@
                       "additionalProperties": false
                     }
                   },
+                  "patch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The proposal's changes as they are in the working tree now, the user's edits included, as a unified diff: `git apply --cached` stages it, `git apply -R` reverts it. Only for the round in review, or the last submitted round while you work it; null otherwise, when the proposal is lost, or when none of it is left unstaged. An entangled proposal's patch may be partial or null: a change it shares with its partners travels in the lowest-id partner's patch. File-level changes (binary, too large, mode or rename only) are not in it: `git add -- <path>` stages one."
+                  },
                   "threads": {
                     "type": "array",
                     "items": {
@@ -1415,6 +1430,7 @@
                   "commented",
                   "hunks",
                   "regions",
+                  "patch",
                   "threads"
                 ],
                 "additionalProperties": false
@@ -2122,6 +2138,127 @@
           },
           "required": [
             "thread"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "mark_staged",
+        "description": "Worker only. After a submitted round, marks the approved proposals of that round you staged (their get_round `patch` applied with `git apply --cached`). Refuses NOT_APPROVED (details.proposals: not approved in the last submitted round) and STILL_UNSTAGED (details.proposals: [{id, hunks}] still in the Round view, index → working tree). A proposal already staged or committed stays so.",
+        "audience": "worker",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "proposals": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "Proposal id (p…)."
+              },
+              "description": "The proposals you staged."
+            }
+          },
+          "required": [
+            "session",
+            "proposals"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "proposals": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "proposed",
+                      "approved",
+                      "rejected",
+                      "staged",
+                      "committed"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "proposals"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "mark_committed",
+        "description": "Worker only. After committing the staged set, marks every staged proposal committed in that commit. `sha`: the commit (full, or at least 7 hex digits) on the session's branch. Refuses NOTHING_STAGED (mark_staged first) and COMMIT_NOT_IN_SESSION.",
+        "audience": "worker",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "sha": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 40,
+              "pattern": "^[0-9a-f]+$",
+              "description": "The commit's sha."
+            }
+          },
+          "required": [
+            "session",
+            "sha"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "object",
+              "properties": {
+                "sha": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sha",
+                "subject"
+              ],
+              "additionalProperties": false
+            },
+            "proposals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The proposals now committed."
+            }
+          },
+          "required": [
+            "commit",
+            "proposals"
           ],
           "additionalProperties": false
         }

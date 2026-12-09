@@ -1,8 +1,11 @@
 import { attempt, refuse, Refusal } from './core/refusals.js';
 import { summaryOf } from './sessions.js';
 import { currentSpec, specView } from './spec.js';
-import { currentRound, liveRound, regionFiles, roundProposals, unproposedHunks } from './rounds.js';
+import * as store from './core/store.js';
+import { submissionView } from './core/submissions.js';
+import { attributeRound, currentRound, lastSubmitted, liveRound, regionFiles, roundProposals, unproposedHunks, workRegionFiles, workRound } from './rounds.js';
 import { proposalState } from './proposals.js';
+import { patchOf } from './patch.js';
 import { fileEntry, viewSession, VIEWS } from './views.js';
 import { proposalThreads, roundThreads, threadView } from './threads.js';
 
@@ -14,10 +17,30 @@ const listed = (files) => ({ files: files.map(fileEntry), hunks: files.reduce((n
 /** Whether proposal `pid` has an open thread on it. */
 const commented = (session, pid) => proposalThreads(session, pid).some((t) => t.status === 'open');
 
-/** A proposal with its state, flags and live attribution (null outside review or without a snapshot). */
+const attributionOf = (a) => a && { live: a.live, regions: a.regions, liveHunks: a.liveHunks, entangledWith: a.entangledWith };
+
+/**
+ * A proposal with its state, flags and attribution: live in review (null outside it or without a snapshot), or a
+ * submitted round's frozen record entry. `outcome`: what the worker reported doing with it.
+ */
 const proposalView = (session, p, live) => ({
   id: p.id, round: p.round, title: p.title, why: p.why, specRef: p.specRef, proposedBy: p.proposedBy, createdAt: p.createdAt,
-  hunks: p.hunks, verdict: p.verdict?.value ?? null, ...proposalState(p, live), commented: commented(session, p.id), attribution: live ?? null,
+  hunks: p.hunks, verdict: p.verdict?.value ?? null, ...proposalState(p, live), commented: commented(session, p.id),
+  outcome: p.outcome && { value: p.outcome.value, sha: p.outcome.sha }, attribution: attributionOf(live) ?? null,
+});
+
+/** A round's tally from its frozen record: verdicts, edited proposals and the user's changes outside them. */
+function tallyOf(record) {
+  const ps = Object.values(record.proposals);
+  return {
+    approved: ps.filter((x) => x.verdict === 'approved').length, rejected: ps.filter((x) => x.verdict === 'rejected').length,
+    noVerdict: ps.filter((x) => !x.verdict).length, edited: ps.filter((x) => x.edited).length, userChanges: record.userChanges.length,
+  };
+}
+
+/** A round as the session detail lists it: its state and times, what was chosen and committed, and (submitted) its tally. */
+const roundSummary = ({ n, state, openedAt, readyAt, submittedAt, specVersion, choice, commit, record }) => ({
+  n, state, openedAt, readyAt, submittedAt, specVersion, choice, commit, tally: record ? tallyOf(record) : null,
 });
 
 /**
@@ -39,42 +62,92 @@ export const getSession = (id) => attempt(() => viewSession(id, async (session, 
     userChanges: live?.userChanges ?? [],
     unproposed: snap && round.state === 'drafting' ? unproposedHunks(session, snap) : [],
     threads: session.threads.map(threadView),
+    rounds: session.rounds.map(roundSummary),
+    submissions: session.submissions.map(submissionView),
   };
 }, { prefetch: regionFiles }));
+
+/**
+ * A submitted round as the History tab shows it, from the store alone (nothing is re-read from git): its proposals as
+ * the record froze them (verdicts, attribution, live hunks, proposed → yours rows) with what the worker did since
+ * (`outcome`), the user's changes, the ids of its threads, the view listings at submission and the delivered prompt.
+ */
+export const roundHistory = (id, n) => attempt(() => {
+  const session = store.read(id);
+  if (!session) return refuse('SESSION_UNKNOWN', `unknown session: ${id}`);
+  const k = Number(n);
+  const round = Number.isInteger(k) ? session.rounds.find((r) => r.n === k && r.record) : null;
+  if (!round) return refuse('ROUND_UNKNOWN', `session ${id} has no submitted round ${n}`);
+  const sub = session.submissions.find((s) => s.round === round.n && s.status === 'delivered');
+  return {
+    ok: true, round: roundSummary(round),
+    proposals: roundProposals(session, round.n).map((p) => proposalView(session, p, round.record.proposals[p.id])),
+    userChanges: round.record.userChanges, threads: round.record.threads,
+    snapshot: { headSha: round.snapshot.headSha, mergeBase: round.snapshot.mergeBase, views: Object.fromEntries(VIEWS.map((v) => [v, round.snapshot.views[v].files])) },
+    submission: sub ? submissionView(sub) : null,
+  };
+});
+
+/**
+ * Each live proposal's hunks to patch: a hunk an entangled group shares goes to its lowest-id member only, so every live
+ * hunk is in one patch and the group's patches apply one after another. A lost proposal gets none.
+ */
+function patchHunks(live) {
+  const taken = new Set();
+  const out = new Map();
+  const ids = Object.keys(live.proposals).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  for (const pid of ids) {
+    const att = live.proposals[pid];
+    if (att.live === 'lost') continue;
+    out.set(pid, att.liveHunks.filter((h) => !taken.has(h.id)));
+    for (const h of att.liveHunks) taken.add(h.id);
+  }
+  return out;
+}
 
 const MARK = { ctx: ' ', add: '+', del: '-' };
 const hunkText = ({ id, file, header, kind, lines }) => ({ id, file, header: kind === 'text' ? header : null, lines: lines.map((l) => MARK[l.t] + l.text) });
 
+/** The round `get_round` answers by default: the last submitted one while the worker drafts the next, else the current one. */
+const defaultRound = (session) => (currentRound(session).state === 'drafting' && lastSubmitted(session)) || currentRound(session);
+
 /**
- * One round as the worker works it (default: the current round): its proposals with state, flags and where their
- * regions are now (an edited region with its proposed → yours rows), the user's changes outside them and, while it is
- * drafting, the live hunks no proposal lists. The spec part is the current version and its diff from the one before.
- * Each proposal names its threads (`threads`, `commented` when one is open); `threads` are the round's (`roundThreads`).
- * The checkout must be readable (its refusal otherwise).
+ * One round as the worker works it (default: `defaultRound`): its proposals with state, flags and where their regions
+ * are (an edited region with its proposed → yours rows), the user's changes outside them and, while it is drafting,
+ * the live hunks no proposal lists. A submitted round reads these from its frozen record. Each proposal's `patch` is
+ * its attributed hunks as they are in the Round view now (the user's edits included), for the round the working tree
+ * is attributed to (`workRound`: in review, or the last submitted one while the worker works it), a hunk an entangled
+ * group shares in its lowest-id member's only (`patchHunks`); null otherwise, when it is lost, or when nothing of it
+ * is left to patch. The spec part is the current version and its diff from
+ * the one before. Each proposal names its threads (`threads`, `commented` when one is open); `threads` are the round's
+ * (`roundThreads`). The checkout must be readable (its refusal otherwise).
  */
 export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id, async (session, env) => {
   if (n !== undefined && !Number.isInteger(n)) throw new Refusal('INVALID_ARGUMENT', 'round must be an integer');
-  const round = n === undefined ? currentRound(session) : session.rounds.find((r) => r.n === n);
+  const round = n === undefined ? defaultRound(session) : session.rounds.find((r) => r.n === n);
   if (!round) return refuse('ROUND_UNKNOWN', `session ${id} has no round ${n}`);
   const snap = await env.snapshot();
-  const live = round === currentRound(session) ? liveRound(session, snap) : null;
+  const live = round === workRound(session) ? attributeRound(session, snap, round) : null;
+  const toPatch = live ? patchHunks(live) : new Map();
   const spec = specView(session, currentSpec(session).v);
+  const drafting = round === currentRound(session) && round.state === 'drafting';
   return {
     ok: true,
     round: { n: round.n, state: round.state, choice: round.choice, specVersion: round.specVersion },
     spec: { version: spec.version, diff: spec.diff },
     proposals: roundProposals(session, round.n).map((p) => {
-      const att = live?.proposals[p.id];
+      const att = round.record?.proposals[p.id] ?? live?.proposals[p.id];
       const { state, edited, lost } = proposalState(p, att);
       return {
         id: p.id, title: p.title, why: p.why, specRef: p.specRef, state, edited, lost, entangledWith: att?.entangledWith ?? [], commented: commented(session, p.id),
         hunks: p.hunks.map(({ id: hid, file, kind, header }) => ({ id: hid, file, header: kind === 'text' ? header : null })),
         regions: (att?.regions ?? []).map(({ file, startLine, endLine, byFile, live: where, edit }) => ({ file, startLine, endLine, byFile, live: where, edit })),
+        patch: toPatch.has(p.id) ? patchOf(toPatch.get(p.id), snap.views.round.files) : null,
         threads: proposalThreads(session, p.id).map((t) => t.id),
       };
     }),
-    userChanges: (live?.userChanges ?? []).map(hunkText),
-    unproposed: round === currentRound(session) && round.state === 'drafting' ? unproposedHunks(session, snap).map(hunkText) : [],
+    userChanges: (round.record?.userChanges ?? live?.userChanges ?? []).map(hunkText),
+    unproposed: drafting ? unproposedHunks(session, snap).map(hunkText) : [],
     threads: roundThreads(session, round.n).map(threadView),
   };
-}, { prefetch: regionFiles }));
+}, { prefetch: workRegionFiles }));

@@ -1,11 +1,12 @@
 // Visual check of the UI: seeds one world (seed.mjs), then screenshots each screen in light and dark at desktop and
-// phone width, and fails on console errors other than the two host URLs that 404 outside cc.
+// phone width — the submit dialog's states and History included — measures the layout with max-length names and at
+// 200 px tall, and fails on a layout breach or a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/snap.mjs   (shots land in harness/playwright/out/)
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
-import { LONG, seed } from './seed.mjs';
+import { HIST_MESSAGE, LONG, seed } from './seed.mjs';
 
 const { withPage } = await import(BROWSER);
 
@@ -63,7 +64,10 @@ try {
         await shot('round');
         // One shot per card state, and the user's own changes.
         await element('card-edited', card('Say which ports are valid'));
-        await element('card-entangled', card('Listen on loopback only'));
+        // The entangled pair lives on `tangle` (the pair session's later edits leave its serve.js pair lost, not entangled).
+        await open(q({ session: world.tangle.session.id }), card('Name line three'));
+        await element('card-entangled', card('Name line three'));
+        await open(q({ session: id }), card('Say which ports are valid'));
         await element('card-lost', card('Test port 0'));
         await element('user-changes', page.getByRole('region', { name: 'Your changes outside any proposal' }));
         // A proposal with a thread (replied by the worker): flagged commented, its thread on the card.
@@ -199,6 +203,198 @@ try {
       }
       console.log(`landing checked: ${width}x${height}`);
     }
+    // The submit dialog and History, light and dark, desktop and phone. First the blocked states: on `hist`, an approved
+    // proposal the user's edit lost (PROPOSAL_LOST); on `tangle`, the two proposals the user's edit joined given
+    // different verdicts (ENTANGLED_VERDICTS, cleared after). Then, p4's verdict cleared: Continue, Commit with a
+    // message, Finish (Commit forced) and History's round 1.
+    const hid = world.hist.session.id;
+    const verdict = (sid, pid, v) => world.call('PUT', `sessions/${sid}/proposals/${pid}/verdict`, { verdict: v });
+    const tid = world.tangle.session.id;
+    const tangled = world.tangle.proposals;
+    const dialogShot = async (name, scheme, vp) => {
+      const file = path.join(outDir, `${name}-${scheme}-${vp}.png`);
+      await page.waitForTimeout(250); // the open animation
+      await page.screenshot({ path: file, animations: 'disabled' });
+      console.log(`screenshot: ${file}`);
+    };
+    /** Opens the dialog from the header (the menu on a phone) and waits for its recap. */
+    const openSubmit = async (sid, phone, finish) => {
+      await page.goto(q({ session: sid }));
+      await page.locator('header h2').waitFor();
+      if (phone) {
+        await page.getByRole('button', { name: 'Submit', exact: true }).click();
+        await page.getByRole('menuitem', { name: finish ? /Finish session/ : 'Submit round' }).click();
+      } else await page.getByRole('button', { name: finish ? 'Finish session' : 'Submit round' }).click();
+      await page.getByRole('dialog').getByLabel('Round recap').waitFor();
+      // Focus on the dialog itself: a focused field would open a phone's keyboard over the recap.
+      if (await page.evaluate(() => document.activeElement?.getAttribute('role')) !== 'dialog') errors.push(`dialog ${sid}: focus is not on the dialog when it opens`);
+    };
+    const blocked = async (want) => {
+      const d = page.getByRole('dialog');
+      const alert = await d.getByRole('alert').first().textContent();
+      if (!alert.includes(want)) errors.push(`dialog: expected a "${want}" blocker, got ${JSON.stringify(alert)}`);
+      if (!(await d.getByRole('button', { name: /^(Submit round|Finish session)$/ }).isDisabled())) errors.push(`dialog: submitting is not disabled under "${want}"`);
+    };
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        const phone = vp === 'phone';
+        await openSubmit(hid, phone, false);
+        await blocked('Approved but lost');
+        await dialogShot('submit-lost', scheme, vp);
+        await verdict(tid, tangled[0], 'approved');
+        await verdict(tid, tangled[1], 'rejected');
+        await openSubmit(tid, phone, false);
+        await blocked('Joined proposals need one verdict');
+        await dialogShot('submit-entangled', scheme, vp);
+        await verdict(tid, tangled[0], null);
+        await verdict(tid, tangled[1], null);
+      }
+    }
+    await verdict(hid, world.hist.proposals.lost, null);
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        const phone = vp === 'phone';
+        await openSubmit(hid, phone, false);
+        await dialogShot('submit-continue', scheme, vp);
+        await page.getByRole('dialog').getByRole('radio', { name: 'Commit' }).click();
+        await page.getByRole('dialog').getByLabel('Message (optional)').fill('Test the port edges');
+        await page.getByRole('dialog').getByRole('button', { name: 'Prompt preview' }).click();
+        await page.getByRole('dialog').getByLabel('Prompt preview').getByText(/Test the port edges/).first().waitFor();
+        await dialogShot('submit-commit', scheme, vp);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+        await openSubmit(hid, phone, true);
+        const forced = await page.getByRole('dialog').getByText('Finishing lands the worktree: what is staged is committed.').count();
+        if (!forced || await page.getByRole('dialog').getByRole('radio').count()) errors.push(`finish dialog ${scheme} ${vp}: Commit is not forced`);
+        await dialogShot('submit-finish', scheme, vp);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+        await page.goto(q({ session: hid, view: 'history', round: '1' }));
+        await page.getByRole('article', { name: 'Check the port range' }).waitFor();
+        await dialogShot('history', scheme, vp);
+        await page.getByRole('article', { name: 'Check the port range' }).screenshot({ path: path.join(outDir, `history-card-${scheme}-${vp}.png`), animations: 'disabled' });
+      }
+    }
+    // The dialog and History with max-length names and at 200 px tall: the dialog inside the viewport (scrolling within
+    // itself when taller), nothing inside it past its edges, its buttons reachable; History's rounds and cards inside the page.
+    const dialogFit = () => {
+      const d = document.querySelector('[role="dialog"]');
+      const vw = document.documentElement.clientWidth;
+      const r = d.getBoundingClientRect();
+      // Past either side of the dialog: a row too wide for it overflows to the right, or (justified to the end) to the left.
+      const past = [...d.querySelectorAll('*')].filter((el) => { const b = el.getBoundingClientRect(); return b.width && (b.right > r.right + 0.5 || b.left < r.left - 0.5); })
+        .map((el) => el.tagName + (el.id ? `#${el.id}` : '') + (el.tagName === 'BUTTON' ? `(${el.textContent.trim()})` : ''));
+      const oy = getComputedStyle(d).overflowY;
+      return {
+        outside: r.top < -0.5 || r.left < -0.5 || r.bottom > innerHeight + 0.5 || r.right > vw + 0.5,
+        hScroll: d.scrollWidth - d.clientWidth > 1,
+        past: past.slice(0, 5),
+        unscrollable: d.scrollHeight - d.clientHeight > 1 && !['auto', 'scroll'].includes(oy),
+        // The title clear of the close button in the corner.
+        titleUnderClose: (() => {
+          const t = d.querySelector('h2').getBoundingClientRect();
+          // The corner Close is the dialog's last child (a footer may have a Close button of its own).
+          const c = [...d.children].filter((el) => el.tagName === 'BUTTON').at(-1).getBoundingClientRect();
+          return t.left < c.right && c.left < t.right && t.top < c.bottom && c.top < t.bottom;
+        })(),
+        pageOverflow: document.documentElement.scrollWidth - vw,
+      };
+    };
+    const fitErrors = (m) => m.outside || m.hScroll || m.past.length || m.unscrollable || m.titleUnderClose || m.pageOverflow > 0;
+    await page.emulateMedia({ colorScheme: 'light' });
+    const DIALOG_SIZES = [[1280, 800], [1024, 768], [900, 700], [390, 844], [375, 667], [320, 568], [390, 200], [1024, 200], [1280, 200]];
+    for (const [width, height] of DIALOG_SIZES) {
+      await page.setViewportSize({ width, height });
+      const size = `${width}x${height}`;
+      const phone = width < 768;
+      // hist: Commit with a max-length unbroken message, the preview open.
+      await openSubmit(hid, phone, false);
+      await page.getByRole('dialog').getByRole('radio', { name: 'Commit' }).click();
+      await page.getByRole('dialog').getByLabel('Message (optional)').fill(HIST_MESSAGE);
+      await page.getByRole('dialog').getByRole('button', { name: 'Prompt preview' }).click();
+      await page.getByRole('dialog').getByLabel('Prompt preview').getByText(new RegExp(LONG.subject)).first().waitFor();
+      await page.waitForTimeout(250);
+      let m = await page.evaluate(dialogFit);
+      if (fitErrors(m)) errors.push(`layout submit dialog ${size}: ${JSON.stringify(m)}`);
+      // The last button scrolls into view inside the dialog and is then wholly visible.
+      const send = page.getByRole('dialog').getByRole('button', { name: 'Submit round' });
+      await send.scrollIntoViewIfNeeded();
+      const seen = await send.evaluate((b) => { const r = b.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= document.documentElement.clientWidth; });
+      if (!seen) errors.push(`layout submit dialog ${size}: Submit round can't be scrolled into view`);
+      await page.screenshot({ path: path.join(outDir, `submit-long-${size}.png`), animations: 'disabled' });
+      await page.keyboard.press('Escape');
+      // The long session in finish mode: its user change on the deep path listed as staying uncommitted.
+      await page.goto(q({ session: world.long.id, finish: '1' }));
+      await page.getByRole('dialog').getByRole('region', { name: 'Your changes outside proposals' }).waitFor();
+      await page.waitForTimeout(250);
+      m = await page.evaluate(dialogFit);
+      if (fitErrors(m)) errors.push(`layout finish dialog ${size}: ${JSON.stringify(m)}`);
+      await page.screenshot({ path: path.join(outDir, `finish-long-${size}.png`), animations: 'disabled' });
+      await page.keyboard.press('Escape');
+      // History: round 1 expanded, its choice carrying the unbroken message body.
+      await page.goto(q({ session: hid, view: 'history', round: '1' }));
+      await page.getByRole('article', { name: 'Check the port range' }).waitFor();
+      const hm = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth;
+        const boxes = [...document.querySelectorAll('section[aria-labelledby^="history-round"], article')];
+        return { pageOverflow: document.documentElement.scrollWidth - vw, pastEdge: boxes.filter((el) => el.getBoundingClientRect().right > vw + 0.5).length };
+      });
+      if (hm.pageOverflow > 0 || hm.pastEdge) errors.push(`layout history ${size}: ${JSON.stringify(hm)}`);
+      await page.screenshot({ path: path.join(outDir, `history-long-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      console.log(`submit layout checked: ${size}`);
+    }
+    // The delivery fallback (no bridge: manual; a refusing bridge: failed; a bridge that never answers: timedOut, the
+    // page clock run past SEND_DEADLINE_MS) and the re-send banner each leaves, on `hist`, at every dialog size: the
+    // fallback must fit like the submit dialog, with every footer button inside it and reachable.
+    await page.addInitScript(() => {
+      const mode = sessionStorage.getItem('bridgeMode');
+      if (!mode) return;
+      if (mode === 'none') { delete window.ccBridge; return; }
+      window.ccBridge = {
+        session: null, onSession: () => () => {}, openSession: async () => ({ ok: true }),
+        sendPrompt: mode === 'fail' ? async () => ({ ok: false, code: 'SESSION_NOT_LIVE' }) : () => new Promise(() => {}),
+      };
+    });
+    await page.clock.install();
+    const FALLBACK = [['manual', 'none', 'Mark as sent'], ['failed', 'fail', 'Retry'], ['timedOut', 'hang', 'Retry anyway']];
+    for (const [width, height] of DIALOG_SIZES) {
+      await page.setViewportSize({ width, height });
+      const size = `${width}x${height}`;
+      const phone = width < 768;
+      for (const [state, mode, button] of FALLBACK) {
+        await page.goto(q());
+        await page.evaluate((m) => sessionStorage.setItem('bridgeMode', m), mode);
+        await openSubmit(hid, phone, false);
+        await page.getByRole('dialog').getByRole('button', { name: 'Submit round' }).click();
+        if (state === 'timedOut') await page.clock.fastForward(30_000);
+        const fallback = page.getByRole('dialog', { name: 'Submit round' });
+        await fallback.getByRole('button', { name: button }).waitFor();
+        await page.waitForTimeout(250);
+        const m = await page.evaluate(dialogFit);
+        if (fitErrors(m)) errors.push(`layout fallback ${state} ${size}: ${JSON.stringify(m)}`);
+        for (const b of await fallback.locator('[data-slot="dialog-footer"] button').all()) {
+          await b.scrollIntoViewIfNeeded();
+          const box = await b.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= document.documentElement.clientWidth; });
+          if (!box) errors.push(`layout fallback ${state} ${size}: "${await b.textContent()}" can't be brought into view`);
+        }
+        await page.screenshot({ path: path.join(outDir, `fallback-${state}-${size}.png`), animations: 'disabled' });
+        await fallback.getByRole('button', { name: 'Close' }).last().click();
+        // What it leaves: the re-send banner (failed, or pending: not recorded as delivered).
+        const banner = page.getByRole('button', { name: 'Re-send' });
+        await banner.waitFor();
+        const bm = await page.evaluate(() => {
+          const vw = document.documentElement.clientWidth;
+          const a = [...document.querySelectorAll('header [role="alert"]')].map((el) => el.getBoundingClientRect());
+          return { pageOverflow: document.documentElement.scrollWidth - vw, pastEdge: a.filter((r) => r.left < -0.5 || r.right > vw + 0.5).length };
+        });
+        if (bm.pageOverflow > 0 || bm.pastEdge) errors.push(`layout re-send banner ${state} ${size}: ${JSON.stringify(bm)}`);
+        await page.screenshot({ path: path.join(outDir, `resend-${state}-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      }
+      console.log(`fallback layout checked: ${size}`);
+    }
+    await page.evaluate(() => sessionStorage.removeItem('bridgeMode'));
     // Layout with max-length unbroken names: no page overflow, the round chip never overlapped, the tabs in their own
     // box, and on a short viewport the views still get room (the page scrolls as a whole).
     await page.emulateMedia({ colorScheme: 'light' });
@@ -218,13 +414,15 @@ try {
         // A tab clipped by its list (scrolled or wrapped out of it) is out of sight.
         tabsClipped: tabs ? [...tabs.querySelectorAll('[role="tab"]')].filter((t) => { const a = box(t), b = box(tabs); return a.right > Math.min(vw, b.right) + 0.5 || a.bottom > b.bottom + 0.5; }).map((t) => t.textContent) : [],
         scrollable: document.documentElement.scrollHeight - innerHeight,
+        // Submit round / Finish session (or the phone's Submit menu) inside the page.
+        buttonsPastEdge: [...document.querySelectorAll('header button')].filter((b) => b.offsetParent && box(b).right > vw + 0.5).map((b) => b.textContent),
       };
     };
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       const size = `${width}x${height}`;
       const check = (where, m) => {
-        if (m.pageOverflow > 0 || m.chipOverlapped || m.textPastEdge || m.tabsPastEdge > 0.5 || m.tabsClipped.length) errors.push(`layout ${where} ${size}: ${JSON.stringify(m)}`);
+        if (m.pageOverflow > 0 || m.chipOverlapped || m.textPastEdge || m.tabsPastEdge > 0.5 || m.tabsClipped.length || m.buttonsPastEdge?.length) errors.push(`layout ${where} ${size}: ${JSON.stringify(m)}`);
       };
       await page.goto(q());
       await page.getByRole('link', { name: new RegExp(LONG.title) }).waitFor();
@@ -267,6 +465,8 @@ try {
       const lc = await page.evaluate(cards);
       if (lc.pageOverflow > 0 || lc.cardsPastEdge || lc.headerPastCard) errors.push(`layout line thread ${size}: ${JSON.stringify(lc)}`);
       await page.screenshot({ path: path.join(outDir, `long-line-thread-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      await page.goto(q({ session: world.long.id }));
+      await page.getByRole('article').first().waitFor();
       check('round', await page.evaluate(layout));
       await page.screenshot({ path: path.join(outDir, `long-round-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       // The reject confirm fits the viewport whole (no clipped or scrolled-away control, focus on a visible one), and

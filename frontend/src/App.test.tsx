@@ -36,7 +36,7 @@ const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
     whole: { files: [entry('a.js'), entry('b.js')], hunks: 2, commits: [{ sha: SHA, short: SHA.slice(0, 7), subject: 'first step' }] },
   },
   viewError: null,
-  proposals: [], userChanges: [],
+  proposals: [], userChanges: [], rounds: [], submissions: [],
   unproposed: [{ ...fileDiff('a.js', 'round:a.js').hunks[0], file: 'a.js', fileStatus: 'modified' }],
   threads: [],
   ...over,

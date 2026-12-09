@@ -8,10 +8,12 @@ A code-conductor (cc) plugin for pair-programming with an agent on a small code 
 2. The conductor creates a dedicated worktree and a worker, and opens a **session** on it (`open_session`).
 3. The worker drafts changes into the working tree, uncommitted, and proposes them, each with a **where** and a **why**; then it ends its turn.
 4. You approve (the worker stages approved changes when the round is submitted) or reject each proposal, edit the files directly in your own editor (code-together recognises your edits: inside a proposal, outside every one), and may reshape the pinned spec.
-5. Each round you choose **Continue** (keep staged) or **Commit**.
-6. The conductor relays every round and closes the session (`close_session`).
+5. You **Submit round**, choosing **Continue** (keep staged) or **Commit**; the conductor relays the round's prompt to the worker, which stages, reverts and commits through git (`git apply` of each proposal's patch) and reports it (`mark_staged`, `mark_committed`).
+6. **Finish session** submits the last round; the conductor then lands the worktree and closes the session (`close_session`).
 
-Views: **Round** (the round's proposals over index → working tree, and your own changes outside them), **Staged** (HEAD → index), **Whole worktree** (merge base → working tree, with a read-only drill-down into each branch commit), **Threads** (conversations on working-tree lines, spec lines, a proposal or the session; the worker and conductor answer with `reply`).
+Views: **Round** (the round's proposals over index → working tree, and your own changes outside them), **Staged** (HEAD → index), **Whole worktree** (merge base → working tree, with a read-only drill-down into each branch commit), **Threads** (conversations on working-tree lines, spec lines, a proposal or the session; the worker and conductor answer with `reply`), **History** (each submitted round as it was frozen).
+
+The conductor learns the flow from the opt-in convention `conventions/conductor-together.md`; the worker from the skill `skills/pair-session/SKILL.md`.
 
 The plugin itself never writes git or the working tree; all git writes are done by the worker.
 
@@ -21,7 +23,8 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **Requires a cc with `POST /api/exec` and the project location route** (`/api/projects/:name/location`); every git read runs through them.
 - **Each System** (where a project lives) needs git ≥ 2.17, the POSIX sh tools the scripts use, and a `TMPDIR` that is an existing absolute directory outside the checkout and its git dir.
 - **Filter drivers run.** Working-tree reads, and the `hash-object` that restages a path the index dropped, run the clean/smudge filter drivers the repo configures. Hooks never run (`core.hooksPath=/dev/null` on every git call), and `--no-ext-diff` and `--no-textconv` keep external diff and textconv drivers off.
-- **No submission or finishing yet.** Proposals, verdicts and spec versions are recorded and your edits attributed, but no round is submitted to the worker: a session stays in round 1, and the UI has no Submit or Finish. Staged and the commit drill-down are read-only views in any case.
+- **Staged and the commit drill-down are read-only views**: staging, reverting and committing are the worker's, done when a submitted round asks for them.
+- **Delivery is recorded by the page that sent it**: a prompt sent while that page closes stays pending, and **Re-send** could then deliver it twice (the banner warns).
 - **Edits made while the worker is drafting are read as the worker's**: only a round in review attributes working-tree changes to you.
 - **An edit that destroys a proposal's surrounding lines makes it `lost`**: it can be rejected or left without a verdict, not approved.
 - **`-U3` hunks can merge nearby edits into one unit**: your edit within a few lines of a proposed change joins that proposal's live hunk.
@@ -53,12 +56,14 @@ cc starts the backend with `npm start` and sets `CONDUCTOR_PLUGIN_DATA_DIR` and 
 ```
 server.js            HTTP entry: /health, /api, the built UI; migrates the store, then listens
 conductor.plugin.json  cc manifest: frontend, backend, MCP tools and their schemas
-src/                 sessions, spec, rounds, proposals, attribution, threads, views, routes, MCP tools, text rendering, links, migrations
+src/                 sessions, spec, rounds, proposals, attribution, threads, submissions, the round prompt, patches, the worker's reports, views, routes, MCP tools, text rendering, links, migrations
 src/core/            files copied from the code-review plugin (see docs/architecture.md)
-frontend/src/        App, features (session list, session view, round, threads), lib, state
+frontend/src/        App, features (session list, session view, round, threads, submit, history), lib, state
 frontend/src/core/   UI files copied from code-review: diff renderer, resource cache, SSE client
 tests/               backend tests and their fixtures (_fakeCc, _git, _world, _store, _schema)
-harness/playwright/  visual harness: seed.mjs, snap.mjs
+conventions/         the conductor's opt-in pairing convention (cc loads it from the manifest)
+skills/              the worker's pair-session skill
+harness/playwright/  visual and interaction harness: seed.mjs, snap.mjs, golden.mjs
 ```
 
 ## Docs

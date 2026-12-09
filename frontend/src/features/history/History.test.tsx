@@ -1,0 +1,94 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, test } from 'vitest';
+import { parseRoute } from '@/lib/route';
+import type { DiffRow, RoundHistory, RoundSummary, Thread } from '@/lib/types';
+import { backend, detail, hunk, ID, openSession, proposal } from '@/test/session';
+
+const SHA = 'abc1234def5678abc1234def5678abc1234def56';
+const EDIT: DiffRow[] = [{ kind: 'del', oldN: 1, newN: null, text: 'ten' }, { kind: 'add', oldN: null, newN: 1, text: 'TEN' }];
+const submitted: RoundSummary = {
+  n: 1, state: 'submitted', openedAt: 'x', readyAt: 'x', submittedAt: 'x', specVersion: 2,
+  choice: { mode: 'commit', message: 'Validate the port', finish: false }, commit: { sha: SHA, subject: 'Validate the port' },
+  tally: { approved: 1, rejected: 1, noVerdict: 0, edited: 1, userChanges: 1 },
+};
+const current: RoundSummary = { n: 2, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, commit: null, tally: null };
+const thread = (id: string, anchor: Thread['anchor'], body: string): Thread => ({
+  id, anchor, quote: null, status: 'open', outdated: null, openedBy: { kind: 'human' }, createdAt: 'x',
+  messages: [{ id: 'm1', author: { kind: 'human' }, body, at: 'x', round: 1 }],
+});
+const THREADS = [
+  thread('t1', { kind: 'proposal', proposalId: 'p1' }, 'on p1'),
+  thread('t2', { kind: 'session' }, 'the note'),
+  thread('t3', { kind: 'session' }, 'a later thread'),
+];
+const record: RoundHistory = {
+  ok: true, round: submitted,
+  proposals: [
+    proposal('p1', {
+      verdict: 'approved', state: 'committed', edited: true, outcome: { value: 'committed', sha: SHA },
+      attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', byFile: null, live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'l1', 'TEN')], entangledWith: [] },
+    }),
+    proposal('p2', { verdict: 'rejected', state: 'rejected' }),
+  ],
+  userChanges: [hunk('c.js', 'u1', 'mine', 20)],
+  threads: ['t1', 't2'],
+  snapshot: { headSha: SHA, mergeBase: SHA, views: { round: [{ path: 'a.js', status: 'modified', additions: 3, deletions: 1, hunkIds: ['l1'] }], staged: [], whole: [] } },
+  submission: { id: 's1', round: 1, recipient: 'c1', text: 'THE ROUND 1 PROMPT', status: 'delivered', code: null, composedAt: 'x', deliveredAt: 'x', choice: submitted.choice! },
+};
+const net = () => backend(() => detail({ rounds: [submitted, current], threads: THREADS, proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }), [
+  [new RegExp(`^GET api/sessions/${ID}/rounds/1$`), record],
+]);
+
+test('History lists every round newest first with its state, choice, commit, spec version and tally', async () => {
+  // Invariant: the round summaries come from the detail's `rounds`; only submitted rounds expand.
+  net();
+  openSession('view=history');
+  const r1 = await screen.findByRole('region', { name: /^Round 1/ });
+  const r2 = screen.getByRole('region', { name: /^Round 2/ });
+  expect(r2.compareDocumentPosition(r1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(r1.textContent).toContain('Commit: “Validate the port”');
+  expect(r1.textContent).toContain('abc1234 Validate the port');
+  expect(r1.textContent).toContain('spec v2');
+  expect(r1.textContent).toContain('1 approved · 1 rejected · 1 with your edit · 1 of your changes');
+  expect(within(r1).getByRole('button', { name: /Round 1/ }).getAttribute('aria-expanded')).toBe('false');
+  expect(within(r2).queryByRole('button')).toBeNull();
+});
+
+test('a past round expands through the route into its frozen record', async () => {
+  // Invariant: History renders a submitted round from `GET …/rounds/:n` (its record), with the worker's outcome and the record's threads only.
+  const n = net();
+  openSession('view=history');
+  await userEvent.setup().click(await screen.findByRole('button', { name: /Round 1/ }));
+  expect(parseRoute(location.search).round).toBe('1');
+  const p1 = await screen.findByRole('article', { name: /Title p1/ });
+  expect(within(p1).getByText(/^Committed/).textContent).toBe('Committed abc1234 · your edit');
+  expect(within(p1).getByRole('grid', { name: 'Proposed → yours in a.js' })).toBeTruthy();
+  expect(within(p1).queryByRole('button', { name: /Approve|Reject|Comment/ })).toBeNull();
+  expect(within(p1).queryByRole('link', { name: 'Open in editor' })).toBeNull();
+  expect(p1.textContent).toContain('on p1');
+  expect(within(await screen.findByRole('article', { name: /Title p2/ })).getByText('Rejected')).toBeTruthy();
+  const mine = screen.getByRole('region', { name: 'Your changes outside any proposal in round 1' });
+  expect(within(mine).getByRole('grid', { name: 'Changes in c.js' }).textContent).toContain('mine');
+  const others = screen.getByRole('region', { name: 'Threads of round 1' });
+  expect(others.textContent).toContain('the note');
+  expect(others.textContent).not.toContain('a later thread');
+  expect(screen.getByRole('region', { name: 'Views when round 1 was submitted' }).textContent).toContain('1 file · +3 −1');
+  expect(screen.getByLabelText('Prompt of round 1').textContent).toBe('THE ROUND 1 PROMPT');
+  expect(n.count(`GET api/sessions/${ID}/rounds/1`)).toBe(1);
+});
+
+test('a History link with round= opens that round; pressing it again collapses it', async () => {
+  net();
+  openSession('view=history&round=1');
+  await screen.findByRole('article', { name: /Title p1/ });
+  await userEvent.setup().click(screen.getByRole('button', { name: /Round 1/ }));
+  await waitFor(() => expect(screen.queryByRole('article', { name: /Title p1/ })).toBeNull());
+  expect(parseRoute(location.search).round).toBeUndefined();
+});
+
+test('with no submitted round History says so', async () => {
+  backend(() => detail({ rounds: [{ ...current, n: 1, state: 'review' }] }));
+  openSession('view=history');
+  expect(await screen.findByText('No submitted rounds yet')).toBeTruthy();
+});

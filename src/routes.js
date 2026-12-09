@@ -3,12 +3,13 @@ import * as store from './core/store.js';
 import { HTTP_STATUS, attempt, refuse, Refusal } from './core/refusals.js';
 import { errorLine, oneLine, stackFrames } from './core/text.js';
 import { listSessions } from './sessions.js';
-import { getSession } from './detail.js';
+import { getSession, roundHistory } from './detail.js';
 import { sessionDiff, sessionFile } from './views.js';
 import { HUMAN } from './actors.js';
 import { getSpecVersion, updateSpec } from './spec.js';
 import { setVerdict } from './proposals.js';
 import { reply, setThreadStatus, startThread } from './threads.js';
+import { checkResend, composeSubmission, previewSubmission, recordResult } from './submit.js';
 import { handle as handleMcp } from './mcpTools.js';
 
 export const HEARTBEAT_MS = 25000;
@@ -69,6 +70,11 @@ export function apiRouter() {
   r.post('/sessions/:id/threads', route((req) => startThread(req.params.id, { anchor: req.body?.anchor, body: req.body?.body })));
   r.post('/sessions/:id/threads/:tid/messages', route((req) => reply(req.params.id, req.params.tid, { body: req.body?.body }, () => HUMAN)));
   r.patch('/sessions/:id/threads/:tid', route((req) => setThreadStatus(req.params.id, req.params.tid, { status: req.body?.status })));
+  r.get('/sessions/:id/rounds/:n', route((req) => roundHistory(req.params.id, req.params.n)));
+  r.post('/sessions/:id/submissions/preview', route((req) => previewSubmission(req.params.id, { choice: req.body?.choice, note: req.body?.note })));
+  r.post('/sessions/:id/submissions', route((req) => composeSubmission(req.params.id, { choice: req.body?.choice, note: req.body?.note })));
+  r.post('/sessions/:id/submissions/:sid/check', route((req) => checkResend(req.params.id, req.params.sid)));
+  r.post('/sessions/:id/submissions/:sid/result', route((req) => recordResult(req.params.id, req.params.sid, { ok: req.body?.ok, code: req.body?.code })));
 
   r.get('/events', (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

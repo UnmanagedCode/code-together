@@ -31,7 +31,8 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | Route | Query | Answer |
 |---|---|---|
 | `GET /api/sessions` | `status`: `open` (default: every session not closed) or `all` | `{ok, sessions: SessionSummary[]}`: not closed first, then latest `lastActivityAt` |
-| `GET /api/sessions/:id` | | `{ok, session: SessionSummary, spec, views, viewError, proposals, userChanges, unproposed, threads}` |
+| `GET /api/sessions/:id` | | `{ok, session: SessionSummary, spec, views, viewError, proposals, userChanges, unproposed, threads, rounds, submissions}` |
+| `GET /api/sessions/:id/rounds/:n` | | `{ok, round: RoundSummary, proposals, userChanges, threads, snapshot, submission}`: a submitted round from its frozen record (History); reads no git |
 | `GET /api/sessions/:id/diff` | `view` (required): `round`, `staged`, `whole`; `path`; `commit` (`whole` only) | `{ok, view, commit, readOnly, files}` |
 | `GET /api/sessions/:id/file` | `view`, `path` (required), `side` (`old`/`new`, default `new`), `commit`, `start`, `end` | `{ok, path, side, total, lines: [{n, text}]}` |
 | `GET /api/sessions/:id/spec/:v` | | `{ok, spec: SpecVersion}` (version `v`) |
@@ -40,6 +41,10 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | `POST /api/sessions/:id/threads` | body `{anchor: AnchorInput, body}` | `{ok, thread: Thread}`: a new open thread by the human, `body` its first message |
 | `POST /api/sessions/:id/threads/:tid/messages` | body `{body}` | `{ok, thread: Thread}`: the human's reply |
 | `PATCH /api/sessions/:id/threads/:tid` | body `{status: "open" \| "resolved"}` | `{ok, thread: Thread}`: the human resolves or reopens; the present status writes nothing |
+| `POST /api/sessions/:id/submissions/preview` | body `{choice: Choice}` | `{ok, recap: Recap}`: composes and sends nothing, and writes nothing (unlike other reads, not even a line-thread follow) |
+| `POST /api/sessions/:id/submissions` | body `{choice: Choice, note?}` | `{ok, submission: Submission}`: composes the round's prompt to the conductor, pending (supersedes a pending or failed one) |
+| `POST /api/sessions/:id/submissions/:sid/check` | body `{}` | `{ok, submission: Submission}`: submission `sid` may be sent again (Retry, Re-send): pending or failed, its round in review, and the Round view's fingerprint as frozen at compose; writes nothing |
+| `POST /api/sessions/:id/submissions/:sid/result` | body `{ok: boolean, code?}` | `{ok, submission: Submission}`: how delivery through cc went; `ok: true` settles the round |
 
 - A reply (REST or MCP `reply`) and a status change answer the Thread where its lines are now: the session's line threads are followed first and the follow is stored with the write. When the checkout can't be read then (a read refusal, e.g. `CHECKOUT_GONE`) the write still succeeds and answers the stored place.
 | `GET /api/events` | | `text/event-stream` (below) |
@@ -54,17 +59,25 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
   - `userChanges`: FileHunks; in review, the live Round hunks in no proposal (else `[]`).
   - `unproposed`: FileHunks; while drafting, the live Round hunks no proposal lists (else `[]`).
   - `threads`: every Thread of the session, in id order, line threads already followed to where the working tree has their lines now.
+  - `rounds`: RoundSummaries, oldest first. `submissions`: Submissions, oldest first.
   - Differs from the MCP `get_session` json on purpose: REST carries `proposals`, `userChanges` and `unproposed` in full at the top level, and its `views.round` has no `unproposed` / `userChanges` id lists; MCP drops the three and names those hunks by id in `views.round` (`get_round` has the proposals).
 - **SpecVersion:** `{version, text, by: Author, at, note, diff}`; `diff` is DiffRows from the version before, null for v1. **Author:** `{kind: "human"}` or `{kind: "session", sessionId, role: "worker" | "conductor"}`.
 - **DiffRow** (`lineDiff`, `src/lineDiff.js`): `{kind: "ctx" | "add" | "del", oldN, newN, text}`, 1-based line numbers, null on the side a row lacks.
 - **FileHunk:** a hunk (as in **diff** below) plus `file` (its path) and `fileStatus` (its file's status).
-- **Proposal:** `{id: "p<n>", round, title, why, specRef, proposedBy: Author, createdAt, hunks: FileHunk[], verdict, state, edited, lost, entangled, commented, attribution}`.
+- **Proposal:** `{id: "p<n>", round, title, why, specRef, proposedBy: Author, createdAt, hunks: FileHunk[], verdict, state, edited, lost, entangled, commented, outcome, attribution}`.
+  - `outcome`: null, or `{value: "staged" | "committed", sha}` as the worker reported it (`sha` the full commit sha once committed).
   - `commented`: a thread on the proposal is open.
   - `hunks`: as `propose` froze them, re-read at `ready_round` (same ids).
   - `verdict`: `"approved"`, `"rejected"` or null. `state`: `committed`/`staged` (from the worker's later outcome), else the verdict, else `"proposed"`.
   - `edited`, `lost`, `entangled`: from `attribution` (false without one).
   - `attribution`: null outside review or without a snapshot; else `{live, regions, liveHunks: FileHunk[], entangledWith: [id]}`, `live` `"unchanged"`, `"edited"` or `"lost"`.
   - **Region:** `{hunkId, file, kind: "lines" | "file", byFile, live, startLine, endLine, edit}`; `kind` is `file` for a file-level hunk, a deleted file, or a file attributed as a whole; `byFile` is why for the last, else null: `"tooLarge"` (the file is over `MAX_FILE_BYTES` or `MAX_ATTRIBUTED_LINES`, or past `MAX_LOCATE_STEPS` of locating work, each per file) or `"readLimit"` (the read's byte total over the round's files, a third of `MAX_DIFF_BYTES`, was spent before it); such a region follows its hunk id, holds every hunk of its file, and reads `edited` once any live hunk of that file is not a frozen proposal hunk; `startLine`/`endLine` where it is now (null when lost or for a `file` region; `endLine = startLine − 1` for an emptied one); `edit`: DiffRows proposed → yours of an edited `lines` region, numbered as file lines (proposed as readied, yours as now), else null.
+- **Choice:** `{mode: "continue" | "commit", message: string | null, finish: boolean}`. `message` (commit mode only; blank → null, the worker writes it) at most `MAX_COMMIT_MESSAGE_CHARS` (`src/submit.js`). `note`: a string; a non-blank one, held to `MAX_BODY_CHARS`, becomes a human session thread at compose.
+- **Recap** (`previewSubmission`, `src/submit.js`): `{round, counts: {approved, approvedEdited, rejected, noVerdict, lost, userChanges}, userChanges: [{file, place}], threads, spec: {from, to} | null, staged, canCommit, blockers: [{code, reason, proposals? | groups?}], prompt, noteId}`. `place`: `L<a>-L<b>` spans, `(new file)`, `(deleted)` or `(file-level change)`. `threads`: how many of the round's threads have the human's message newest. `spec`: the spec versions the human wrote in this round. `staged`: Staged's file count. `canCommit`: anything approved, or Staged non-empty. `blockers`, in order, what compose would refuse: `PROPOSAL_LOST` (`proposals`: approved but lost), `ENTANGLED_VERDICTS` (`groups`: entangled proposals with different verdicts), `FINISH_NEEDS_COMMIT` (finish with `continue` while `canCommit`). `prompt`: `renderPrompt`'s input (`src/prompt.js`) without `choice` and `note`: `{session: {id, project, worktree, worker}, round, proposals: [{id, title, verdict, edited, lost, regions: [{file, startLine, endLine}]}], userChanges, spec, threads: [{id, place, outdated, status, line}]}`; rendered with the choice (its message trimmed, commit mode only) and the note (`{id: noteId, body}` trimmed, null when blank) it is exactly the text compose writes. `noteId`: the id the note's thread will take.
+- **Submission:** `{id: "s<n>", round, recipient, text, status: "pending" | "delivered" | "failed" | "superseded", code, composedAt, deliveredAt, choice}`. `choice`: the Choice it was composed with. `recipient`: the conductor's session id. `code`: the cc bridge code of a failed send — `BRIDGE_CODES` (`src/core/submissions.js`).
+- **Compose** freezes onto the submission the verdicts, the round's **record** (per proposal `{verdict, live, edited, entangledWith, regions, liveHunks}`, the user's changes, and the ids of the round's threads, the note's included), the choice, the spec version and the snapshot (`headSha`, `mergeBase`, each view's files). A delivered result copies them onto the round, adopts the frozen verdicts onto the proposals, marks the round `submitted`, and opens round n+1 `drafting` — or, with `finish`, sets the session `finishing` and opens none. A failed result bumps the turn back to the human.
+- **RoundSummary:** `{n, state, openedAt, readyAt, submittedAt, specVersion, choice, commit: {sha, subject} | null, tally}`; `tally` (submitted rounds) `{approved, rejected, noVerdict, edited, userChanges}`, from the record.
+- **Round history** (`roundHistory`, `src/detail.js`): `proposals` are Proposals with `attribution` from the record (as frozen) and `outcome` now; `userChanges` FileHunks as frozen; `threads` the record's thread ids; `snapshot` `{headSha, mergeBase, views: {round, staged, whole}}`, each view `[{path, status, additions, deletions, hunkIds}]`; `submission` the delivered one.
 - **AnchorInput** (what a new thread asks for; each kind takes only its own keys, `endLine` defaults to `startLine`):
   - `{kind: "lines", file, startLine, endLine?}`: working-tree lines of a file listed, not deleted, by Round or Whole worktree (the views whose new side is the working tree);
   - `{kind: "spec", version, startLine, endLine?}`: lines of the spec; `version` must be the current one;
@@ -106,8 +119,17 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | `SESSION_CLOSED` (409) | the session is closed |
 | `PROPOSAL_UNKNOWN` (404) | no such proposal (a verdict, or a proposal anchor) |
 | `ROUND_NOT_IN_REVIEW` (409) | the proposal is not of the current round, or that round is not in review |
-| `PROPOSAL_LOST` (409) | approving a proposal whose lines can't be found |
-| the read refusals above | approving, and a lines anchor, read the checkout |
+| `PROPOSAL_LOST` (409) | approving a proposal whose lines can't be found; composing while an approved one is lost (`proposals`) |
+| `ROUND_NOT_IN_REVIEW` (409) | preview or compose outside review |
+| `ENTANGLED_VERDICTS` (409) | composing with entangled proposals of different verdicts (`groups`) |
+| `FINISH_NEEDS_COMMIT` (409) | composing a finish with `continue` while anything is approved or staged |
+| `BODY_TOO_LARGE` (413) | a commit message over `MAX_COMMIT_MESSAGE_CHARS`, a note over `MAX_BODY_CHARS` |
+| `SUBMISSION_UNKNOWN` (404) | no such submission |
+| `ROUND_MOVED` (409) | `check`: the Round view changed since the submission was composed (a re-send would carry changes its frozen record does not show); `choice` in the body is the one it was composed with. The UI composes afresh. A delivery result is never refused for it |
+| `SUBMISSION_NOT_PENDING` (409) | a result or a `check` for a submission neither pending nor failed (delivered or superseded) |
+| `INVALID_ARGUMENT` (400) | a malformed `choice`, a message with `continue`, a non-string `note`; a result without boolean `ok`, or a failure without a known bridge code |
+| `ROUND_UNKNOWN` (404) | `rounds/:n` of a round not submitted |
+| the read refusals above | approving, a lines anchor, preview, compose and `check` read the checkout |
 
 ## Event stream
 
@@ -129,8 +151,10 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 | `update_spec` (worker or conductor) | `session`, `spec`, `base` (required), `note` | `{spec: {version, at, unchanged}}` | `CALLER_UNKNOWN`, `NOT_SESSION_AGENT`, `SESSION_CLOSED`, `INVALID_ARGUMENT`, `BODY_TOO_LARGE`, `SPEC_CONFLICT` (`details.version`) |
 | `propose` (worker) | `session`, `proposals` (required): `[{title, why, hunks: [hunk id], spec?}]` | `{round: {n, state}, proposals: [{id, title, hunks, kept}], unproposed: [hunk id]}` | `CALLER_UNKNOWN`, `NOT_SESSION_WORKER`, `SESSION_CLOSED`, `ROUND_NOT_DRAFTING`, `INVALID_ARGUMENT`, `PROPOSAL_EMPTY`, `BODY_TOO_LARGE` (a `why` over `MAX_WHY_CHARS`, `src/proposals.js`), `HUNK_TWICE` / `HUNK_UNKNOWN` (`details.hunks`), the read refusals |
 | `ready_round` (worker) | `session` | `{round: {n, state}, link}` | `CALLER_UNKNOWN`, `NOT_SESSION_WORKER`, `SESSION_CLOSED`, `ROUND_NOT_DRAFTING`, `NO_PROPOSALS`, `STALE_PROPOSALS` (`details.proposals: [{id, hunks}]`), `UNPROPOSED_HUNKS` (`details.hunks: [{id, file, header}]`), the read refusals |
-| `get_round` | `session`, `round` (default: the current one) | `{round: {n, state, choice, specVersion}, spec: {version, diff}, proposals: [{id, title, why, specRef, state, edited, lost, entangledWith, commented, threads: [thread id], hunks: [{id, file, header}], regions: [{file, startLine, endLine, byFile, live, edit}]}], userChanges, unproposed, threads: Thread[]}`; `userChanges` and `unproposed` are `[{id, file, header, lines}]`, `lines` unified-diff text (`" "`, `"+"`, `"-"` prefixed), `header` null for a file-level hunk; `threads` are the round's: every open one, and every one with a message written in that round | `SESSION_UNKNOWN`, `INVALID_ARGUMENT`, `ROUND_UNKNOWN`, the read refusals |
+| `get_round` | `session`, `round` (default: the last submitted round while the current one drafts, else the current one) | `{round: {n, state, choice, specVersion}, spec: {version, diff}, proposals: [{id, title, why, specRef, state, edited, lost, entangledWith, commented, threads: [thread id], hunks: [{id, file, header}], regions: [{file, startLine, endLine, byFile, live, edit}], patch}], userChanges, unproposed, threads: Thread[]}`; a submitted round's `regions`, `edited`, `entangledWith` and `userChanges` are its record's; `patch` (string or null) is in features.md "Patches"; `userChanges` and `unproposed` are `[{id, file, header, lines}]`, `lines` unified-diff text (`" "`, `"+"`, `"-"` prefixed), `header` null for a file-level hunk; `threads` are the round's: every open one, and every one with a message written in that round | `SESSION_UNKNOWN`, `INVALID_ARGUMENT`, `ROUND_UNKNOWN`, the read refusals |
 | `reply` (worker or conductor) | `session`, `thread`, `body` (required) | `{thread: Thread}` | `CALLER_UNKNOWN`, `NOT_SESSION_AGENT`, `SESSION_UNKNOWN`, `SESSION_CLOSED`, `INVALID_ARGUMENT`, `BODY_TOO_LARGE`, `THREAD_UNKNOWN` |
+| `mark_staged` (worker) | `session`, `proposals` (required): `[proposal id]` | `{proposals: [{id, state}]}`; a proposal already staged or committed stays so | `CALLER_UNKNOWN`, `NOT_SESSION_WORKER`, `SESSION_CLOSED`, `INVALID_ARGUMENT`, `PROPOSAL_UNKNOWN` / `NOT_APPROVED` (approved in the last submitted round's record only) (`details.proposals`), `STILL_UNSTAGED` (`details.proposals: [{id, hunks}]`: attributed hunks still in Round), the read refusals |
+| `mark_committed` (worker) | `session`, `sha` (required: 7–40 hex) | `{commit: {sha, subject}, proposals: [proposal id]}`: every staged proposal committed in `sha` (`proposals` names them); every submitted round owning one of them records the commit | `CALLER_UNKNOWN`, `NOT_SESSION_WORKER`, `SESSION_CLOSED`, `INVALID_ARGUMENT`, `NOTHING_STAGED`, `COMMIT_NOT_IN_SESSION` (not in merge-base..HEAD), the read refusals |
 | `close_session` (conductor) | `session`, `outcome` (`landed`/`abandoned`) | `{session}` | `CALLER_UNKNOWN`, `NOT_CONDUCTOR`, `INVALID_ARGUMENT`, `SESSION_UNKNOWN`, `SESSION_CLOSED` |
 
 - A title longer than `MAX_TITLE_CHARS` (`src/sessions.js`) is clipped; a proposal title longer than `MAX_PROPOSAL_TITLE_CHARS` and a spec reference longer than `MAX_SPEC_REF_CHARS` (`src/proposals.js`) are clipped.
@@ -140,6 +164,7 @@ All backend routes are under `/api`. Responses are JSON; a refusal is `{ok: fals
 
 ## UI routes and links
 
-- The page's route is its query string: `session`, `view` (`round`, `staged`, `whole`, `threads`; default `round`), `file`, `commit` (7–40 hex), `thread` (`t<n>`: the thread to ring and scroll to). `frontend/src/lib/route.ts` serialises them in that key order; cc's navigation arrives as `popstate`.
+- The page's route is its query string: `session`, `view` (`round`, `staged`, `whole`, `threads`, `history`; default `round`), `file`, `commit` (7–40 hex), `thread` (`t<n>`: the thread to ring and scroll to), `round` (a positive integer: the History round expanded), `finish` (`1`: the submit dialog in finish mode). `frontend/src/lib/route.ts` serialises them in that key order; cc's navigation arrives as `popstate`.
+- **cc bridge:** Submit delivers with `window.ccBridge.sendPrompt(recipient, text)`; a failure code outside `BRIDGE_CODES` is shown but not recorded.
 - **Plugin link:** `http://cc.internal/#plugin/code-together/?session=<id>[&view=…&file=…&thread=…]`, built by `sessionLink` (`src/links.js`) in the same key order; `tests/links.test.js` pins the two together. cc's transcript turns it into an in-app link.
 - **Open in editor:** `http://cc.internal/#open/file/?project=<p>&worktree=<wt>&path=<repo-relative>[&line=<a>[&endLine=<b>]]`, built with `URLSearchParams` by `openFileLink` (`frontend/src/lib/openLink.ts`). Rendered only when `window.ccBridge` exists; `endLine` only with `line`.

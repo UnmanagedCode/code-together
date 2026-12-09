@@ -29,13 +29,13 @@ const linesThread = (id: string, startLine: number, endLine: number, over: Parti
 });
 const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => ({
   id, round: 2, title: `Title ${id}`, why: 'why', specRef: null, proposedBy: WORKER, createdAt: 'x', hunks: [fileHunk('a.js')], verdict: null,
-  state: 'proposed', edited: false, lost: false, entangled: false, commented: false, attribution: null, ...over,
+  state: 'proposed', edited: false, lost: false, entangled: false, commented: false, outcome: null, attribution: null, ...over,
 });
 const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
   ok: true, session: summary(),
   spec: { version: 2, text: '# Port\n\n- range 1..65535\n', by: WORKER, at: 'x', note: null, diff: null },
   views: { round: { files: [entry('a.js')], hunks: 1 }, staged: { files: [entry('b.js')], hunks: 1 }, whole: { files: [entry('a.js')], hunks: 1, commits: [] } },
-  viewError: null, proposals: [], userChanges: [], unproposed: [], threads: [], ...over,
+  viewError: null, proposals: [], userChanges: [], unproposed: [], threads: [], rounds: [], submissions: [], ...over,
 });
 
 /** One session's backend: `d()` on every read; thread writes answer ok and run `onWrite` first. */

@@ -1,0 +1,164 @@
+// The pairing flow end to end over the real server: the conductor (MCP), the worker (MCP plus real git) and the user
+// (REST, and editing worktree files as their editor would). Every plugin call is checked to leave the checkout and git
+// as it found them: only the test's own git and file writes change them.
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { world, conductor, worker, SPEC } from './_world.js';
+import { world40, a40 } from './_pair.js';
+import { lines } from './_git.js';
+import { treeSig } from './_sig.js';
+import { start } from '../server.js';
+
+let server;
+let base;
+let dist;
+let w;
+let tmp;
+before(async () => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-e2e-dist-'));
+  fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html>');
+  server = await start({ port: 0, distDir: dist });
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+after(() => {
+  server.closeAllConnections();
+  server.close();
+  fs.rmSync(dist, { recursive: true, force: true });
+});
+afterEach(() => { w?.cleanup(); w = null; if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); });
+
+/** The checkout's signature (every file and dir of the repo, its worktree and git dirs); compared around each plugin call. */
+const sig = () => [w.repo.dir, w.wt.dir].map(treeSig);
+/** Runs one plugin call and asserts it changed nothing in the checkout. */
+async function plugin(fn) {
+  const before = sig();
+  const out = await fn();
+  assert.deepEqual(sig(), before, 'a plugin call changed the checkout');
+  return out;
+}
+async function rest(method, url, body) {
+  return plugin(async () => {
+    const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const json = await res.json();
+    assert.ok(res.status < 300, `${method} ${url}: ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+    return json;
+  });
+}
+async function tool(name, args, caller) {
+  const out = await rest('POST', '/mcp', { tool: name, arguments: args, caller, format: 'json' });
+  assert.ok(out.structured, `${name}: ${JSON.stringify(out).slice(0, 300)}`);
+  return out.structured;
+}
+const apply = (patch, ...args) => execFileSync('git', ['-C', w.wt.dir, 'apply', ...args], { input: patch });
+const read = (rel) => fs.readFileSync(path.join(w.wt.dir, rel), 'utf8');
+const b10 = (edits = {}) => lines(10, 'b').split('\n').slice(0, 10).map((l, i) => edits[i + 1] ?? l).join('\n') + '\n';
+
+test('two rounds and a Finish: the user edits in their editor, approves, comments and finishes; the worker stages, commits and answers', async () => {
+  w = await world();
+  world40(w);
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-e2e-tmp-'));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const W = worker();
+  const C = conductor();
+
+  // 1. The conductor opens the session with the agreed spec.
+  const id = (await tool('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, C)).session.id;
+
+  // 2. The worker drafts two places and proposes them.
+  w.wt.write('a.js', a40({ 10: 'ten' }));
+  w.wt.write('b.js', b10({ 5: 'five' }));
+  let files = (await tool('get_session', { session: id }, W)).views.round.files;
+  const hunks = Object.fromEntries(files.map((f) => [f.path, f.hunkIds]));
+  await tool('propose', { session: id, proposals: [{ title: 'Ten', why: 'spec item 1', hunks: hunks['a.js'] }, { title: 'Five', why: 'spec item 2', hunks: hunks['b.js'] }] }, W);
+  await tool('ready_round', { session: id }, W);
+
+  // 3. The user rewrites a line inside p2 on disk, adds one of their own elsewhere, approves both and comments on p1.
+  w.wt.write('b.js', b10({ 5: 'five', 6: 'SIX' }));
+  let detail = await rest('GET', `/sessions/${id}`);
+  const p2 = detail.proposals.find((p) => p.id === 'p2');
+  assert.equal(p2.edited, true);
+  assert.deepEqual(p2.attribution.regions[0].edit.filter((r) => r.kind !== 'ctx').map((r) => `${r.kind} ${r.text}`), ['del b6', 'add SIX']);
+  w.wt.write('a.js', a40({ 10: 'ten', 35: 'mine' }));
+  detail = await rest('GET', `/sessions/${id}`);
+  assert.deepEqual(detail.userChanges.map((h) => [h.file, h.lines.filter((l) => l.t === 'add').map((l) => l.text)]), [['a.js', ['mine']]]);
+  await rest('PUT', `/sessions/${id}/proposals/p1/verdict`, { verdict: 'approved' });
+  await rest('PUT', `/sessions/${id}/proposals/p2/verdict`, { verdict: 'approved' });
+  const thread = (await rest('POST', `/sessions/${id}/threads`, { anchor: { kind: 'proposal', proposalId: 'p1' }, body: 'Why ten?' })).thread.id;
+
+  // 4. Submit with Continue; the bridge delivers it.
+  const continueChoice = { mode: 'continue', message: null, finish: false };
+  const sub = (await rest('POST', `/sessions/${id}/submissions`, { choice: continueChoice })).submission;
+  assert.match(sub.text, /^- Stage \(approved\): p1 "Ten" · a\.js L7-L13; p2 "Five" · b\.js L2-L8 \(with the user's edit\)$/m);
+  assert.match(sub.text, /^- The user's own changes outside every proposal: keep them, never revert them, and propose them next round: a\.js L35$/m);
+  assert.match(sub.text, new RegExp(`^- \\[${thread}\\] on p1: Why ten\\?$`, 'm'));
+  assert.match(sub.text, /^Continue: do not commit\.$/m);
+  await rest('POST', `/sessions/${id}/submissions/${sub.id}/result`, { ok: true });
+  const history1 = await rest('GET', `/sessions/${id}/rounds/1`);
+  assert.ok(history1.proposals.find((p) => p.id === 'p2').attribution.regions[0].edit.some((r) => r.kind === 'add' && r.text === 'SIX'));
+
+  // 5. The worker works the round from get_round: stages both patches, answers, moves the spec, drafts round 2.
+  const r1 = await tool('get_round', { session: id }, W);
+  assert.equal(r1.round.n, 1);
+  for (const p of r1.proposals) apply(p.patch, '--cached');
+  await tool('mark_staged', { session: id, proposals: ['p1', 'p2'] }, W);
+  await tool('reply', { session: id, thread, body: 'The spec asks for it.' }, W);
+  await tool('update_spec', { session: id, spec: `${SPEC}- and log it\n`, base: 1 }, W);
+  w.wt.write('c.js', 'export const log = () => {};\n');
+  files = (await tool('get_session', { session: id }, W)).views.round.files;
+  const h2 = Object.fromEntries(files.map((f) => [f.path, f.hunkIds]));
+  assert.deepEqual(Object.keys(h2).sort(), ['a.js', 'c.js'], 'what is left: the user\'s line and the new draft');
+  const made = await tool('propose', {
+    session: id,
+    proposals: [{ title: 'Log', why: 'spec v2', hunks: h2['c.js'] }, { title: 'Mine', why: 'The user\'s change, adopted.', hunks: h2['a.js'] }],
+  }, W);
+  assert.deepEqual(made.proposals.map((p) => p.id), ['p3', 'p4']);
+  await tool('ready_round', { session: id }, W);
+
+  // 6. The staged set is p1 and p2 as the user left them; the user's own line is still unstaged, now p4.
+  assert.equal(w.wt.git('show', ':a.js'), a40({ 10: 'ten' }).trimEnd());
+  assert.equal(w.wt.git('show', ':b.js'), b10({ 5: 'five', 6: 'SIX' }).trimEnd());
+  assert.equal(read('a.js'), a40({ 10: 'ten', 35: 'mine' }));
+  detail = await rest('GET', `/sessions/${id}`);
+  assert.deepEqual(detail.proposals.map((p) => [p.id, p.hunks.map((h) => h.file)]), [['p4', ['a.js']], ['p3', ['c.js']]]);
+  const t = detail.threads.find((x) => x.id === thread);
+  assert.deepEqual(t.messages.map((m) => m.author.kind), ['human', 'session']);
+  assert.ok(detail.spec.version === 2 && detail.spec.diff.some((r) => r.kind === 'add' && r.text === '- and log it'));
+  const history1Again = await rest('GET', `/sessions/${id}/rounds/1`);
+  assert.deepEqual(history1Again.proposals.find((p) => p.id === 'p2').attribution, history1.proposals.find((p) => p.id === 'p2').attribution, 'History is frozen');
+  assert.deepEqual(history1Again.proposals.map((p) => p.state), ['staged', 'staged']);
+
+  // 7. The user approves both and finishes, committing with a message; the worker stages, commits and reports.
+  await rest('PUT', `/sessions/${id}/proposals/p3/verdict`, { verdict: 'approved' });
+  await rest('PUT', `/sessions/${id}/proposals/p4/verdict`, { verdict: 'approved' });
+  const finish = { mode: 'commit', message: 'Validate the port and log', finish: true };
+  const recap = (await rest('POST', `/sessions/${id}/submissions/preview`, { choice: { ...finish, mode: 'continue', message: null } })).recap;
+  assert.deepEqual([recap.canCommit, recap.blockers.map((b) => b.code)], [true, ['FINISH_NEEDS_COMMIT']]);
+  const last = (await rest('POST', `/sessions/${id}/submissions`, { choice: finish })).submission;
+  assert.match(last.text, /^Commit: commit the staged set with this message: "Validate the port and log"\. Then mark_committed with the sha\.$/m);
+  assert.match(last.text, /\nFinish: draft nothing more\./);
+  await rest('POST', `/sessions/${id}/submissions/${last.id}/result`, { ok: true });
+  const r2 = await tool('get_round', { session: id }, W);
+  assert.equal(r2.round.n, 2);
+  for (const p of r2.proposals) apply(p.patch, '--cached');
+  await tool('mark_staged', { session: id, proposals: ['p3', 'p4'] }, W);
+  w.wt.git('commit', '-q', '-m', 'Validate the port and log');
+  const sha = w.wt.git('rev-parse', 'HEAD');
+  await tool('mark_committed', { session: id, sha }, W);
+
+  // 8. One commit on the branch with that message, Staged empty, Whole lists it, every proposal committed, finishing.
+  assert.equal(w.wt.git('log', '-1', '--format=%s'), 'Validate the port and log');
+  detail = await rest('GET', `/sessions/${id}`);
+  assert.deepEqual(detail.views.staged.files, []);
+  assert.deepEqual(detail.views.round.files, []);
+  assert.deepEqual(detail.views.whole.commits.map((c) => c.sha), [sha]);
+  assert.equal(detail.session.status, 'finishing');
+  const committed = await Promise.all([1, 2].map((n) => rest('GET', `/sessions/${id}/rounds/${n}`)));
+  assert.deepEqual(committed.flatMap((h) => h.proposals.map((p) => [p.id, p.state, p.outcome.sha])).sort(), [['p1', 'committed', sha], ['p2', 'committed', sha], ['p3', 'committed', sha], ['p4', 'committed', sha]]);
+  assert.deepEqual(committed[1].round.commit, { sha, subject: 'Validate the port and log' });
+  assert.equal((await tool('close_session', { session: id, outcome: 'landed' }, C)).session.status, 'closed');
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});

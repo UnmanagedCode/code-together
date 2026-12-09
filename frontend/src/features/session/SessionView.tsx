@@ -12,12 +12,14 @@ import type { SessionDetail, ViewName } from '@/lib/types';
 import { turnLabel } from '@/features/sessions/turn';
 import { useSessionDetail } from '@/state/session';
 import { RoundPane } from '@/features/round/RoundPane';
+import { HistoryPane } from '@/features/history/HistoryPane';
+import { SubmitControls } from '@/features/submit/SubmitControls';
 import { ThreadsPane } from '@/features/threads/ThreadsPane';
 import { ThreadsProvider } from '@/state/threads';
 import { SpecPanel, type SpecDraft } from './SpecPanel';
 import { ViewPane } from './ViewPane';
 
-type Tab = ViewName | 'threads';
+type Tab = ViewName | 'threads' | 'history';
 
 /** At this width and up the spec is a pinned panel; below it, the first tab. */
 const DESKTOP_QUERY = '(min-width: 64rem)';
@@ -28,16 +30,17 @@ const TABS: { value: Tab; label: string; short: string }[] = [
   { value: 'staged', label: 'Staged', short: 'Staged' },
   { value: 'whole', label: 'Whole worktree', short: 'Whole' },
   { value: 'threads', label: 'Threads', short: 'Threads' },
+  { value: 'history', label: 'History', short: 'History' },
 ];
 
-function Header({ detail }: { detail: SessionDetail }) {
+function Header({ detail, onRecorded }: { detail: SessionDetail; onRecorded: () => void }) {
   const s = detail.session;
   const chip = turnLabel(s);
   const roundChip = `Round ${s.round.n} · ${chip.text}`;
   const place = `${s.project}/${s.worktree}`;
   const branches = `${s.branch} ← ${s.baseBranch}`;
   return (
-    <header className="flex items-start gap-x-3 border-b bg-background px-3 py-2">
+    <header className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b bg-background px-3 py-2">
       <Button variant="ghost" size="icon-sm" className="mt-1" aria-label="All sessions" onClick={() => navigate({ session: undefined, view: undefined, file: undefined, commit: undefined })}><ArrowLeftIcon /></Button>
       <div className="flex min-w-0 flex-1 flex-col">
         <h1 className="text-xs font-semibold text-muted-foreground">Code Together</h1>
@@ -51,6 +54,7 @@ function Header({ detail }: { detail: SessionDetail }) {
         <Badge variant={chip.variant} className="mt-1 md:hidden">{roundChip}</Badge>
       </div>
       <Badge variant={chip.variant} className="mt-1 max-md:hidden">{roundChip}</Badge>
+      <SubmitControls detail={detail} onRecorded={onRecorded} />
     </header>
   );
 }
@@ -64,7 +68,7 @@ function ViewError({ error }: { error: NonNullable<SessionDetail['viewError']> }
   );
 }
 
-/** A session: header, the spec (pinned panel or first tab), the Round / Staged / Whole worktree views and the Threads tab. */
+/** A session: header (with Submit round and Finish session), the spec (pinned panel or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
 export function SessionView({ id }: { id: string }) {
   const route = useRoute();
   const desktop = useMediaQuery(DESKTOP_QUERY);
@@ -82,7 +86,7 @@ export function SessionView({ id }: { id: string }) {
   const choose = (v: string) => {
     if (v === 'spec') { setSpecTab(true); return; }
     setSpecTab(false);
-    if (v !== view) navigate({ view: v as Tab, file: undefined, commit: undefined, thread: undefined });
+    if (v !== view) navigate({ view: v as Tab, file: undefined, commit: undefined, thread: undefined, round: undefined });
   };
   const reload = () => res.reload();
   // A spec thread's place: the spec panel on a desktop, else the Spec tab.
@@ -90,15 +94,17 @@ export function SessionView({ id }: { id: string }) {
   const spec = <SpecPanel sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft} onChanged={reload} />;
   const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto">{spec}</div>
     : view === 'threads' ? <ThreadsPane detail={detail} onSpec={toSpec} />
+    : view === 'history' ? <HistoryPane detail={detail} route={route} />
     : detail.viewError ? <ViewError error={detail.viewError} />
       : view === 'round' ? <RoundPane detail={detail} onChanged={reload} />
         : <ViewPane detail={detail} view={view} route={route} />;
-  // Round counts its proposals, Threads its open threads, the other tabs their files.
-  const count = (v: Tab) => (v === 'round' ? detail.proposals.length : v === 'threads' ? detail.session.counts.threads.open : detail.views?.[v].files.length);
+  // Round counts its proposals, Threads its open threads, History its submitted rounds, the other tabs their files.
+  const count = (v: Tab) => (v === 'round' ? detail.proposals.length : v === 'threads' ? detail.session.counts.threads.open
+    : v === 'history' ? detail.rounds.filter((r) => r.state === 'submitted').length : detail.views?.[v].files.length);
   return (
     <ThreadsProvider session={detail.session} threads={detail.threads} onChanged={reload}>
     <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
-      <Header detail={detail} />
+      <Header detail={detail} onRecorded={reload} />
       <div className="flex min-h-0 flex-1">
         {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r">{spec}</aside>}
         <div className="flex min-w-0 flex-1 flex-col">

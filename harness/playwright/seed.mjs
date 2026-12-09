@@ -1,18 +1,23 @@
 // One deterministic world for the visual harness: a temp repo with a dirty `pair` worktree (two branch commits, a staged
 // change, the worker's unstaged draft and an untracked file), a fake cc, a temp store, a booted server and one session
 // opened over MCP whose round is in review: the worker proposed every change, readied the round, and the user then edited
-// the files (one proposal edited, two entangled, one lost, a change of their own). A second session, on worktree `draft`,
-// is still drafting; a third has max-length unbroken project, worktree, branch, title and commit-subject names.
+// the files (one proposal edited, one lost, a change of their own). A second session, on worktree `draft`,
+// is still drafting; a third has max-length unbroken project, worktree, branch, title and commit-subject names, and a
+// change of the user's own on its deep path. A fourth, on worktree `hist`, has round 1 submitted (Commit, with a message
+// whose body is one unbroken token), staged and committed by its worker, and round 2 in review with an approved
+// proposal the user's edit then lost, another approved, one without a verdict, and a new file of the user's own. A
+// fifth, on worktree `tangle`, is in review with two proposals the user's edit joined into one change.
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
 // user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
 // long session, threads with max-length unbroken bodies on its deep path.
 // Reuses the backend test helpers, so there is one implementation of the fixture world.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
 import { bindRepo } from '../../tests/_git.js';
-import { conductor, worker, world } from '../../tests/_world.js';
+import { conductor, editLines, worker, world } from '../../tests/_world.js';
 
 const { bootServer } = await import(BROWSER);
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -142,6 +147,7 @@ async function longWorld(w, mcp) {
   }, worker('w-long'));
   await mcp('ready_round', { session: session.id }, worker('w-long'));
   wt.write('data/big.txt', big({ 10: 'row ten, corrected', 50_000: 'row 50000, mine' }));
+  wt.write(`src/${'deeply/nested/'.repeat(6)}port.js`, `${PORT_V2}// the user's note\n`);
   return session;
 }
 
@@ -214,6 +220,96 @@ async function draftingSession(w, mcp) {
   return session;
 }
 
+/** The commit message of `hist`'s round 1: a plain subject, then a body that is one unbroken token. */
+export const HIST_MESSAGE = `Validate the port range\n\n${LONG.subject}`;
+
+/**
+ * Worktree `hist`: round 1 submitted, staged and committed (the worker's part played as the skill says: `git apply` of
+ * each `get_round` patch, mark_staged, commit, mark_committed), then round 2 readied and reviewed. Returns the session
+ * and its proposal ids by role.
+ */
+async function historySession(w, call, mcp) {
+  const wt = w.addWorktree('hist');
+  const me = worker('w-hist');
+  w.session('w-hist', { worktree: 'hist' });
+  wt.write('src/port.js', PORT_V2);
+  wt.write('src/serve.js', SERVE(...SERVE_DRAFT));
+  const { session } = await mcp('open_session', { project: 'app', worktree: 'hist', worker: 'w-hist', spec: SPEC, title: 'Tidy the server' }, conductor());
+  const id = session.id;
+  const files = async () => (await mcp('get_session', { session: id }, me)).views.round.files;
+  let f = await files();
+  const h = (p) => f.find((x) => x.path === p).hunkIds;
+  await mcp('propose', { session: id, proposals: [
+    { title: 'Check the port range', why: 'The range the spec names.', hunks: h('src/port.js'), spec: 'Scope: 1..65535' },
+    { title: 'Loopback and a named 404', why: 'Two small server changes.', hunks: h('src/serve.js') },
+  ] }, me);
+  await mcp('ready_round', { session: id }, me);
+  // The user: an edit inside the first proposal, a change of their own, a comment, the verdicts and the submission.
+  wt.write('src/port.js', PORT_V2.replace('invalid port', 'bad port'));
+  wt.write('README.md', '# app\n\nRun `node src/main.js --port 8080`.\n\nPorts: 1..65535.\n');
+  // The detail lists proposals in file → line order: pick them by title.
+  const pid = async (title) => (await call('GET', `sessions/${id}`)).proposals.find((p) => p.title === title).id;
+  const p1 = await pid('Check the port range');
+  const p2 = await pid('Loopback and a named 404');
+  await call('POST', `sessions/${id}/threads`, { anchor: { kind: 'proposal', proposalId: p1 }, body: 'Say **bad port**: shorter.' });
+  await call('PUT', `sessions/${id}/proposals/${p1}/verdict`, { verdict: 'approved' });
+  await call('PUT', `sessions/${id}/proposals/${p2}/verdict`, { verdict: 'rejected' });
+  const { submission } = await call('POST', `sessions/${id}/submissions`, { choice: { mode: 'commit', message: HIST_MESSAGE, finish: false }, note: 'Nice and small.' });
+  await call('POST', `sessions/${id}/submissions/${submission.id}/result`, { ok: true });
+  // The worker: stage the approved patch, revert the rejected one, report, commit, report.
+  const round = await mcp('get_round', { session: id }, me);
+  const apply = (patch, ...args) => execFileSync('git', ['-C', wt.dir, 'apply', ...args], { input: patch });
+  apply(round.proposals.find((p) => p.id === p1).patch, '--cached');
+  apply(round.proposals.find((p) => p.id === p2).patch, '-R');
+  await mcp('mark_staged', { session: id, proposals: [p1] }, me);
+  wt.git('commit', '-q', '-m', HIST_MESSAGE);
+  await mcp('mark_committed', { session: id, sha: wt.git('rev-parse', 'HEAD') }, me);
+  // Round 2: a new test file and an exit code, and the user's README change proposed as the skill asks.
+  wt.write('test/port.test.js', TEST);
+  wt.write('src/main.js', MAIN(`let port;
+try {
+  port = parsePort(at < 0 ? undefined : args[at + 1]);
+} catch (e) {
+  console.error(e.message);
+  process.exit(2);
+}`));
+  f = await files();
+  await mcp('propose', { session: id, proposals: [
+    { title: 'Test the port edges', why: 'The edges the spec lists.', hunks: h('test/port.test.js'), spec: 'Done when: unit tests' },
+    { title: 'Exit 2 on a bad port', why: 'As the spec asks.', hunks: h('src/main.js') },
+    { title: 'Document the port range', why: 'Your change from round 1.', hunks: h('README.md') },
+  ] }, me);
+  await mcp('ready_round', { session: id }, me);
+  const p3 = await pid('Test the port edges');
+  const p4 = await pid('Exit 2 on a bad port');
+  const p5 = await pid('Document the port range');
+  await call('PUT', `sessions/${id}/proposals/${p3}/verdict`, { verdict: 'approved' });
+  await call('PUT', `sessions/${id}/proposals/${p4}/verdict`, { verdict: 'approved' });
+  // The user rewrites main.js wholesale (the approved p4 is lost) and adds a file of their own.
+  wt.write('src/main.js', "import { serve } from './serve.js';\n\nserve(Number(process.env.PORT ?? 8080));\n");
+  wt.write('NOTES.md', '# Notes\n\n- try IPv6 later\n');
+  return { session, proposals: { approved: p3, lost: p4, open: p5 } };
+}
+
+/** Worktree `tangle`: two proposals in a.js, readied, then joined by the user's edit of the lines between them. */
+async function tangledSession(w, call, mcp) {
+  const wt = w.addWorktree('tangle');
+  const me = worker('w-tangle');
+  w.session('w-tangle', { worktree: 'tangle' });
+  wt.write('a.js', editLines({ 3: 'three', 15: 'fifteen' }));
+  const { session } = await mcp('open_session', { project: 'app', worktree: 'tangle', worker: 'w-tangle', spec: SPEC, title: 'Name two lines' }, conductor());
+  const [a, b] = (await mcp('get_session', { session: session.id }, me)).views.round.files.find((f) => f.path === 'a.js').hunkIds;
+  await mcp('propose', { session: session.id, proposals: [
+    { title: 'Name line three', why: 'Words read better.', hunks: [a] },
+    { title: 'Name line fifteen', why: 'Words read better.', hunks: [b] },
+  ] }, me);
+  await mcp('ready_round', { session: session.id }, me);
+  wt.write('a.js', editLines({ 3: 'three', 9: 'nine', 15: 'fifteen' }));
+  const { proposals } = await call('GET', `sessions/${session.id}`);
+  if (!proposals.every((p) => p.entangled)) throw new Error('seed: the tangle session\'s proposals are not entangled');
+  return { session, proposals: proposals.map((p) => p.id) };
+}
+
 export async function seed() {
   const w = await world();
   let srv;
@@ -252,8 +348,10 @@ try {
     const drafting = await draftingSession(w, mcp);
     const long = await longWorld(w, mcp);
     await longThreads(call, long.id);
+    const hist = await historySession(w, call, mcp);
+    const tangle = await tangledSession(w, call, mcp);
     return {
-      url: srv.url, call, session, commits, drafting, long, threads,
+      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, worktrees: { pair: w.wt },
       async cleanup() {
         await srv.close();
         w.cleanup();

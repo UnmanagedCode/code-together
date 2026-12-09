@@ -4,11 +4,29 @@ import { bump, needNotClosed, needWorker } from './actors.js';
 import { inSession } from './views.js';
 import { sessionLink } from './links.js';
 
-// The round machine as this card owns it: a round opens `drafting` (the worker writes the working tree and proposes),
-// and `ready_round` moves it to `review` (the worker's turn ends; every working-tree change is now the user's), recording
-// each proposal's regions so the reads can attribute the user's edits.
+// The round machine: a round opens `drafting` (the worker writes the working tree and proposes), `ready_round` moves it
+// to `review` (the worker's turn ends; every working-tree change is now the user's), recording each proposal's regions
+// so the reads can attribute the user's edits, and a delivered submission (src/submit.js) moves it to `submitted`.
 
 export const currentRound = (session) => session.rounds[session.rounds.length - 1];
+
+/** A new round `n`, drafting. */
+export const newRound = (n, at) => ({ n, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null });
+
+/** The last submitted round, or null before the first delivery. */
+export const lastSubmitted = (session) => session.rounds.findLast((r) => r.state === 'submitted') ?? null;
+
+/**
+ * The round whose regions the working tree is attributed to now: the current round while it is in review (the user's
+ * turn), else the last submitted round while the worker works its prompt (the next round drafting, or the session
+ * finishing); null otherwise. Nobody else edits during the worker's turn, so that round's regions still hold.
+ */
+export function workRound(session) {
+  const round = currentRound(session);
+  if (round.state === 'review') return round;
+  if (session.status === 'closed') return null;
+  return round.state === 'drafting' || session.status === 'finishing' ? lastSubmitted(session) : null;
+}
 
 /** The proposals of round `n`, in file → line order of their first hunk. */
 export const roundProposals = (session, n) => session.proposals.filter((p) => p.round === n).sort(byPlace);
@@ -18,12 +36,19 @@ const byPlace = (a, b) => a.hunks[0].file.localeCompare(b.hunks[0].file) || firs
 
 const unique = (xs) => [...new Set(xs)];
 
+/** Working-tree files holding a `lines` region of `round`'s proposals (none for a round not yet readied). */
+export const roundRegionFiles = (session, round) => (round?.readyAt
+  ? unique(roundProposals(session, round.n).flatMap((p) => p.regions.filter((r) => r.kind === 'lines').map((r) => r.file)))
+  : []);
+
 /** Working-tree files a read of the session needs beside its views: those holding a `lines` region of a round in review. */
 export function regionFiles(session) {
   const round = currentRound(session);
-  if (round.state !== 'review') return [];
-  return unique(roundProposals(session, round.n).flatMap((p) => p.regions.filter((r) => r.kind === 'lines').map((r) => r.file)));
+  return round.state === 'review' ? roundRegionFiles(session, round) : [];
 }
+
+/** The region files of the round the working tree is attributed to now (`workRound`). */
+export const workRegionFiles = (session) => roundRegionFiles(session, workRound(session));
 
 /** How many working-tree lines a region file may have to be attributed line by line; each file is held to it alone. */
 export const MAX_ATTRIBUTED_LINES = 250_000;
@@ -60,11 +85,14 @@ export async function readyLines(snap, files) {
   return (f) => read.get(f);
 }
 
+/** `round`'s proposals attributed over the snapshot's Round view and its region files (`attribute`); its regions must be recorded. */
+export const attributeRound = (session, snap, round) =>
+  attribute({ files: snap.views.round.files, proposals: roundProposals(session, round.n), linesOf: regionLines(snap, roundRegionFiles(session, round)) });
+
 /** The current round under review, attributed over the snapshot (`attribute`); null while it is not in review. */
 export function liveRound(session, snap) {
   const round = currentRound(session);
-  if (round.state !== 'review') return null;
-  return attribute({ files: snap.views.round.files, proposals: roundProposals(session, round.n), linesOf: regionLines(snap, regionFiles(session)) });
+  return round.state === 'review' ? attributeRound(session, snap, round) : null;
 }
 
 /** Live Round hunks (with their file) that no proposal of the current round lists. */

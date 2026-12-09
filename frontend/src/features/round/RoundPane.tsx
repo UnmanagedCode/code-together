@@ -14,7 +14,7 @@ import { ProposalCard, type Verdict } from './ProposalCard';
  * Hunks outside the proposals, each file with its path (and, with `editable`, Open in editor on a file the working tree
  * has); `linesOf(file)`: the line threads they show, their lines then selectable to start one.
  */
-function LooseHunks({ hunks, detail, editable, linesOf }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean; linesOf?: (file: string) => Thread[] }) {
+export function LooseHunks({ hunks, detail, editable, linesOf }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean; linesOf?: (file: string) => Thread[] }) {
   const { writable } = useThreads();
   const s = detail.session;
   return byFile(hunks).map((g) => {

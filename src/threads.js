@@ -139,14 +139,19 @@ export const startThread = (id, { anchor, body } = {}) => attempt(() => inSessio
   checkAnchor(anchor);
   const built = await buildAnchor(session, env, anchor);
   if (built.ok === false) return built;
+  return { ok: true, thread: threadView(addThread(session, built, body)) };
+}));
+
+/** Adds an open thread by the human on a built (stored-shape) anchor, `body` its first message; answers it. The caller holds the lock and has checked `body`. */
+export function addThread(session, anchor, body) {
   const first = message(session, HUMAN, body);
   const thread = {
-    id: `t${session.nextThread++}`, anchor: built, status: 'open', outdated: null,
+    id: `t${session.nextThread++}`, anchor, status: 'open', outdated: null,
     openedBy: HUMAN, createdAt: first.at, statusSeq: first.seq, messages: [first],
   };
   session.threads.push(thread);
-  return { ok: true, thread: threadView(thread) };
-}));
+  return thread;
+}
 
 /** A reply on thread `tid` by `author(session)` (the human, or an agent the caller's role allows: that call's refusal otherwise), answering the thread where its lines are now (`followFirst`). */
 export const reply = (id, tid, { body } = {}, author) => attempt(() => inSession(id, async (session, env) => {

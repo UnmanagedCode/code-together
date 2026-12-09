@@ -107,3 +107,18 @@ test('reply is the session worker\'s or a conductor\'s; opening and resolving th
   const names = manifest.mcp.tools.map((t) => t.name);
   assert.ok(!names.some((n) => /thread|resolve|annotate/.test(n)), names.join(', '));
 });
+
+test('mark_staged and mark_committed are the session worker\'s alone', async () => {
+  // Invariant: only the session's own worker reports what it staged or committed.
+  w = await world();
+  const id = (await call('open_session', OPEN, conductor())).structured.session.id;
+  for (const caller of [conductor(), worker('w2')]) {
+    assert.equal((await call('mark_staged', { session: id, proposals: ['p1'] }, caller)).code, 'NOT_SESSION_WORKER');
+    assert.equal((await call('mark_committed', { session: id, sha: 'abcdef0' }, caller)).code, 'NOT_SESSION_WORKER');
+  }
+  assert.equal((await call('mark_staged', { session: id, proposals: ['p1'] }, undefined)).code, 'CALLER_UNKNOWN');
+  assert.equal((await call('mark_staged', { session: id, proposals: ['p1'] }, worker())).code, 'PROPOSAL_UNKNOWN', 'the worker gets past the role check');
+  assert.equal((await call('mark_committed', { session: id, sha: 'abcdef0' }, worker())).code, 'NOTHING_STAGED');
+  const manifest = (await import('../conductor.plugin.json', { with: { type: 'json' } })).default;
+  for (const n of ['mark_staged', 'mark_committed']) assert.equal(manifest.mcp.tools.find((t) => t.name === n).audience, 'worker', n);
+});

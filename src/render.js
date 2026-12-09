@@ -78,6 +78,8 @@ export function renderRound(res) {
       out.push(`    ${place(g)} · ${g.live}${g.byFile ? ` (${BY_FILE_TEXT[g.byFile]}: attributed by file, the whole file is this proposal's)` : ''}`);
       if (g.edit) out.push('      proposed → yours:', ...rows(g.edit));
     }
+    // Unindented in a fence, so it can be fed to git apply as it stands.
+    if (p.patch) out.push('    patch (git apply --cached stages it; git apply -R reverts it):', '```diff', p.patch.replace(/\n$/, ''), '```');
   }
   if (res.userChanges.length) out.push(`the user's changes outside every proposal: ${res.userChanges.length}`, ...res.userChanges.flatMap(hunkBlock));
   if (res.unproposed.length) out.push(`unproposed hunks: ${res.unproposed.length}`, ...res.unproposed.flatMap(hunkBlock));
@@ -99,3 +101,9 @@ export const threadLines = (t) => [
 
 /** `reply`: the thread as it is now. */
 export const renderReply = (res) => [`replied on ${clean(res.thread.id)}`, ...threadLines(res.thread)].join('\n');
+
+/** `mark_staged`. */
+export const renderStaged = (res) => `marked ${res.proposals.map((p) => `${clean(p.id)} ${p.state}`).join(', ')}`;
+
+/** `mark_committed`. */
+export const renderCommitted = (res) => `${res.proposals.map(clean).join(', ')} committed in ${clean(res.commit.sha.slice(0, 12))} ${clean(res.commit.subject)}`;
