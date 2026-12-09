@@ -8,8 +8,8 @@ A code-conductor (cc) plugin for pair-programming with an agent on a small code 
 2. The conductor creates a dedicated worktree and a worker, and opens a **session** on it (`open_session`).
 3. The worker drafts changes into the working tree, uncommitted, and proposes them, each with a **where** and a **why**; then it ends its turn.
 4. You approve (the worker stages approved changes when the round is submitted) or reject each proposal, edit the files directly in your own editor (code-together recognises your edits: inside a proposal, outside every one), and may reshape the pinned spec.
-5. You **Submit round**, choosing **Continue** (keep staged) or **Commit**; the conductor relays the round's prompt to the worker, which stages, reverts and commits through git (`git apply` of each proposal's patch) and reports it (`mark_staged`, `mark_committed`).
-6. **Finish session** submits the last round; the conductor then lands the worktree and closes the session (`close_session`).
+5. You **Submit round**, choosing **Continue** (keep staged) or **Commit**. A round of verdicts, edits and comments on code lines goes straight to the worker; one carrying your spec change, a note, or a new comment on the spec, a proposal or the session is held for the conductor, who settles it with you in chat and releases it (`release_round`). The worker stages, reverts and commits through git (`git apply` of each proposal's patch) and reports it (`mark_staged`, `mark_committed`).
+6. **Finish session** submits the last round; when the worker is done, the conductor lands the worktree and closes the session (`close_session`).
 
 Views: **Round** (the round's proposals over index → working tree, and your own changes outside them), **Staged** (HEAD → index), **Whole worktree** (merge base → working tree, with a read-only drill-down into each branch commit), **Threads** (conversations on working-tree lines, spec lines, a proposal or the session; the worker and conductor answer with `reply`), **History** (each submitted round as it was frozen).
 

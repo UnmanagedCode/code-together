@@ -1,6 +1,8 @@
 // Interaction check of the golden path, driven as the user would: seeds one world (seed.mjs), edits a file on disk
 // mid-review and waits for its card to turn edited, approves it, comments on it, submits the round through a stub cc
-// bridge (it records each prompt and answers ok), sees it delivered and round 2 open, and finds the edit in History.
+// bridge (it records each prompt and answers ok): the comment holds the round, so the notice goes to the conductor and
+// the page shows it held; the conductor's release_round (over MCP) sends the worker the round, and round 2 opens. Then
+// it finds the edit in History.
 // Then, at phone width, finishes `hist` from the header menu with Commit forced and a message, and sees it finishing.
 // Fails on a step that does not happen, or on a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/golden.mjs   (shots land in harness/playwright/out/)
@@ -18,6 +20,9 @@ const HOST_URLS = /pluginBridge\.js|pluginTheme\.css/;
 const world = await seed();
 const id = world.session.id;
 const hid = world.hist.session.id;
+// The seed released `hist`'s first round to its worker; what the golden path sends comes after.
+const seeded = world.sends().length;
+const sentSince = () => world.sends().slice(seeded);
 const q = (o = {}) => `${world.url}/?${new URLSearchParams(o)}`;
 const MAIN_EDITED = `import { parsePort } from './port.js';
 import { serve } from './serve.js';
@@ -78,17 +83,27 @@ try {
       await card.getByRole('form').getByRole('button', { name: 'Post' }).click();
       await card.getByText('Prefix the message with').waitFor();
     });
-    await step('submit the round: delivered to the conductor, round 2 drafting', async () => {
+    await step('submit the round: the comment holds it, the notice goes to the conductor and the round waits', async () => {
       await page.getByRole('button', { name: 'Submit round' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Round recap').waitFor();
+      await dialog.getByText(/It waits for the conductor \(.*new comment/).waitFor();
       await shot('submit');
       await dialog.getByRole('button', { name: 'Submit round' }).click();
       await page.getByText('Sent to the conductor').waitFor();
-      await page.getByText('Round 2 · Worker drafting').locator('visible=true').waitFor();
+      await page.getByLabel('Held for the conductor').waitFor();
       const sent = await page.evaluate(() => window.__sent);
-      if (sent.length !== 1 || sent[0].sessionId !== 'c1' || !sent[0].text.startsWith(`Code Together ${id} · round 1 submitted`)) throw new Error(`sent: ${JSON.stringify(sent)}`);
-      if (!sent[0].text.includes('Prefix the message with')) throw new Error('the prompt does not carry the comment to answer');
+      if (sent.length !== 1 || sent[0].sessionId !== 'c1' || !sent[0].text.startsWith(`Code Together ${id} · round 1 held for you`)) throw new Error(`sent: ${JSON.stringify(sent)}`);
+      if (!sent[0].text.includes('Prefix the message with')) throw new Error('the notice does not carry the comment to settle');
+      if (sentSince().length) throw new Error('the worker got the round before the release');
+    });
+    await shot('held');
+    await step('the conductor releases it: the worker gets the round and round 2 opens', async () => {
+      await world.mcp('release_round', { session: id }, { sessionId: 'c1', project: '.conduct' });
+      await page.getByText('Round 2 · Worker drafting').locator('visible=true').waitFor({ timeout: 10_000 });
+      const sends = sentSince();
+      if (sends.length !== 1 || sends[0].sessionId !== 'w1' || !sends[0].text.startsWith(`Code Together ${id} · round 1 submitted`)) throw new Error(`sends: ${JSON.stringify(sends)}`);
+      if (!sends[0].text.includes('Prefix the message with')) throw new Error('the worker prompt does not carry the comment to answer');
     });
     await shot('delivered');
     await step('History keeps round 1 with the edit after the files move on', async () => {
@@ -113,10 +128,11 @@ try {
       await dialog.getByLabel('Message (optional)').fill('Test the port edges');
       await shot('finish-phone');
       await dialog.getByRole('button', { name: 'Finish session' }).click();
-      await page.getByText('Sent to the conductor').waitFor();
+      await page.getByText('Sent to the worker').waitFor();
       const { session } = await world.call('GET', `sessions/${hid}`);
       if (session.status !== 'finishing') throw new Error(`status ${session.status}`);
       const sent = (await page.evaluate(() => window.__sent)).at(-1);
+      if (sent.sessionId !== 'w-hist') throw new Error(`sent to ${sent.sessionId}`);
       if (!sent.text.includes('Commit: commit the staged set with this message: "Test the port edges"') || !sent.text.includes('Finish: draft nothing more')) throw new Error(`prompt: ${sent.text}`);
       if (await page.getByRole('button', { name: 'Submit', exact: true }).count()) throw new Error('a finishing session still offers Submit');
     });

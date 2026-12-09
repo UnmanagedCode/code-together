@@ -107,3 +107,6 @@ export const renderStaged = (res) => `marked ${res.proposals.map((p) => `${clean
 
 /** `mark_committed`. */
 export const renderCommitted = (res) => `${res.proposals.map(clean).join(', ')} committed in ${clean(res.commit.sha.slice(0, 12))} ${clean(res.commit.subject)}`;
+
+/** `release_round`: the round and worker, then the prompt the worker received. */
+export const renderRelease = (res) => `round ${res.round} released to worker ${clean(res.worker)}; it received:\n\n${res.prompt}`;

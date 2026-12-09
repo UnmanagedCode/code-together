@@ -310,6 +310,45 @@ try {
         await dialogShot('history-landed', scheme, vp);
       }
     }
+    // A round held for the conductor (`held`): the header's banner and the list's chip; and the submit dialog on `pair`,
+    // whose spec thread holds its round, saying so. The banner stays inside the page at every layout size.
+    const heldId = world.held.session.id;
+    const bannerFit = () => {
+      const vw = document.documentElement.clientWidth;
+      const a = [...document.querySelectorAll('header [role="alert"]')].map((el) => el.getBoundingClientRect());
+      return { banners: a.length, pageOverflow: document.documentElement.scrollWidth - vw, pastEdge: a.filter((r) => r.left < -0.5 || r.right > vw + 0.5).length };
+    };
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        const phone = vp === 'phone';
+        await page.goto(q({ session: heldId }));
+        const banner = page.getByLabel('Held for the conductor');
+        await banner.waitFor();
+        if (!(await banner.textContent()).includes('is waiting for the conductor: 1 new comment')) errors.push(`held banner ${scheme} ${vp}: ${JSON.stringify(await banner.textContent())}`);
+        if (await page.getByRole('button', { name: 'Re-send' }).count()) errors.push(`held banner ${scheme} ${vp}: offers Re-send`);
+        await dialogShot('round-held', scheme, vp);
+        await page.goto(q());
+        const row = page.getByRole('link', { name: /Waiting on the conductor/ });
+        await row.waitFor();
+        if (!(await row.textContent()).includes('Waiting for the conductor')) errors.push(`list ${scheme} ${vp}: the held session's chip does not say it waits for the conductor`);
+        await dialogShot('list-held', scheme, vp);
+        await openSubmit(id, phone, false);
+        if (!(await page.getByRole('dialog').textContent()).includes('It waits for the conductor (')) errors.push(`dialog ${scheme} ${vp}: a held round's description does not say it waits`);
+        await dialogShot('submit-held', scheme, vp);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      }
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const [width, height] of [[1280, 800], [1024, 768], [900, 700], [390, 844], [320, 568], [390, 200]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(q({ session: heldId }));
+      await page.getByLabel('Held for the conductor').waitFor();
+      const m = await page.evaluate(bannerFit);
+      if (m.banners !== 1 || m.pageOverflow > 0 || m.pastEdge) errors.push(`layout held banner ${width}x${height}: ${JSON.stringify(m)}`);
+      await page.screenshot({ path: path.join(outDir, `held-banner-${width}x${height}.png`), animations: 'disabled', fullPage: height < 480 });
+    }
     // The dialog and History with max-length names and at 200 px tall: the dialog inside the viewport (scrolling within
     // itself when taller), nothing inside it past its edges, its buttons reachable; History's rounds and cards inside the page.
     const dialogFit = () => {

@@ -1,7 +1,7 @@
-// The round prompt (`renderPrompt`): the exact text the conductor relays to the worker. Golden texts per section.
+// The round prompt (`renderPrompt`): the exact text the worker receives, and `renderNotice`, the notice a held round sends the conductor. Golden texts per section.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPrompt, regionPlace, CLIP } from '../src/prompt.js';
+import { renderPrompt, renderNotice, gateOf, regionPlace, CLIP } from '../src/prompt.js';
 
 const S = { id: 's-0123456789', project: 'app', worktree: 'pair', worker: 'w1' };
 const at = (file, startLine, endLine) => ({ file, startLine, endLine });
@@ -32,10 +32,8 @@ test('every section in its order: stage (edited), revert (edited), keep the edit
     note: { id: 't12', body: 'Looks good.\nKeep the error text short.' },
   });
   assert.equal(text, [
-    'Code Together s-0123456789 · round 3 submitted · app/pair · worker w1',
-    'Relay this message unchanged to the worker with send_prompt (sessionId w1).',
-    '',
-    'Worker — session s-0123456789, round 3. code-together__get_round {session: "s-0123456789", round: 3} has each proposal\'s patch, edit and threads. Do these in order:',
+    'Code Together s-0123456789 · round 3 submitted · app/pair',
+    'code-together__get_round {session: "s-0123456789", round: 3} has each proposal\'s patch, edit and threads. Do these in order:',
     '- Stage (approved): p3 "Validate the port" · src/server.js L40-L48 (with the user\'s edit); p7 "Parse flags" · src/cli.js L2, src/cli.js L9-L12',
     '- Revert (rejected; this also discards any user edit there): p6 "Drop the shim" · src/b.js L3-L9 (with the user\'s edit)',
     '- Keep the user\'s edit and propose it again, revising only where the spec or a thread asks (no verdict, edited): p5 "Rename" · src/a.js L1-L4 (with the user\'s edit)',
@@ -57,7 +55,7 @@ test('every section in its order: stage (edited), revert (edited), keep the edit
 
 test('empty sections are left out: no stage step means no mark_staged line; Continue says not to commit; commit without a message leaves it to the worker', () => {
   const only = renderPrompt({ ...base, proposals: [P('p1', 'One', 'rejected', [at('a.js', 1, 3)])] });
-  assert.equal(only.split('\n').slice(4).join('\n'), [
+  assert.equal(only.split('\n').slice(2).join('\n'), [
     '- Revert (rejected; this also discards any user edit there): p1 "One" · a.js L1-L3',
     'Continue: do not commit.',
     'Next: draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
@@ -68,7 +66,7 @@ test('empty sections are left out: no stage step means no mark_staged line; Cont
 
 test('an empty round: no step lines and no mark_staged; Commit, Continue or Finish alone', () => {
   // Invariant: a round with no proposals renders a well-formed prompt for each choice, carrying only the choice line and Next/Finish.
-  const body = (choice) => renderPrompt({ ...base, choice }).split('\n').slice(4).join('\n');
+  const body = (choice) => renderPrompt({ ...base, choice }).split('\n').slice(2).join('\n');
   const next = 'Next: draft round 4 into the working tree, propose every change (hunks + why), then ready_round.';
   assert.equal(body({ mode: 'continue', message: null, finish: false }), ['Continue: do not commit.', next].join('\n'));
   assert.equal(body({ mode: 'commit', message: null, finish: false }), ['Commit: commit the staged set, writing the commit message yourself. Then mark_committed with the sha.', next].join('\n'));
@@ -105,7 +103,7 @@ test('header fields are cleaned of control characters; titles and thread lines a
     note: { id: 't2', body: long },
   });
   const lines = text.split('\n');
-  assert.equal(lines[0], 'Code Together s-0123456789 · round 3 submitted · app/pair · worker w1');
+  assert.equal(lines[0], 'Code Together s-0123456789 · round 3 submitted · app/pair');
   const stage = lines.find((l) => l.startsWith('- Stage'));
   assert.ok(stage.includes('"EvilTitle x') && stage.includes('…" · a.js L1'), stage);
   assert.equal(stage.match(/"(.*)"/)[1].length, CLIP);
@@ -116,4 +114,36 @@ test('header fields are cleaned of control characters; titles and thread lines a
 
 test('regionPlace: lines, a single line, an emptied region, and a lost or whole-file one', () => {
   assert.deepEqual([at('a', 2, 5), at('a', 2, 2), at('a', 4, 3), at('a', null, null)].map(regionPlace), ['a L2-L5', 'a L2', 'a (emptied, at L4)', 'a']);
+});
+
+const choice = { mode: 'continue', message: null, finish: false };
+const holds = { spec: { from: 2, to: 3 }, threads: [{ id: 't4', place: 'the spec#L5', line: 'x'.repeat(CLIP + 20) }, { id: 't5', place: 'on p1', line: 'why?' }] };
+
+test('the notice: every part in its order, the thread lines clipped, the note verbatim', () => {
+  // Invariant: the conductor learns from one message what waits on it, and which tool releases the round.
+  const gate = gateOf(holds, { id: 't12', body: 'Keep it short.\nThanks.' });
+  assert.equal(renderNotice({ session: S, round: 3, choice: { mode: 'commit', message: 'm', finish: false }, gate }), [
+    'Code Together s-0123456789 · round 3 held for you · app/pair · worker w1',
+    'The user submitted round 3 (Commit); it reaches the worker once you release it. It waits on:',
+    '- Spec: the user changed it v2 → v3; get_session has the current text.',
+    '- Note from the user [t12]: Keep it short.\nThanks.',
+    `- [t4] the spec#L5: ${'x'.repeat(CLIP - 1)}…`,
+    '- [t5] on p1: why?',
+    'Settle these with the user, then code-together__release_round {session: "s-0123456789"}.',
+  ].join('\n'));
+});
+
+test('the notice leaves out what does not hold, and says when the round finishes the session', () => {
+  const text = renderNotice({ session: S, round: 1, choice: { mode: 'continue', message: null, finish: true }, gate: gateOf({ spec: null, threads: [] }, { id: 't1', body: 'n' }) });
+  assert.equal(text.split('\n').slice(1).join('\n'), [
+    'The user submitted round 1 (Continue, finishing the session); it reaches the worker once you release it. It waits on:',
+    '- Note from the user [t1]: n',
+    'Settle these with the user, then code-together__release_round {session: "s-0123456789"}.',
+  ].join('\n'));
+});
+
+test('gateOf: null when nothing holds; else the spec change, the note and the threads', () => {
+  assert.equal(gateOf({ spec: null, threads: [] }, null), null);
+  assert.deepEqual(gateOf({ spec: null, threads: [] }, { id: 't1', body: 'n' }), { spec: null, note: { id: 't1', body: 'n' }, threads: [] });
+  assert.deepEqual(gateOf(holds, null), { spec: holds.spec, note: null, threads: holds.threads });
 });

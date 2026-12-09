@@ -7,23 +7,26 @@ import { SubmissionDialog } from '@/core/submit/SubmissionDialog';
 import { useInFlight, useSubmission } from '@/core/state/submit';
 import * as ep from '@/lib/endpoints';
 import { navigate, useRoute } from '@/lib/route';
-import type { SessionDetail } from '@/lib/types';
+import { holdReasons } from '@/lib/prompt';
+import type { SessionDetail, Submission } from '@/lib/types';
 import { recapKey } from '@/state/recap';
 import { SubmitDialog } from './SubmitDialog';
 
 const FINISH_HINT = 'Lands the worktree after this round';
+const recipientLabel = (x: Submission) => (x.gate ? 'the conductor' : 'the worker');
 const DONE: readonly string[] = ['delivered', 'failed', 'timedOut', 'manual'];
 
 /**
  * The header's Submit round (primary) and Finish session (secondary, set apart), a menu on a phone; both enabled only
  * while the round is in review. Finish session opens the submit dialog in finish mode through the route (`finish=1`), so
- * a link can open it too. Below them, the re-send banner for a submission not recorded as delivered.
+ * a link can open it too. Below them, the re-send banner for a submission not recorded as delivered,
+ and the banner for a round held for the conductor.
  */
 export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; onRecorded: () => void }) {
   const s = detail.session;
   const route = useRoute();
   const sub = useSubmission<ep.SubmitInput>({
-    sessionId: s.id, compose: (input) => ep.compose(s.id, input), recipientLabel: 'the conductor', onRecorded, check: (x) => ep.checkResend(s.id, x.id),
+    sessionId: s.id, compose: (input) => ep.compose(s.id, input), recipientLabel, onRecorded, check: (x) => ep.checkResend(s.id, x.id),
   });
   const review = s.round.state === 'review' && s.status === 'active';
   const { phase } = sub.state;
@@ -59,6 +62,7 @@ export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; 
   const delivering = useInFlight(last?.id);
   const pending = last && (last.status === 'failed' || last.status === 'pending') && phase === 'idle' && !delivering
     ? detail.submissions.find((x) => x.id === last.id) : undefined;
+  const held = s.status === 'active' && last?.status === 'held' && (phase === 'idle' || phase === 'delivered') ? detail.submissions.find((x) => x.id === last.id) : undefined;
 
   return (
     <>
@@ -90,8 +94,16 @@ export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; 
         <Alert variant="warning" className="basis-full">
           <AlertDescription>
             <p>{last!.status === 'failed' ? `Round ${last!.round} wasn’t delivered (${last!.code ?? 'unknown'})` : `Round ${last!.round} isn’t recorded as delivered`}</p>
-            {last!.status === 'pending' && <p id="resend-warning">It may already have reached the conductor, so re-sending could deliver it twice.</p>}
+            {last!.status === 'pending' && <p id="resend-warning">It may already have reached {recipientLabel(pending)}, so re-sending could deliver it twice.</p>}
             <Button size="sm" variant="outline" onClick={() => sub.resend(pending)} aria-describedby={last!.status === 'pending' ? 'resend-warning' : undefined}>Re-send</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {held?.gate && (
+        <Alert variant="info" aria-label="Held for the conductor" className="basis-full">
+          <AlertDescription>
+            <p>Round {held.round} is waiting for the conductor: {holdReasons(held.gate).join(' · ')}.</p>
+            <p>The conductor settles it with you, then sends it to the worker. Submitting again replaces it.</p>
           </AlertDescription>
         </Alert>
       )}

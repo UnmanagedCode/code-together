@@ -124,13 +124,15 @@ function run(state, spec, req, res) {
  * `state.getHook(pathname)` may answer a GET instead: `{status, body}`.
  * `GET /api/projects/:name/location` answers `{name, path, system, remoteId}` from `projects` (`system` absent = `local`,
  * `remoteId` absent = null), or 404 `PROJECT_UNKNOWN`.
+ * `POST /mcp/tools/send_prompt` (cc's anonymous MCP REST alias) answers 415 `UNSUPPORTED_MEDIA_TYPE` unless the body is `application/json`, else records
+ * each parsed body in `state.sends`; `state.sendHook(body)` may answer instead: `{status, body}` or `'reset'`; by default it answers 200 `{sessionId, status: 'turn'}`.
  * `state.execDelayMs` delays every exec answer; `state.execInFlight` counts exec requests not yet answered and
  * `state.execMaxInFlight` the most there ever were at once.
  * Sets `CODE_TOGETHER_CC_RETRY_MS` to 1 unless already set, so retries are instant, and, when `CONDUCTOR_PLUGIN_DATA_DIR` is unset, points it at a temp dir
  * so the operator log never lands in a real store; `close()` restores them and removes only a dir it made.
  */
 export async function fakeCc(fixture = {}) {
-  const state = { projects: [], worktrees: {}, instances: [], systems: {}, execEnv: {}, execHook: null, execCalls: [], hits: [], resetNext: 0, delayMs: 0, getHook: null, execDelayMs: 0, execInFlight: 0, execMaxInFlight: 0, mode: 'ok', displayLabel: true, ...fixture };
+  const state = { projects: [], worktrees: {}, instances: [], systems: {}, execEnv: {}, execHook: null, execCalls: [], hits: [], resetNext: 0, delayMs: 0, getHook: null, sends: [], sendHook: null, execDelayMs: 0, execInFlight: 0, execMaxInFlight: 0, mode: 'ok', displayLabel: true, ...fixture };
   const sockets = new Set();
   const server = http.createServer((req, res) => {
     state.hits.push(`${req.method} ${new URL(req.url, 'http://x').pathname}`);
@@ -164,6 +166,20 @@ export async function fakeCc(fixture = {}) {
           send(e.body, e.status);
         }
       };
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/mcp/tools/send_prompt') {
+      if (req.headers['content-type'] !== 'application/json') return send({ error: 'content-type must be application/json', code: 'UNSUPPORTED_MEDIA_TYPE' }, 415);
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        state.sends.push(body);
+        const hooked = state.sendHook?.(body);
+        if (hooked === 'reset') return req.socket.destroy();
+        if (hooked) return send(hooked.body, hooked.status);
+        send({ sessionId: body.sessionId, status: 'turn' });
+      });
       return;
     }
     const hooked = req.method === 'GET' && state.getHook?.(url.pathname);

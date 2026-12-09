@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/state/submit.ts; adapted: useSubmission({sessionId, compose, recipientLabel, onRecorded}) with `compose` taking the dialog's input (choice and note); no recipient picker, no Guide me (`start`); `send` hands a compose refusal back to the recap, which shows it, instead of toasting it; `resend` first asks `check` whether the submission may still go, and a ROUND_MOVED refusal reopens the recap (`moved`) to compose afresh; imports point into `core/`
+// Copied from code-review frontend/src/state/submit.ts; adapted: useSubmission({sessionId, compose, recipientLabel, onRecorded}) with `recipientLabel` a function of the submission with `compose` taking the dialog's input (choice and note); no recipient picker, no Guide me (`start`); `send` hands a compose refusal back to the recap, which shows it, instead of toasting it; `resend` first asks `check` whether the submission may still go, and a ROUND_MOVED refusal reopens the recap (`moved`) to compose afresh; imports point into `core/`
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { getBridge, sendPromptWithin } from '@/core/lib/bridge';
@@ -37,8 +37,8 @@ export interface SubmitDeps<T> {
   sessionId: string;
   /** Composes the submission to deliver from the recap's input (`ep.compose`). */
   compose: (input: T) => Promise<{ submission: Submission }>;
-  /** Title shown in the "Sent to …" toast. */
-  recipientLabel: string;
+  /** Names a submission's recipient in the "Sent to …" toast. */
+  recipientLabel: (submission: Submission) => string;
   /** Refetch the session after a recorded result. */
   onRecorded: () => void;
   /** Whether a submission may be sent again (`ep.checkResend`); refuses ROUND_MOVED once the round changed under it. */
@@ -80,7 +80,7 @@ export function useSubmission<T>({ sessionId, compose, recipientLabel, onRecorde
         const recorded = await record(submission, { ok: true });
         if (recorded === 'recorded') {
           setState({ phase: 'delivered', submission });
-          toast.success(`Sent to ${recipientLabel}`);
+          toast.success(`Sent to ${recipientLabel(submission)}`);
         } else if (recorded === 'error') {
           // The prompt went out but its result was not recorded: refetch so the header offers "Re-send" for the pending submission.
           setState({ phase: 'idle' });

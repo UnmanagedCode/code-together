@@ -50,7 +50,7 @@ test('every outputSchema is inside cc\'s strict output subset with a root object
 test('tool audiences are cc\'s values; open_session and close_session are offered to the conductor only', () => {
   for (const tool of manifest.mcp.tools) if (tool.audience !== undefined) assert.ok(AUDIENCES.includes(tool.audience), tool.name);
   const audience = (n) => manifest.mcp.tools.find((t) => t.name === n).audience;
-  assert.deepEqual([audience('open_session'), audience('close_session'), audience('get_session')], ['conductor', 'conductor', undefined]);
+  assert.deepEqual([audience('open_session'), audience('close_session'), audience('release_round'), audience('get_session')], ['conductor', 'conductor', 'conductor', undefined]);
 });
 
 test('every tool except open_session requires `session`', () => {

@@ -1,6 +1,6 @@
 import { clean } from './core/text.js';
 
-// The text of a submitted round: what the conductor relays to the worker unchanged. Pure, and free of Node imports: the
+// The text a submitted round sends the worker, and the notice a held round sends the conductor. Pure, and free of Node imports: the
 // UI renders the submit dialog's prompt preview with it too, from the preview's `prompt` input. Header fields (ids, names,
 // paths, titles) go through clean(); thread lines are clipped to CLIP characters; the user's note and commit message go
 // verbatim. A section with nothing in it is left out.
@@ -35,7 +35,6 @@ const proposalItem = (p, extra = '') => {
 export function renderPrompt(p) {
   const { session: s, round: n, choice } = p;
   const sid = clean(s.id);
-  const worker = clean(s.worker);
   const by = (pred) => p.proposals.filter(pred);
   const list = (items, item = (x) => proposalItem(x)) => items.map(item).join('; ');
   const steps = [];
@@ -56,10 +55,8 @@ export function renderPrompt(p) {
     steps.push(`- The user's own changes outside every proposal: ${what}: ${p.userChanges.map((u) => `${clean(u.file)} ${u.place}`).join('; ')}`);
   }
   const out = [
-    `Code Together ${sid} · round ${n} submitted · ${clean(s.project)}/${clean(s.worktree)} · worker ${worker}`,
-    `Relay this message unchanged to the worker with send_prompt (sessionId ${worker}).`,
-    '',
-    `Worker — session ${sid}, round ${n}. code-together__get_round {session: "${sid}", round: ${n}} has each proposal's patch, edit and threads. Do these in order:`,
+    `Code Together ${sid} · round ${n} submitted · ${clean(s.project)}/${clean(s.worktree)}`,
+    `code-together__get_round {session: "${sid}", round: ${n}} has each proposal's patch, edit and threads. Do these in order:`,
     ...steps,
   ];
   if (stage.length) out.push('Then mark_staged every proposal you staged.');
@@ -80,5 +77,28 @@ export function renderPrompt(p) {
   out.push(choice.finish
     ? 'Finish: draft nothing more. When the steps above are done, end your turn saying so; the conductor lands the worktree.'
     : `Next: draft round ${n + 1} into the working tree, propose every change (hunks + why), then ready_round.`);
+  return out.join('\n');
+}
+
+/**
+ * What holds a submission for the conductor: the human's spec change this round (`holds.spec`), the note, and the spec,
+ * proposal or session threads with a new human message (`holds.threads`). Null: it goes to the worker at once.
+ */
+export const gateOf = (holds, note) => (holds.spec || holds.threads.length || note ? { spec: holds.spec, note, threads: holds.threads } : null);
+
+/**
+ * The notice a held round sends the conductor. `p` holds `session` {id, project, worktree, worker}, `round`, `choice`
+ * {mode, message, finish} and `gate` (`gateOf`'s result): one line per thing that waits on the conductor.
+ */
+export function renderNotice({ session: s, round: n, choice, gate }) {
+  const sid = clean(s.id);
+  const out = [
+    `Code Together ${sid} · round ${n} held for you · ${clean(s.project)}/${clean(s.worktree)} · worker ${clean(s.worker)}`,
+    `The user submitted round ${n} (${choice.mode === 'commit' ? 'Commit' : 'Continue'}${choice.finish ? ', finishing the session' : ''}); it reaches the worker once you release it. It waits on:`,
+  ];
+  if (gate.spec) out.push(`- Spec: the user changed it v${gate.spec.from} → v${gate.spec.to}; get_session has the current text.`);
+  if (gate.note) out.push(`- Note from the user [${clean(gate.note.id)}]: ${gate.note.body}`);
+  for (const t of gate.threads) out.push(`- [${clean(t.id)}] ${clean(t.place)}: ${clip(t.line)}`);
+  out.push(`Settle these with the user, then code-together__release_round {session: "${sid}"}.`);
   return out.join('\n');
 }

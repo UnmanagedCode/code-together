@@ -122,6 +122,17 @@ test('reply is the session worker\'s or a conductor\'s; opening and resolving th
   assert.ok(!names.some((n) => /thread|resolve|annotate/.test(n)), names.join(', '));
 });
 
+test('release_round is the conductor\'s alone: a worker and a session-less caller are refused before anything is read', async () => {
+  // Invariant: only a conductor releases a held round; the role check precedes every other.
+  w = await world();
+  const id = (await call('open_session', OPEN, conductor())).structured.session.id;
+  assert.equal((await call('release_round', { session: id }, worker())).code, 'NOT_CONDUCTOR');
+  assert.equal((await call('release_round', { session: id }, { project: '.conduct' })).code, 'CALLER_UNKNOWN');
+  assert.equal((await call('release_round', { session: id }, conductor())).code, 'ROUND_NOT_HELD', 'the conductor gets past the role check');
+  const manifest = (await import('../conductor.plugin.json', { with: { type: 'json' } })).default;
+  assert.equal(manifest.mcp.tools.find((t) => t.name === 'release_round').audience, 'conductor');
+});
+
 test('mark_staged and mark_committed are the session worker\'s alone', async () => {
   // Invariant: only the session's own worker reports what it staged or committed.
   w = await world();

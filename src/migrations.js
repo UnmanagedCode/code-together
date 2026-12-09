@@ -17,6 +17,14 @@ export const STEPS = [
     if (s.threads === undefined) s.threads = [];
     if (s.nextThread === undefined) s.nextThread = 1;
   },
+  // A submission's gate (what holds it for the conductor), the worker's prompt and when its notice was held.
+  (s) => {
+    for (const sub of s.submissions ?? []) {
+      if (sub.gate === undefined) sub.gate = null;
+      if (sub.prompt === undefined) sub.prompt = sub.text;
+      if (sub.heldAt === undefined) sub.heldAt = null;
+    }
+  },
 ];
 
 /** Upgrades every stored session through `STEPS`; `server.js` `start()` runs it before listening. */

@@ -1,15 +1,22 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { toast } from 'sonner';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { installBridge } from '@/core/test/fakeBridge';
 import { json } from '@/core/test/stubFetch';
 import { parseRoute } from '@/lib/route';
 import type { Blocker, Recap, SessionDetail, Submission } from '@/lib/types';
 import { backend, detail, ID, openSession, recap } from '@/test/session';
 
+const toasts = { success: vi.spyOn(toast, 'success') };
+beforeEach(() => { toasts.success.mockClear(); });
+
+/** A round that goes straight to the worker. */
 const SUB: Submission = {
-  id: 's1', round: 1, recipient: 'c1', text: 'ROUND PROMPT', status: 'pending', code: null, composedAt: 'x', deliveredAt: null, choice: { mode: 'commit', message: 'First try', finish: false },
+  id: 's1', round: 1, recipient: 'w1', text: 'ROUND PROMPT', gate: null, prompt: 'ROUND PROMPT', heldAt: null, status: 'pending', code: null, composedAt: 'x', deliveredAt: null, choice: { mode: 'commit', message: 'First try', finish: false },
 };
+/** The same round held for the conductor: `text` is the notice it is sent. */
+const HELD: Submission = { ...SUB, recipient: 'c1', text: 'ROUND NOTICE', gate: { spec: null, note: { id: 't1', body: 'thanks' }, threads: [] } };
 
 /** A session in review whose preview answers `rc`, whose compose answers `composed`, and whose re-send check answers `check`. */
 function net(rc: Partial<Recap> = {}, d: () => SessionDetail = () => detail(), composed: unknown = { ok: true, submission: SUB }, check: unknown = { ok: true, submission: SUB }) {
@@ -49,10 +56,11 @@ test('a finishing session offers neither Submit round nor Finish session', async
   expect(screen.queryByRole('button', { name: 'Finish session' })).toBeNull();
 });
 
-test('normal mode: the recap, Commit with a message, a note, and the round sent through the bridge to the conductor', async () => {
-  // Invariant: Submit composes {choice: {mode, message, finish: false}, note}, sends the composed text to its recipient, and records delivery.
+test('normal mode: the recap, Commit with a message, a note, and the held round\'s notice sent through the bridge to the conductor', async () => {
+  // Invariant: Submit composes {choice: {mode, message, finish: false}, note}, sends the composed text to its recipient, and records delivery;
+  // a note holds the round, so the dialog says so as soon as it is typed and the notice goes to the conductor.
   const bridge = installBridge();
-  const n = net();
+  const n = net({}, undefined, { ok: true, submission: HELD });
   openSession();
   const user = userEvent.setup();
   await user.click(await button('Submit round'));
@@ -66,7 +74,9 @@ test('normal mode: the recap, Commit with a message, a note, and the round sent 
   expect(within(dlg).queryByLabelText('Message (optional)')).toBeNull();
   await user.click(within(dlg).getByRole('radio', { name: 'Commit' }));
   await user.type(within(dlg).getByLabelText('Message (optional)'), 'Validate the port');
-  await user.type(within(dlg).getByLabelText('Note to the worker (optional)'), 'thanks');
+  expect(dlg.textContent).toContain('It goes straight to the worker.');
+  await user.type(within(dlg).getByLabelText('Note (optional)'), 'thanks');
+  expect(dlg.textContent).toContain('It waits for the conductor (your note), who settles it with you, then sends it to the worker.');
   await user.click(within(dlg).getByRole('button', { name: 'Prompt preview' }));
   // The preview is what would be sent, rendered from the recap's prompt input: it follows the input without asking again.
   const shown = within(dlg).getByLabelText('Prompt preview').textContent;
@@ -76,8 +86,40 @@ test('normal mode: the recap, Commit with a message, a note, and the round sent 
   await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
   await waitFor(() => expect(results(n)).toEqual([{ ok: true }]));
   expect(composes(n)).toEqual([{ choice: { mode: 'commit', message: 'Validate the port', finish: false }, note: 'thanks' }]);
-  expect(bridge.sendPrompt).toHaveBeenCalledWith('c1', 'ROUND PROMPT');
+  expect(bridge.sendPrompt).toHaveBeenCalledWith('c1', 'ROUND NOTICE');
+  await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Sent to the conductor'));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+test('a round with nothing to settle goes straight to the worker: the dialog says so, the bridge sends to the worker, the toast names it', async () => {
+  // Invariant: with no gate, the submission's recipient is the worker and nothing mentions the conductor's release.
+  const bridge = installBridge();
+  const n = net();
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Submit round'));
+  const dlg = await dialog();
+  await recapReady();
+  expect(dlg.textContent).toContain('It goes straight to the worker.');
+  expect(within(dlg).queryByText(/once the conductor releases it/)).toBeNull();
+  await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
+  await waitFor(() => expect(results(n)).toEqual([{ ok: true }]));
+  expect(bridge.sendPrompt).toHaveBeenCalledWith('w1', 'ROUND PROMPT');
+  await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Sent to the worker'));
+});
+
+test('what the recap says holds the round shows before any note: the spec change and the new comments, and the preview says when the worker gets it', async () => {
+  // Invariant: the dialog's description follows the shared `gateOf`, so it names every reason the backend will hold the round for.
+  installBridge();
+  net({ holds: { spec: { from: 1, to: 2 }, threads: [{ id: 't4', place: 'on p1', line: 'why?' }, { id: 't5', place: 'the spec#L2', line: 'q' }] } });
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Finish session'));
+  const dlg = await dialog();
+  await recapReady();
+  expect(dlg.textContent).toContain('It waits for the conductor (your spec change v1 → v2 · 2 new comments), who settles it with you, then sends it to the worker. Then the conductor lands the worktree.');
+  await user.click(within(dlg).getByRole('button', { name: 'Prompt preview' }));
+  expect(within(dlg).getByText('The worker gets this once the conductor releases it, with the spec and threads as they are then.')).toBeTruthy();
 });
 
 test('normal mode: Commit is disabled while nothing is approved or staged, and an empty message leaves it to the worker', async () => {
@@ -246,9 +288,30 @@ test('the header offers Re-send for a submission not recorded as delivered, with
   net({}, () => detail({ submissions: [SUB] }, { lastSubmission: { id: 's1', round: 1, status: 'pending', code: null } }));
   openSession();
   const resend = await button('Re-send');
-  expect(document.getElementById(resend.getAttribute('aria-describedby')!)?.textContent).toContain('re-sending could deliver it twice');
+  expect(document.getElementById(resend.getAttribute('aria-describedby')!)?.textContent).toBe('It may already have reached the worker, so re-sending could deliver it twice.');
   await userEvent.setup().click(resend);
-  await waitFor(() => expect(bridge.sendPrompt).toHaveBeenCalledWith('c1', 'ROUND PROMPT'));
+  await waitFor(() => expect(bridge.sendPrompt).toHaveBeenCalledWith('w1', 'ROUND PROMPT'));
+});
+
+test('the Re-send warning names the held submission\'s recipient, the conductor', async () => {
+  installBridge();
+  net({}, () => detail({ submissions: [{ ...HELD, status: 'pending' }] }, { lastSubmission: { id: 's1', round: 1, status: 'pending', code: null } }));
+  openSession();
+  const resend = await button('Re-send');
+  expect(document.getElementById(resend.getAttribute('aria-describedby')!)?.textContent).toContain('already have reached the conductor');
+});
+
+test('a round held for the conductor shows a banner with what it waits on and no Re-send; Submit stays enabled', async () => {
+  // Invariant: a held round is the conductor's move: nothing to re-send, and submitting again is how the user replaces it.
+  installBridge();
+  const held = { ...HELD, status: 'held' as const, gate: { spec: { from: 1, to: 2 }, note: { id: 't1', body: 'thanks' }, threads: [{ id: 't4', place: 'on p1', line: 'why?' }] } };
+  net({}, () => detail({ submissions: [held] }, { turn: 'conductor', lastSubmission: { id: 's1', round: 1, status: 'held', code: null } }));
+  openSession();
+  const banner = await screen.findByLabelText('Held for the conductor');
+  expect(banner.textContent).toContain('Round 1 is waiting for the conductor: your spec change v1 → v2 · your note · 1 new comment.');
+  expect(banner.textContent).toContain('Submitting again replaces it.');
+  expect(screen.queryByRole('button', { name: 'Re-send' })).toBeNull();
+  expect(((await button('Submit round')) as HTMLButtonElement).disabled).toBe(false);
 });
 
 test('a retried send the round has moved under is not sent: the recap reopens, saying so, from that submission\'s choice', async () => {
@@ -287,4 +350,13 @@ test('Re-send of a finish the round has moved under reopens the recap in finish 
   expect(await screen.findByRole('heading', { name: 'Finish the session after round 1' })).toBeTruthy();
   expect(parseRoute(location.search).finish).toBe('1');
   expect(bridge.sendPrompt).not.toHaveBeenCalled();
+});
+
+test('a closed session shows no held banner: nothing is left to submit again', async () => {
+  installBridge();
+  const held = { ...HELD, status: 'held' as const, gate: { spec: null, note: { id: 't1', body: 'x' }, threads: [] } };
+  net({}, () => detail({ submissions: [held] }, { status: 'closed', outcome: 'abandoned', turn: 'done', lastSubmission: { id: 's1', round: 1, status: 'held', code: null } }));
+  openSession();
+  await screen.findByRole('heading', { name: 'Validate the port' });
+  expect(screen.queryByLabelText('Held for the conductor')).toBeNull();
 });

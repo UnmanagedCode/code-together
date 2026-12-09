@@ -15,11 +15,12 @@ export const MAX_TITLE_CHARS = 120;
 const now = () => new Date().toISOString();
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
 
-/** Whose move it is: the worker drafts, the human reviews, a submission is on its way, or the session is over. */
+/** Whose move it is: the worker drafts, the human reviews, a submission is on its way, the conductor holds a submitted round, or the session is over. */
 export function turnOf(session) {
   if (session.status !== 'active') return 'done';
   const last = session.submissions[session.submissions.length - 1];
   if (last && (last.status === 'pending' || last.status === 'failed')) return 'sending';
+  if (last?.status === 'held') return 'conductor';
   return currentRound(session).state === 'review' ? 'human' : 'worker';
 }
 
