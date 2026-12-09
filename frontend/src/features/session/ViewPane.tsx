@@ -14,6 +14,7 @@ import { useThreads } from '@/state/threads';
 import { HunkLink } from '@/features/round/HunkLink';
 import { CommitList } from './CommitList';
 import { FileList } from './FileList';
+import { buildTree, firstFile } from './fileTree';
 
 /** The views shown as a file list beside the open file's diff (Round has its own pane). */
 export type FileView = Exclude<ViewName, 'round'>;
@@ -46,9 +47,11 @@ function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSu
 
 /**
  * One view of the session: its file list (and in Whole worktree the commits) beside the open file's diff; on a phone the
- * list, or the open file with a way back.
+ * list, or the open file with a way back. The collapsed folders of the list are the caller's (`collapsed`).
  */
-export function ViewPane({ detail, view, route }: { detail: SessionDetail; view: FileView; route: Route }) {
+export function ViewPane({ detail, view, route, collapsed, onCollapsedChange }: {
+  detail: SessionDetail; view: FileView; route: Route; collapsed: ReadonlySet<string>; onCollapsedChange: (next: ReadonlySet<string>) => void;
+}) {
   const wide = useMediaQuery(WIDE_QUERY);
   const listing = detail.views![view];
   const commit = view === 'whole' ? route.commit : undefined;
@@ -56,14 +59,16 @@ export function ViewPane({ detail, view, route }: { detail: SessionDetail; view:
   const files: FileEntry[] | undefined = commit ? commitFiles.data?.files : listing.files;
   const commits = view === 'whole' ? detail.views!.whole.commits : null;
 
-  const chosen = route.file ?? (wide ? files?.[0]?.path : undefined);
+  // On a wide screen the default is the tree's top file, the first row of the list.
+  const top = useMemo(() => (files ? firstFile(buildTree(files)) : undefined), [files]);
+  const chosen = route.file ?? (wide ? top : undefined);
   const entry = files?.find((f) => f.path === chosen);
   const list = (
     <>
       {commits && commits.length > 0 && <CommitList commits={commits} selected={commit} />}
       {commit && commitFiles.error ? <ErrorState error={commitFiles.error} onRetry={() => commitFiles.reload()} />
         : !files ? <Loading label="Loading files" />
-          : files.length ? <FileList files={files} selected={chosen} label={LIST_LABEL[view]} />
+          : files.length ? <FileList files={files} selected={chosen} label={LIST_LABEL[view]} collapsed={collapsed} onCollapsedChange={onCollapsedChange} />
             : <Empty title={commit ? 'This commit changes no files' : EMPTY[view]} />}
     </>
   );

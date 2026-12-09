@@ -1,0 +1,119 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { expect, test } from 'vitest';
+import type { FileEntry } from '@/core/lib/types';
+import { navigate, parseRoute, useRoute } from '@/lib/route';
+import { FileList } from './FileList';
+
+const entry = (p: string, over: Partial<FileEntry> = {}): FileEntry => ({ path: p, oldPath: null, status: 'modified', binary: false, tooLarge: false, additions: 2, deletions: 1, hunkIds: [], sig: p, ...over });
+const FILES = [entry('z.md', { status: 'added', additions: 4, deletions: 0 }), entry('src/a.js'), entry('src/lib/x.js', { status: 'deleted', additions: 0, deletions: 7 }), entry('test/t.js')];
+
+/** FileList as the session page holds it: collapse in state, the selected file from the route. */
+function Page({ files = FILES, initial = new Set<string>() }: { files?: FileEntry[]; initial?: ReadonlySet<string> }) {
+  const route = useRoute();
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(initial);
+  return <FileList files={files} selected={route.file} label="Whole worktree files" collapsed={collapsed} onCollapsedChange={setCollapsed} />;
+}
+const tree = () => screen.getByRole('tree', { name: 'Whole worktree files' });
+const item = (name: string | RegExp) => within(tree()).getByRole('treeitem', { name });
+const labels = () => within(tree()).getAllByRole('treeitem').map((r) => r.textContent);
+const focused = () => document.activeElement?.textContent;
+
+test('the tree is named by its label; file rows keep status, counts and full path; the open file is selected', () => {
+  // Invariant: a file row says what changed (status letter and its name, +/−), carries its full path, and only the route's file is selected.
+  history.replaceState(null, '', '?file=src/lib/x.js');
+  render(<Page />);
+  expect(labels()).toEqual(['src', 'lib', expect.stringContaining('x.js'), expect.stringContaining('a.js'), 'test', expect.stringContaining('t.js'), expect.stringContaining('z.md')]);
+  const x = item(/x\.js/);
+  expect(within(x).getByLabelText('deleted').textContent).toBe('D');
+  expect(x.textContent).toContain('+0');
+  expect(x.textContent).toContain('−7');
+  expect(within(x).getByTitle('src/lib/x.js')).toBeTruthy();
+  expect(x.getAttribute('aria-selected')).toBe('true');
+  expect(x.getAttribute('aria-level')).toBe('3');
+  expect(within(tree()).getAllByRole('treeitem').filter((r) => r.getAttribute('aria-selected') === 'true')).toEqual([x]);
+  expect(item('src').getAttribute('aria-expanded')).toBe('true');
+});
+
+test('clicking a file opens it; clicking a folder collapses and expands it', async () => {
+  // Invariant: a file row's click routes to `file=`; a folder row's click toggles its subtree and its aria-expanded.
+  render(<Page />);
+  const user = userEvent.setup();
+  await user.click(item(/t\.js/));
+  expect(parseRoute(location.search)).toEqual({ file: 'test/t.js' });
+  await user.click(item('src'));
+  expect(item('src').getAttribute('aria-expanded')).toBe('false');
+  expect(labels()).toEqual(['src', 'test', expect.stringContaining('t.js'), expect.stringContaining('z.md')]);
+  await user.click(item('src'));
+  expect(item('src').getAttribute('aria-expanded')).toBe('true');
+  expect(within(tree()).queryByRole('treeitem', { name: /x\.js/ })).toBeTruthy();
+});
+
+test('the arrow keys, Home and End move focus through the visible rows without opening anything; Enter and Space act', async () => {
+  // Invariant: the APG tree keys move a single roving tab stop; only Enter/Space (or a click) open a file or toggle a folder.
+  render(<Page />);
+  const user = userEvent.setup();
+  const stops = () => within(tree()).getAllByRole('treeitem').filter((r) => r.tabIndex === 0);
+  expect(stops()).toEqual([item('src')]);
+  await user.tab();
+  expect(focused()).toBe('src');
+  await user.keyboard('{ArrowDown}');
+  expect(focused()).toBe('lib');
+  await user.keyboard('{ArrowLeft}');
+  expect(item('lib').getAttribute('aria-expanded')).toBe('false');
+  expect(focused()).toBe('lib');
+  await user.keyboard('{ArrowRight}');
+  expect(item('lib').getAttribute('aria-expanded')).toBe('true');
+  expect(focused()).toBe('lib');
+  await user.keyboard('{ArrowRight}');
+  expect(focused()).toContain('x.js');
+  await user.keyboard('{ArrowLeft}');
+  expect(focused()).toBe('lib');
+  await user.keyboard('{ArrowUp}');
+  expect(focused()).toBe('src');
+  await user.keyboard('{End}');
+  expect(focused()).toContain('z.md');
+  await user.keyboard('{Home}');
+  expect(focused()).toBe('src');
+  expect(stops()).toEqual([item('src')]);
+  expect(parseRoute(location.search)).toEqual({});
+  await user.keyboard(' ');
+  expect(item('src').getAttribute('aria-expanded')).toBe('false');
+  await user.keyboard('{Enter}');
+  expect(item('src').getAttribute('aria-expanded')).toBe('true');
+  await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+  expect(focused()).toContain('a.js');
+  expect(stops()).toEqual([item(/a\.js/)]);
+  expect(parseRoute(location.search)).toEqual({});
+  await user.keyboard('{Enter}');
+  expect(parseRoute(location.search)).toEqual({ file: 'src/a.js' });
+});
+
+test('selecting a file inside a collapsed folder opens its folders; the user can collapse them again', async () => {
+  // Invariant: a jump or link to a file always lands on a visible row, and reveal happens on a change of file only.
+  render(<Page initial={new Set(['src', 'src/lib'])} />);
+  expect(within(tree()).queryByRole('treeitem', { name: /x\.js/ })).toBeNull();
+  act(() => navigate({ file: 'src/lib/x.js' }));
+  expect(item(/x\.js/).getAttribute('aria-selected')).toBe('true');
+  expect(item('src').getAttribute('aria-expanded')).toBe('true');
+  await userEvent.setup().click(item('src'));
+  expect(item('src').getAttribute('aria-expanded')).toBe('false');
+  expect(within(tree()).queryByRole('treeitem', { name: /x\.js/ })).toBeNull();
+});
+
+test('a file opened from a cold link inside a collapsed folder is revealed on mount', () => {
+  // Invariant: a FileList mounted with a selected file shows that file's row.
+  history.replaceState(null, '', '?file=test/t.js');
+  render(<Page initial={new Set(['test'])} />);
+  expect(item(/t\.js/).getAttribute('aria-selected')).toBe('true');
+});
+
+test('names that look like markup render as text', () => {
+  // Invariant: a path reaches the DOM as text only, never as elements.
+  const evil = '<img src=x onerror=alert(1)>/<b>x</b>.js';
+  render(<Page files={[entry(evil)]} />);
+  expect(tree().querySelector('img, b')).toBeNull();
+  expect(tree().textContent).toContain('<img src=x onerror=alert(1)>');
+  expect(within(tree()).getByTitle(evil)).toBeTruthy();
+});

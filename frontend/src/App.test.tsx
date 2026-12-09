@@ -88,7 +88,7 @@ test('a session shows its spec and Round\'s changes; the tabs switch the view an
   const user = userEvent.setup();
   await user.click(screen.getByRole('tab', { name: /Staged/ }));
   expect(parseRoute(location.search)).toEqual({ session: 's-0123456789', view: 'staged' });
-  expect(within(screen.getByRole('list', { name: 'Staged files' })).getAllByRole('button').map((b) => b.textContent)).toEqual([expect.stringContaining('b.js')]);
+  expect(within(screen.getByRole('tree', { name: 'Staged files' })).getAllByRole('treeitem').map((b) => b.textContent)).toEqual([expect.stringContaining('b.js')]);
   expect(await code('staged:b.js')).toBeTruthy();
   expect(api.calls.some((c) => c.url.searchParams.get('view') === 'staged' && c.url.searchParams.get('path') === 'b.js')).toBe(true);
 });
@@ -105,6 +105,49 @@ test('Whole worktree drills into a commit read-only and back to all changes', as
   expect(screen.getByText(/read-only/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: /All changes/ }));
   expect(await code('whole:a.js')).toBeTruthy();
+});
+
+test('a collapsed folder stays collapsed across a refetch, an opened file and a tab switch; each file view keeps its own', async () => {
+  // Invariant: collapse is session-page state per file view, untouched by the detail refetching or the list remounting.
+  const d = detail();
+  d.views!.whole.files = [entry('README.md'), entry('src/x.js'), entry('test/y.js')];
+  // The collapsed folders never hold the wide default (the tree's first file): opening that file reveals its folders.
+  d.views!.staged.files = [entry('app/r.js'), entry('lib/s.js')];
+  const api = sessionWorld(d);
+  history.replaceState(null, '', '?session=s-0123456789&view=whole');
+  render(<App />);
+  const user = userEvent.setup();
+  const tree = (name: string) => screen.getByRole('tree', { name });
+  const folder = (name: string, label: string) => within(tree(name)).getByRole('treeitem', { name: label });
+  await code('whole:src/x.js');
+  await user.click(folder('Whole worktree files', 'test'));
+  expect(folder('Whole worktree files', 'test').getAttribute('aria-expanded')).toBe('false');
+  const before = api.count('GET api/sessions/s-0123456789');
+  act(() => FakeEventSource.last!.emit({ id: 's-0123456789', rev: 2 }));
+  await waitFor(() => expect(api.count('GET api/sessions/s-0123456789')).toBe(before + 1));
+  expect(folder('Whole worktree files', 'test').getAttribute('aria-expanded')).toBe('false');
+  await user.click(within(tree('Whole worktree files')).getByRole('treeitem', { name: /README\.md/ }));
+  expect(await code('whole:README.md')).toBeTruthy();
+  expect(folder('Whole worktree files', 'test').getAttribute('aria-expanded')).toBe('false');
+  await user.click(screen.getByRole('tab', { name: /Staged/ }));
+  expect(folder('Staged files', 'lib').getAttribute('aria-expanded')).toBe('true');
+  await user.click(folder('Staged files', 'lib'));
+  await user.click(screen.getByRole('tab', { name: /Whole/ }));
+  expect(folder('Whole worktree files', 'test').getAttribute('aria-expanded')).toBe('false');
+  expect(within(tree('Whole worktree files')).queryByRole('treeitem', { name: /y\.js/ })).toBeNull();
+  await user.click(screen.getByRole('tab', { name: /Staged/ }));
+  expect(folder('Staged files', 'lib').getAttribute('aria-expanded')).toBe('false');
+});
+
+test('on a wide screen with no file chosen, the tree\'s first file opens', async () => {
+  // Invariant: the default open file is the top file row of the tree (folders first), not the listing's first entry.
+  const d = detail();
+  d.views!.whole.files = [entry('README.md'), entry('src/x.js')];
+  sessionWorld(d);
+  history.replaceState(null, '', '?session=s-0123456789&view=whole');
+  render(<App />);
+  expect(await code('whole:src/x.js')).toBeTruthy();
+  expect(within(screen.getByRole('tree', { name: 'Whole worktree files' })).getByRole('treeitem', { name: /x\.js/ }).getAttribute('aria-selected')).toBe('true');
 });
 
 test('Open in editor appears on Whole worktree files, and Open L… on each of their hunks, only with the cc bridge', async () => {
