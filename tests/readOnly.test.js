@@ -351,7 +351,7 @@ test('opening, replying to, resolving and following threads of every kind, while
   assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
 });
 
-test('submitting rounds (a failed send, a re-compose, delivery, a Finish), the worker\'s get_round patches and marks, and History leave the checkout, git and TMPDIR untouched by the plugin', async () => {
+test('submitting rounds (a failed send, its re-send check, a re-compose, delivery, a Finish), the worker\'s get_round patches and marks, and History leave the checkout, git and TMPDIR untouched by the plugin', async () => {
   // Invariant: the submission surface writes the store only: around every plugin call (REST and MCP in both formats),
   // between the worker's own git writes, the whole tree is byte- and mtime-identical, and no private dir is left.
   w = await world();
@@ -384,13 +384,14 @@ test('submitting rounds (a failed send, a re-compose, delivery, a Finish), the w
   w.wt.write('a.js', editLines({ 2: 'two', 12: 'TWELVE', 13: 'thirteen' }));
   w.wt.write('mine.txt', 'mine\n');
   const commit = w.wt.git('rev-parse', 'HEAD');
-  await still('verdicts, preview, a failed send, a re-compose and delivery', async () => {
+  await still('verdicts, preview, a failed send, its re-send check, a re-compose and delivery', async () => {
     await call('PUT', `/sessions/${id}/proposals/${ids['a.js']}/verdict`, { verdict: 'approved' });
     await call('PUT', `/sessions/${id}/proposals/${ids['r.txt']}/verdict`, { verdict: 'rejected' });
     const choice = { mode: 'commit', message: 'Twelve', finish: false };
     await call('POST', `/sessions/${id}/submissions/preview`, { choice, note: 'note' });
     const first = (await call('POST', `/sessions/${id}/submissions`, { choice, note: 'note' })).submission;
     await call('POST', `/sessions/${id}/submissions/${first.id}/result`, { ok: false, code: 'SEND_FAILED' });
+    assert.equal((await call('POST', `/sessions/${id}/submissions/${first.id}/check`, {})).submission.id, first.id); // reads the checkout for the fingerprint
     const second = (await call('POST', `/sessions/${id}/submissions`, { choice })).submission;
     await call('POST', `/sessions/${id}/submissions/${second.id}/result`, { ok: true });
     await readAll(id, commit);
