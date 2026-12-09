@@ -94,7 +94,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
         <dt className="text-muted-foreground">Where</dt>
         <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
           {places(p, session, !!past).map((pl) => (
-            <span key={pl.key} className="flex min-w-0 items-center gap-1">
+            <span key={pl.key} className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1">
               <FilePath path={pl.file} className="text-xs" />
               <span className="shrink-0 text-xs text-muted-foreground">{pl.text}</span>
               {pl.link && <a href={pl.link} className="shrink-0 text-xs text-primary underline-offset-2 hover:underline">Open in editor</a>}
