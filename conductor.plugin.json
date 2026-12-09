@@ -1408,7 +1408,7 @@
                       "string",
                       "null"
                     ],
-                    "description": "The proposal's changes as they are in the working tree now, the user's edits included, as a unified diff: `git apply --cached` stages it, `git apply -R` reverts it. Only for the round in review, or the last submitted round while you work it; null otherwise, when the proposal is lost, or when none of it is left unstaged. File-level changes (binary, too large, mode or rename only) are not in it: `git add -- <path>` stages one."
+                    "description": "The proposal's changes as they are in the working tree now, the user's edits included, as a unified diff: `git apply --cached` stages it, `git apply -R` reverts it. Only for the round in review, or the last submitted round while you work it; null otherwise, when the proposal is lost, or when none of it is left unstaged. An entangled proposal's patch may be partial or null: a change it shares with its partners travels in the lowest-id partner's patch. File-level changes (binary, too large, mode or rename only) are not in it: `git add -- <path>` stages one."
                   },
                   "threads": {
                     "type": "array",

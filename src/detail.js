@@ -88,6 +88,23 @@ export const roundHistory = (id, n) => attempt(() => {
   };
 });
 
+/**
+ * Each live proposal's hunks to patch: a hunk an entangled group shares goes to its lowest-id member only, so every live
+ * hunk is in one patch and the group's patches apply one after another. A lost proposal gets none.
+ */
+function patchHunks(live) {
+  const taken = new Set();
+  const out = new Map();
+  const ids = Object.keys(live.proposals).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  for (const pid of ids) {
+    const att = live.proposals[pid];
+    if (att.live === 'lost') continue;
+    out.set(pid, att.liveHunks.filter((h) => !taken.has(h.id)));
+    for (const h of att.liveHunks) taken.add(h.id);
+  }
+  return out;
+}
+
 const MARK = { ctx: ' ', add: '+', del: '-' };
 const hunkText = ({ id, file, header, kind, lines }) => ({ id, file, header: kind === 'text' ? header : null, lines: lines.map((l) => MARK[l.t] + l.text) });
 
@@ -99,8 +116,9 @@ const defaultRound = (session) => (currentRound(session).state === 'drafting' &&
  * are (an edited region with its proposed → yours rows), the user's changes outside them and, while it is drafting,
  * the live hunks no proposal lists. A submitted round reads these from its frozen record. Each proposal's `patch` is
  * its attributed hunks as they are in the Round view now (the user's edits included), for the round the working tree
- * is attributed to (`workRound`: in review, or the last submitted one while the worker works it); null otherwise, when
- * it is lost, or when nothing of it is left in the Round view. The spec part is the current version and its diff from
+ * is attributed to (`workRound`: in review, or the last submitted one while the worker works it), a hunk an entangled
+ * group shares in its lowest-id member's only (`patchHunks`); null otherwise, when it is lost, or when nothing of it
+ * is left to patch. The spec part is the current version and its diff from
  * the one before. Each proposal names its threads (`threads`, `commented` when one is open); `threads` are the round's
  * (`roundThreads`). The checkout must be readable (its refusal otherwise).
  */
@@ -110,6 +128,7 @@ export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id,
   if (!round) return refuse('ROUND_UNKNOWN', `session ${id} has no round ${n}`);
   const snap = await env.snapshot();
   const live = round === workRound(session) ? attributeRound(session, snap, round) : null;
+  const toPatch = live ? patchHunks(live) : new Map();
   const spec = specView(session, currentSpec(session).v);
   const drafting = round === currentRound(session) && round.state === 'drafting';
   return {
@@ -118,13 +137,12 @@ export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id,
     spec: { version: spec.version, diff: spec.diff },
     proposals: roundProposals(session, round.n).map((p) => {
       const att = round.record?.proposals[p.id] ?? live?.proposals[p.id];
-      const now = live?.proposals[p.id];
       const { state, edited, lost } = proposalState(p, att);
       return {
         id: p.id, title: p.title, why: p.why, specRef: p.specRef, state, edited, lost, entangledWith: att?.entangledWith ?? [], commented: commented(session, p.id),
         hunks: p.hunks.map(({ id: hid, file, kind, header }) => ({ id: hid, file, header: kind === 'text' ? header : null })),
         regions: (att?.regions ?? []).map(({ file, startLine, endLine, byFile, live: where, edit }) => ({ file, startLine, endLine, byFile, live: where, edit })),
-        patch: now && now.live !== 'lost' ? patchOf(now.liveHunks, snap.views.round.files) : null,
+        patch: toPatch.has(p.id) ? patchOf(toPatch.get(p.id), snap.views.round.files) : null,
         threads: proposalThreads(session, p.id).map((t) => t.id),
       };
     }),

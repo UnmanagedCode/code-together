@@ -43,7 +43,7 @@ export const markStaged = (id, pids, caller) => attempt(() => inSession(id, asyn
 
 /**
  * Worker only. Marks every staged proposal committed in `sha` (a full sha or a prefix of at least 7 of a commit of
- * merge-base..HEAD, else COMMIT_NOT_IN_SESSION) and records the commit on the last submitted round. Nothing staged:
+ * merge-base..HEAD, else COMMIT_NOT_IN_SESSION) and records the commit on every submitted round owning one of them. Nothing staged:
  * NOTHING_STAGED.
  */
 export const markCommitted = (id, sha, caller) => attempt(() => inSession(id, async (session, env) => {
@@ -59,6 +59,7 @@ export const markCommitted = (id, sha, caller) => attempt(() => inSession(id, as
   const at = new Date().toISOString();
   for (const p of staged) p.outcome = { value: 'committed', sha: hit.sha, seq, at };
   const commit = { sha: hit.sha, subject: hit.subject };
-  lastSubmitted(session).commit = commit;
+  const owners = new Set(staged.map((p) => p.round));
+  for (const r of session.rounds) if (r.state === 'submitted' && owners.has(r.n)) r.commit = commit;
   return { ok: true, commit, proposals: staged.map((p) => p.id) };
 }));

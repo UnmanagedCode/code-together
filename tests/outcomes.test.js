@@ -141,3 +141,73 @@ test('patches carry new, deleted, executable, no-newline and oddly named files, 
   assert.equal(fs.readFileSync(path.join(w.wt.dir, 'noeol.txt'), 'utf8'), 'a\nb');
   assert.equal(fs.readFileSync(path.join(w.wt.dir, 'sp ace.txt'), 'utf8'), 'x\n');
 });
+
+/**
+ * Round 1 with an entangled pair: hunks at a.js 5/15/25/35, p1 = [5, 25], p2 = [15, 35]; the user's edit of line 10
+ * joins the hunks at 5 and 15 into one live hunk. Both proposals get `verdict`, the round is delivered, and its patches
+ * come back by proposal id.
+ */
+async function entangled(verdict) {
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  w.wt.write('a.js', a40({ 5: 'five', 15: 'fifteen', 25: 'twentyfive', 35: 'thirtyfive' }));
+  const [h5, h15, h25, h35] = (await roundHunks(id))['a.js'];
+  await ok('propose', { session: id, proposals: [{ title: 'Odd', why: 'o', hunks: [h5, h25] }, { title: 'Even', why: 'e', hunks: [h15, h35] }] }, worker());
+  await ok('ready_round', { session: id }, worker());
+  w.wt.write('a.js', a40({ 5: 'five', 10: 'TEN', 15: 'fifteen', 25: 'twentyfive', 35: 'thirtyfive' }));
+  const { proposals } = await getSession(id);
+  assert.deepEqual(proposals.map((p) => p.attribution.entangledWith), [['p2'], ['p1']], 'the edit entangles p1 and p2');
+  await setVerdict(id, 'p1', verdict);
+  await setVerdict(id, 'p2', verdict);
+  await deliver(id);
+  const round = await ok('get_round', { session: id }, worker());
+  return { id, patch: Object.fromEntries(round.proposals.map((p) => [p.id, p.patch])) };
+}
+
+test('an entangled pair\'s patches share no hunk: approved, both apply and stage every change, and both mark staged', async () => {
+  // Invariant: each live hunk travels in exactly one member's patch (the shared one in the lowest id's), so applying
+  // every approved patch in turn succeeds and leaves nothing of the group in Round; mark_staged checks each member's
+  // whole attribution, so the group is staged only once every member's patch is applied.
+  const { id, patch } = await entangled('approved');
+  const early = await mcp('mark_staged', { session: id, proposals: ['p2'] }, worker());
+  assert.equal(early.code, 'STILL_UNSTAGED', 'p2 still has its shared hunk and its own in Round');
+  apply(patch.p1, '--cached');
+  apply(patch.p2, '--cached');
+  assert.equal(w.wt.git('diff', '--no-color'), '', 'nothing of the group is left unstaged');
+  assert.equal(w.wt.git('show', ':a.js'), a40({ 5: 'five', 10: 'TEN', 15: 'fifteen', 25: 'twentyfive', 35: 'thirtyfive' }).trimEnd());
+  assert.deepEqual((await ok('mark_staged', { session: id, proposals: ['p1', 'p2'] }, worker())).proposals, [{ id: 'p1', state: 'staged' }, { id: 'p2', state: 'staged' }]);
+});
+
+test('an entangled pair\'s patches share no hunk: rejected, both revert and restore the index\'s lines', async () => {
+  // Invariant: `git apply -R` of every rejected member's patch in turn succeeds and reverts the whole group, the user's
+  // joining edit included.
+  const { patch } = await entangled('rejected');
+  apply(patch.p1, '-R');
+  apply(patch.p2, '-R');
+  assert.equal(fs.readFileSync(path.join(w.wt.dir, 'a.js'), 'utf8'), a40());
+});
+
+test('a commit holding staged proposals of several rounds is recorded on each of those rounds', async () => {
+  // Invariant: mark_committed stamps `commit` on every submitted round owning a proposal it commits, so History shows the
+  // commit wherever it shows a Committed card (round 1 Continue, round 2 Finish with Commit).
+  const { id, patch } = await submitted();
+  apply(patch.p1, '--cached');
+  apply(patch.p4, '--cached');
+  apply(patch.p2, '-R');
+  await ok('mark_staged', { session: id, proposals: ['p1', 'p4'] }, worker());
+  // Round 2: p3's b.js change, left without a verdict, proposed again.
+  await ok('propose', { session: id, proposals: [{ title: 'Five again', why: 'b five', hunks: (await roundHunks(id))['b.js'] }] }, worker());
+  await ok('ready_round', { session: id }, worker());
+  await setVerdict(id, 'p5', 'approved');
+  await deliver(id, { mode: 'commit', message: null, finish: true });
+  const r2 = await ok('get_round', { session: id }, worker());
+  assert.equal(r2.round.n, 2);
+  apply(r2.proposals.find((p) => p.id === 'p5').patch, '--cached');
+  await ok('mark_staged', { session: id, proposals: ['p5'] }, worker());
+  w.wt.git('commit', '-q', '-m', 'Both rounds');
+  const sha = w.wt.git('rev-parse', 'HEAD');
+  await ok('mark_committed', { session: id, sha }, worker());
+  const commit = { sha, subject: 'Both rounds' };
+  assert.deepEqual(store.read(id).rounds.map((r) => [r.n, r.commit]), [[1, commit], [2, commit]]);
+});
