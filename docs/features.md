@@ -39,7 +39,7 @@ Who may change the working tree depends on the round's state:
 | State | The working tree is | The Round tab shows |
 |---|---|---|
 | `drafting` | the worker's: it writes the draft and proposes it | the banner "Worker is drafting round n — leave the files alone until it is ready."; the proposals so far, read-only (chip **Proposed**); **Not proposed**: live hunks no proposal lists yet |
-| `review` (after the worker's `ready_round`) | yours: every change in it is read as your edit | the hint "Edit the files in your own editor; changes show here within seconds."; the proposals to judge; **Your changes outside any proposal** |
+| `review` (after the worker's `ready_round`) | yours: every change in it is read as your edit | the hint "Edit the files in your own editor; changes show here within seconds."; the proposals to judge; **Your changes outside any proposal**; with no proposals, **Nothing left to review** (what to do next, by whether Staged holds files: Submit round to commit it, Finish session, or submit with a note for more) |
 
 Proposals are in file → line order of their first hunk.
 
@@ -80,7 +80,7 @@ The exact rules and their limits are in [architecture.md](architecture.md#attrib
 
 **Submit round** (or **Finish session**) opens the submit dialog; nothing is written until you send it.
 
-- **Recap:** "2 approved (1 with your edit) · 1 rejected · 1 without a verdict · 1 lost · 2 of your changes outside proposals", then "3 threads with new comments · spec changed v3 → v4" (threads whose newest message is yours: the worker answers each). Parts that are zero are left out. It follows your verdicts and edits while open.
+- **Recap:** "2 approved (1 with your edit) · 1 rejected · 1 without a verdict · 1 lost · 2 of your changes outside proposals", then "3 threads with new comments · spec changed v3 → v4" (threads whose newest message is yours: the worker answers each). Parts that are zero are left out; a round with no proposals starts "No proposals". It follows your verdicts and edits while open.
 - **When the worker has staged what you approved:** **Continue — keep it staged**, or **Commit** with **Message (optional)** ("Empty: the worker writes it"). Commit is disabled, saying why, while nothing is approved or staged.
 - **Note to the worker (optional):** kept in the session as a session thread the worker answers.
 - **Prompt preview:** the prompt exactly as it would be sent, following your input.
@@ -92,7 +92,7 @@ The exact rules and their limits are in [architecture.md](architecture.md#attrib
 
 ## History
 
-Every round, newest first: its number, state, choice ("Continue", "Commit: “message”", "Finish · Commit"), commit (short sha and subject, once the worker reports it), spec version and tally. A submitted round expands (`round` in the route) into what was frozen when it was submitted — nothing is re-read from git:
+Every round, newest first: its number, state, choice ("Continue", "Commit: “message”", "Finish · Commit"), commit (short sha and subject, once the worker reports it), spec version and tally ("No proposals" for an empty round). A submitted round expands (`round` in the route) into what was frozen when it was submitted — nothing is re-read from git:
 
 - its proposal cards with their verdicts, the worker's outcome as the state chip (**Staged**, **Committed `<sha>`**), their changes and "proposed → yours" edit rows as they were, and their threads among the round's; no verdict, comment or Open in editor;
 - **Your changes outside any proposal** as they were;
@@ -128,11 +128,11 @@ The manifest (`conductor.plugin.json`) owns each tool's input and output schema;
 | `get_session` | any | The session summary, the current spec (with its diff from the version before), and each view's files and hunk count (Whole worktree also its commits; Round its `unproposed` hunk ids while drafting and the user's `userChanges` in review), or `viewError`. |
 | `update_spec` | the session's worker, or the conductor | Writes a new spec version from `base` (the version edited), with an optional `note`. A stale `base` refuses `SPEC_CONFLICT`; an identical text writes nothing. |
 | `propose` | the session's worker, while drafting | Replaces the round's proposals: each `{title, why, hunks, spec?}`, every live Round hunk in at most one. The same hunk set keeps its id. Answers the hunks still unproposed. |
-| `ready_round` | the session's worker | Ends the worker's turn: the round goes to review and each proposal's regions are recorded. Refuses while a live hunk is unproposed or a proposed one is gone. Answers the session link. |
+| `ready_round` | the session's worker | Ends the worker's turn: the round goes to review and each proposal's regions are recorded; with nothing proposed and nothing live in Round it readies an empty round. Refuses while a live hunk is unproposed or a proposed one is gone. Answers the session link. |
 | `get_round` | any | A round (default: the last submitted one while the worker drafts the next, else the current one): each proposal's state and flags (`edited`, `lost`, `entangledWith`, `commented`), its threads' ids, where its regions are with proposed → yours rows (a submitted round's as its record froze them), its `patch` (below), the user's changes outside them, (drafting) the unproposed hunks, and the round's threads (each one still open or written in that round) with their messages. |
 | `reply` | the session's worker, or the conductor | Adds a message to a thread. Agents never open, resolve or reopen threads. |
 | `mark_staged` | the session's worker | Reports approved proposals of the last submitted round staged; each must have nothing left in the Round view. |
-| `mark_committed` | the session's worker | Reports the commit holding the staged set: every staged proposal becomes committed in it, and each submitted round owning one of them records the commit. |
+| `mark_committed` | the session's worker | Reports the commit holding the staged set: every staged proposal becomes committed in it, and each submitted round owning one of them, or the last submitted round when it chose Commit, records the commit. |
 | `close_session` | conductor | Closes the session with `outcome` `landed` or `abandoned`. |
 
 Text format renders the same facts as lines for an agent to read (`src/render.js`).

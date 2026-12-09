@@ -21,6 +21,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function recapLines(r: Recap): string[] {
   const c = r.counts;
   const first = [
+    c.approved + c.rejected + c.noVerdict === 0 ? 'No proposals' : '',
     c.approved ? `${c.approved} approved${c.approvedEdited ? ` (${c.approvedEdited} with your edit)` : ''}` : '',
     c.rejected ? `${c.rejected} rejected` : '',
     c.noVerdict ? `${c.noVerdict} without a verdict` : '',

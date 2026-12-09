@@ -66,6 +66,17 @@ test('empty sections are left out: no stage step means no mark_staged line; Cont
   assert.match(commit, /^Then mark_staged every proposal you staged\.\nCommit: commit the staged set, writing the commit message yourself\. Then mark_committed with the sha\.$/m);
 });
 
+test('an empty round: no step lines and no mark_staged; Commit, Continue or Finish alone', () => {
+  // Invariant: a round with no proposals renders a well-formed prompt for each choice, carrying only the choice line and Next/Finish.
+  const body = (choice) => renderPrompt({ ...base, choice }).split('\n').slice(4).join('\n');
+  const next = 'Next: update_spec if this round changed what you agreed, draft round 4 into the working tree, propose every change (hunks + why), then ready_round.';
+  assert.equal(body({ mode: 'continue', message: null, finish: false }), ['Continue: do not commit.', next].join('\n'));
+  assert.equal(body({ mode: 'commit', message: null, finish: false }), ['Commit: commit the staged set, writing the commit message yourself. Then mark_committed with the sha.', next].join('\n'));
+  const finish = body({ mode: 'continue', message: null, finish: true });
+  assert.ok(finish.endsWith('Finish: draft nothing more. When the steps above are done, end your turn saying so; the conductor lands the worktree.'));
+  assert.ok(!finish.includes('mark_staged') && !finish.includes('- Stage'));
+});
+
 test('a rejected proposal that is lost has no patch: its revert says to find what is left of it', () => {
   const text = renderPrompt({ ...base, proposals: [P('p2', 'Gone', 'rejected', [at('x.js', null, null)], { lost: true })] });
   assert.match(text, /^- Revert \(rejected; this also discards any user edit there\): p2 "Gone" · x\.js \(lost: no patch; find what is left of it\)$/m);

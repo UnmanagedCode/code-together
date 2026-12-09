@@ -59,10 +59,12 @@ test('propose refuses unknown, repeated and empty hunk lists and malformed items
   assert.equal(store.read(id).rev, rev);
 });
 
-test('ready_round refuses without proposals, with a live hunk in none, or a proposed hunk no longer live', async () => {
-  // Invariant: a round goes to review only when its proposals cover exactly the live Round hunks.
+test('ready_round refuses with a live hunk in no proposal (none proposed included) or a proposed hunk no longer live', async () => {
+  // Invariant: a round goes to review only when its proposals cover exactly the live Round hunks, an empty round included.
   const { id, h } = await drafted();
-  assert.equal((await mcp('ready_round', { session: id }, worker())).code, 'NO_PROPOSALS');
+  const none = await mcp('ready_round', { session: id }, worker());
+  assert.equal(none.code, 'UNPROPOSED_HUNKS');
+  assert.deepEqual(none.details.hunks.map((x) => x.file).sort(), ['a.js', 'a.js', 'b.js', 'n.txt']);
   await ok('propose', { session: id, proposals: [{ title: 'A', why: 'w', hunks: h['a.js'] }, { title: 'B', why: 'w', hunks: h['b.js'] }] }, worker());
   const unproposed = await mcp('ready_round', { session: id }, worker());
   assert.equal(unproposed.code, 'UNPROPOSED_HUNKS');

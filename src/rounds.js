@@ -108,7 +108,8 @@ const draftFiles = (session) => unique(roundProposals(session, currentRound(sess
 /**
  * Worker only. Ends the worker's turn: the drafting round goes to review, and each proposal's hunks are re-read from
  * the live Round view (same ids) and its regions recorded on the working tree. Every live hunk must be proposed
- * (UNPROPOSED_HUNKS, `hunks`) and every proposed hunk still live (STALE_PROPOSALS, `proposals`).
+ * (UNPROPOSED_HUNKS, `hunks`) and every proposed hunk still live (STALE_PROPOSALS, `proposals`). An empty round (nothing
+ * proposed, nothing live) is readied too: the worker has nothing left, and the user commits or finishes from it.
  */
 export const readyRound = (id, caller) => attempt(() => inSession(id, async (session, env) => {
   const author = needWorker(session, caller);
@@ -116,7 +117,6 @@ export const readyRound = (id, caller) => attempt(() => inSession(id, async (ses
   const round = currentRound(session);
   if (round.state !== 'drafting') return refuse('ROUND_NOT_DRAFTING', `round ${round.n} is ${round.state}, not drafting`);
   const proposals = roundProposals(session, round.n);
-  if (!proposals.length) return refuse('NO_PROPOSALS', `round ${round.n} has no proposals: propose the changes first`);
   const snap = await env.snapshot();
   const live = new Map(snap.views.round.files.flatMap((f) => f.hunks.map((h) => [h.id, withFile(f, h)])));
   const stale = proposals.map((p) => ({ id: p.id, hunks: p.hunks.filter((h) => !live.has(h.id)).map((h) => h.id) })).filter((p) => p.hunks.length);

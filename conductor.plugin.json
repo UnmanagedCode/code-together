@@ -1032,7 +1032,7 @@
       {
         "name": "ready_round",
         "audience": "worker",
-        "description": "Worker only. Ends your drafting turn: the round goes to review, and the user reviews it in code-together, editing the files in their own editor if they like, until they submit it. Refuses UNPROPOSED_HUNKS (details.hunks: live hunks in no proposal) and STALE_PROPOSALS (details.proposals: proposed hunks no longer live — propose again). Answers the session's link.",
+        "description": "Worker only. Ends your drafting turn: the round goes to review, and the user reviews it in code-together, editing the files in their own editor if they like, until they submit it. With nothing proposed and nothing live in Round, it readies an empty round: the user commits or finishes from it. Refuses UNPROPOSED_HUNKS (details.hunks: live hunks in no proposal) and STALE_PROPOSALS (details.proposals: proposed hunks no longer live — propose again). Answers the session's link.",
         "inputSchema": {
           "type": "object",
           "properties": {

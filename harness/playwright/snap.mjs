@@ -277,6 +277,26 @@ try {
         await page.getByRole('article', { name: 'Check the port range' }).screenshot({ path: path.join(outDir, `history-card-${scheme}-${vp}.png`), animations: 'disabled' });
       }
     }
+    // The empty round (`empty`: staged work, nothing proposed): the Round tab's empty state, Commit chosen, Finish.
+    const eid = world.empty.session.id;
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        const phone = vp === 'phone';
+        await page.goto(q({ session: eid }));
+        await page.getByRole('region', { name: 'Nothing left to review' }).waitFor();
+        await dialogShot('round-empty', scheme, vp);
+        await openSubmit(eid, phone, false);
+        if (!(await page.getByRole('dialog').getByLabel('Round recap').textContent()).includes('No proposals')) errors.push(`empty dialog ${scheme} ${vp}: recap does not say No proposals`);
+        await page.getByRole('dialog').getByRole('radio', { name: 'Commit' }).click();
+        await dialogShot('submit-empty', scheme, vp);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+        await openSubmit(eid, phone, true);
+        await dialogShot('finish-empty', scheme, vp);
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      }
+    }
     // The dialog and History with max-length names and at 200 px tall: the dialog inside the viewport (scrolling within
     // itself when taller), nothing inside it past its edges, its buttons reachable; History's rounds and cards inside the page.
     const dialogFit = () => {
