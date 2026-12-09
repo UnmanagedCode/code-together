@@ -1,5 +1,6 @@
 import { attempt, refuse, Refusal } from './core/refusals.js';
 import { bump, needNotClosed, needWorker } from './actors.js';
+import { trimEnd } from './attribution.js';
 import { proposalState } from './proposals.js';
 import { attributeRound, lastSubmitted, roundProposals, roundRegionFiles } from './rounds.js';
 import { inSession } from './views.js';
@@ -9,8 +10,6 @@ import { inSession } from './views.js';
 
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
 
-// Attribution's line normalisation (`linesHash`): trailing spaces, tabs and CR are not compared.
-const trimEnd = (l) => l.replace(/[ \t\r]+$/, '');
 const sameText = (a, b) => a.length === b.length && a.every((l, i) => trimEnd(l) === trimEnd(b[i]));
 const byLine = (r) => r.kind === 'lines' && !r.byFile;
 

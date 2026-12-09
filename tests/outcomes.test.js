@@ -122,6 +122,19 @@ test('a re-typed patch staged with git apply --cached is refused STILL_UNSTAGED,
   assert.equal(w.wt.git('show', ':a.js'), a40({ 10: 'TEN', 11: 'eleven' }).trimEnd());
 });
 
+test('mark_staged refuses a region whose context the worker destroyed and staged, which STILL_UNSTAGED alone lets through', async () => {
+  // Invariant: a region whose context was destroyed (here its file deleted and the deletion staged) never passes as
+  // staged: it has no live hunk left, so STILL_UNSTAGED alone would let it through.
+  const { id } = await submitted();
+  w.wt.git('rm', '-q', '-f', 'a.js');
+  assert.equal(w.wt.git('diff', '--name-only'), 'b.js', 'nothing of a.js is left between the index and the working tree');
+  const { rev } = store.read(id);
+  const lost = await mcp('mark_staged', { session: id, proposals: ['p1'] }, worker());
+  assert.equal(lost.code, 'NOT_AS_APPROVED');
+  assert.deepEqual(lost.details.proposals, [{ id: 'p1', regions: [{ file: 'a.js', approved: a40({ 10: 'TEN', 11: 'eleven' }).split('\n').slice(6, 13) }] }]);
+  assert.equal(store.read(id).rev, rev, 'a refusal writes nothing');
+});
+
 test('mark_committed marks every staged proposal committed in a commit of the session and records it on the round', async () => {
   // Invariant: a commit is recorded only when something was marked staged and the sha is on the session's branch.
   const { id, patch } = await submitted();
