@@ -45,6 +45,7 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
   const s = detail.session;
   const review = s.round.state === 'review' && s.status !== 'closed';
   const { threads } = useThreads();
+  const staged = detail.views?.staged.files.length;
   const linesOf = review ? (file: string) => threads.filter((t) => t.anchor.kind === 'lines' && t.anchor.file === file) : undefined;
   const verdict = async (pid: string, v: Verdict) => {
     setBusy(pid);
@@ -73,6 +74,17 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
           ))}
         </section>
       )}
+      {review && !detail.proposals.length && (
+        <section aria-labelledby="nothing-to-review" className="flex flex-col gap-1">
+          <h3 id="nothing-to-review" className="text-sm font-semibold">Nothing left to review</h3>
+          <p className="text-sm text-muted-foreground">
+            The worker has nothing more to propose.
+            {staged === undefined ? '' : staged > 0
+              ? ' Submit round to commit what is staged, or Finish session to commit it and land the worktree. To ask for more, submit with a note.'
+              : ' Finish session to land the worktree, or Submit round with a note asking for more.'}
+          </p>
+        </section>
+      )}
       {detail.userChanges.length > 0 && (
         <section aria-labelledby="user-changes" className="flex flex-col gap-2">
           <h3 id="user-changes" className="text-sm font-semibold">Your changes outside any proposal</h3>
@@ -86,7 +98,7 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
           <LooseHunks hunks={detail.unproposed} detail={detail} editable={false} />
         </section>
       )}
-      {!detail.proposals.length && !detail.unproposed.length && !detail.userChanges.length && <Empty title="No changes in this round yet" />}
+      {!review && !detail.proposals.length && !detail.unproposed.length && !detail.userChanges.length && <Empty title="No changes in this round yet" />}
     </div>
   );
 }

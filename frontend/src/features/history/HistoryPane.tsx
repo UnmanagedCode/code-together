@@ -22,7 +22,7 @@ function choiceText(r: RoundSummary): string | null {
 
 function tallyText(t: NonNullable<RoundSummary['tally']>): string {
   return [
-    `${t.approved} approved`, `${t.rejected} rejected`, t.noVerdict ? `${t.noVerdict} without a verdict` : '',
+    t.approved + t.rejected + t.noVerdict === 0 ? 'No proposals' : `${t.approved} approved · ${t.rejected} rejected`, t.noVerdict ? `${t.noVerdict} without a verdict` : '',
     t.edited ? `${t.edited} with your edit` : '', t.userChanges ? `${t.userChanges} of your changes` : '',
   ].filter(Boolean).join(' · ');
 }

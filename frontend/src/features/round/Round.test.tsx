@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { App } from '@/App';
 import { installBridge } from '@/core/test/fakeBridge';
 import { FakeEventSource, installFakeEventSource } from '@/core/test/fakeEventSource';
+import type { FileEntry } from '@/core/lib/types';
 import { json, stubFetch } from '@/core/test/stubFetch';
 import type { DiffRow, FileHunk, Proposal, SessionDetail, SessionSummary } from '@/lib/types';
 import { IDLE_POLL_MS, REVIEW_POLL_MS } from '@/state/session';
@@ -121,6 +122,28 @@ test('in review the user\'s changes outside any proposal get their own section, 
   expect(within(section).getByRole('link', { name: 'Open in editor' }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=c.js&line=20');
   expect(within(await card('p1')).getByRole('link', { name: 'Open in editor' }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js&line=7&endLine=13');
   expect(screen.getByText('Edit the files in your own editor; changes show here within seconds.')).toBeTruthy();
+});
+
+const STAGED_FILE: FileEntry = { path: 'a.js', oldPath: null, status: 'modified', additions: 1, deletions: 1, binary: false, tooLarge: false, sig: 'x', hunkIds: ['s1'] };
+
+test('in review with no proposals: the Round tab says nothing is left to review, and Submit round and Finish session are enabled', async () => {
+  // Invariant: an empty round is actionable from the header, with staged work to commit.
+  installBridge();
+  backend(() => detail('review', { views: { round: { files: [], hunks: 0 }, staged: { files: [STAGED_FILE], hunks: 1 }, whole: { files: [], hunks: 0, commits: [] } } }));
+  open();
+  expect(await screen.findByRole('region', { name: 'Nothing left to review' })).toBeTruthy();
+  expect(screen.queryAllByRole('article')).toHaveLength(0);
+  expect((screen.getByRole('button', { name: 'Submit round' }) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByRole('button', { name: 'Finish session' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('in review with no proposals and nothing staged: the same empty state shows', async () => {
+  // Invariant: the empty state shows with or without staged work.
+  installBridge();
+  backend(() => detail('review'));
+  open();
+  expect(await screen.findByRole('region', { name: 'Nothing left to review' })).toBeTruthy();
+  expect(screen.queryAllByRole('article')).toHaveLength(0);
 });
 
 test('while the worker drafts: the banner, read-only cards, and what is not proposed yet', async () => {

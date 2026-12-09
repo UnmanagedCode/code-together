@@ -92,3 +92,13 @@ test('with no submitted round History says so', async () => {
   openSession('view=history');
   expect(await screen.findByText('No submitted rounds yet')).toBeTruthy();
 });
+
+test('a submitted round with no proposals reads as having none in History', async () => {
+  // Invariant: an empty round's History row says so instead of listing zero counts.
+  const empty: RoundSummary = { ...submitted, tally: { approved: 0, rejected: 0, noVerdict: 0, edited: 0, userChanges: 0 } };
+  backend(() => detail({ rounds: [empty, { ...current, n: 2 }], proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }));
+  openSession('view=history');
+  const r1 = await screen.findByRole('region', { name: /^Round 1/ });
+  expect(r1.textContent).toContain('No proposals');
+  expect(r1.textContent).not.toContain('0 approved');
+});

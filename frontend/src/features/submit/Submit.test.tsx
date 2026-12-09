@@ -119,6 +119,38 @@ test('finish mode: Finish session opens the dialog through the route with Commit
   await waitFor(() => expect(parseRoute(location.search).finish).toBeUndefined());
 });
 
+const EMPTY = { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 0, lost: 0, userChanges: 0 };
+
+test('an empty round with staged work: the recap says no proposals, Commit is enabled, and Commit composes {mode: commit}', async () => {
+  // Invariant: Commit is reachable from an empty round whose Staged view holds work.
+  installBridge();
+  const n = net({ counts: EMPTY, userChanges: [], threads: 0, spec: null, staged: 1, canCommit: true });
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Submit round'));
+  const dlg = await dialog();
+  expect((await recapReady()).textContent).toContain('No proposals');
+  const commit = within(dlg).getByRole('radio', { name: 'Commit' }) as HTMLButtonElement;
+  expect(commit.disabled).toBe(false);
+  await user.click(commit);
+  await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
+  await waitFor(() => expect(composes(n)).toEqual([{ choice: { mode: 'commit', message: null, finish: false } }]));
+});
+
+test('Finish on an empty round with nothing staged: Nothing to commit, composes finish with continue', async () => {
+  // Invariant: Finish is reachable from an empty round with nothing to commit.
+  installBridge();
+  const n = net({ counts: EMPTY, userChanges: [], threads: 0, spec: null, staged: 0, canCommit: false });
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Finish session'));
+  const dlg = await dialog();
+  expect((await recapReady()).textContent).toContain('No proposals');
+  expect(dlg.textContent).toContain('Nothing to commit.');
+  await user.click(within(dlg).getByRole('button', { name: 'Finish session' }));
+  await waitFor(() => expect(composes(n)).toEqual([{ choice: { mode: 'continue', message: null, finish: true } }]));
+});
+
 test('finish mode with nothing to commit says so and asks for Continue', async () => {
   installBridge();
   const n = net({ canCommit: false, userChanges: [] });
