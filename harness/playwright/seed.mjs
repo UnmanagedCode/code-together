@@ -1,7 +1,7 @@
 // One deterministic world for the visual harness: a temp repo with a dirty `pair` worktree (two branch commits, a staged
 // change, the worker's unstaged draft and an untracked file), a fake cc, a temp store, a booted server and one session
 // opened over MCP whose round is in review: the worker proposed every change, readied the round, and the user then edited
-// the files (one proposal edited, two entangled, one lost, a change of their own). A second session, on worktree `draft`,
+// the files (one proposal edited, one lost, a change of their own). A second session, on worktree `draft`,
 // is still drafting; a third has max-length unbroken project, worktree, branch, title and commit-subject names, and a
 // change of the user's own on its deep path. A fourth, on worktree `hist`, has round 1 submitted (Commit, with a message
 // whose body is one unbroken token), staged and committed by its worker, and round 2 in review with an approved
