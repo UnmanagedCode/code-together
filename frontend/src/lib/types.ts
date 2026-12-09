@@ -57,6 +57,8 @@ export interface Choice { mode: 'continue' | 'commit'; message: string | null; f
 export interface Submission {
   id: string; round: number; recipient: string; text: string; status: 'pending' | 'delivered' | 'failed' | 'superseded'; code: string | null;
   composedAt: string; deliveredAt: string | null;
+  /** What it was composed with: a re-compose starts from it. */
+  choice: Choice;
 }
 
 /** A round as the detail lists it; `tally` once it is submitted. */
@@ -83,7 +85,10 @@ export interface Recap {
   /** Something is approved or staged: Commit is possible (and finishing must commit). */
   canCommit: boolean;
   blockers: Blocker[];
-  text: string;
+  /** The backend renderPrompt's input without `choice` and `note` (`lib/prompt.ts` renders it). */
+  prompt: Record<string, unknown>;
+  /** The id the note's thread will take. */
+  noteId: string;
 }
 
 /** A submitted round as History shows it, from its frozen record. */

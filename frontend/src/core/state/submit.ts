@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/state/submit.ts; adapted: useSubmission({sessionId, compose, recipientLabel, onRecorded}) with `compose` taking the dialog's input (choice and note); no recipient picker, no Guide me (`start`); `send` hands a compose refusal back to the recap, which shows it, instead of toasting it; imports point into `core/`
+// Copied from code-review frontend/src/state/submit.ts; adapted: useSubmission({sessionId, compose, recipientLabel, onRecorded}) with `compose` taking the dialog's input (choice and note); no recipient picker, no Guide me (`start`); `send` hands a compose refusal back to the recap, which shows it, instead of toasting it; `resend` first asks `check` whether the submission may still go, and a ROUND_MOVED refusal reopens the recap (`moved`) to compose afresh; imports point into `core/`
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { getBridge, sendPromptWithin } from '@/core/lib/bridge';
@@ -23,8 +23,8 @@ export const useInFlight = (id: string | undefined): boolean => useSyncExternalS
 
 export type SubmitState =
   | { phase: 'idle' }
-  /** The recap dialog is open; nothing is composed yet. */
-  | { phase: 'recap' }
+  /** The recap dialog is open; nothing is composed yet. `moved`: a re-send refused because the round changed since it was composed. */
+  | { phase: 'recap'; moved?: Submission }
   /** `viaRecap`: the recap dialog stays open while this runs. */
   | { phase: 'composing'; viaRecap?: true }
   | { phase: 'sending'; submission: Submission; viaRecap?: true }
@@ -41,10 +41,12 @@ export interface SubmitDeps<T> {
   recipientLabel: string;
   /** Refetch the session after a recorded result. */
   onRecorded: () => void;
+  /** Whether a submission may be sent again (`ep.checkResend`); refuses ROUND_MOVED once the round changed under it. */
+  check: (submission: Submission) => Promise<unknown>;
 }
 
 /** The submit-round state machine: compose → send through the cc bridge (or hand the text to the human) → record the result. */
-export function useSubmission<T>({ sessionId, compose, recipientLabel, onRecorded }: SubmitDeps<T>) {
+export function useSubmission<T>({ sessionId, compose, recipientLabel, onRecorded, check }: SubmitDeps<T>) {
   const [state, setState] = useState<SubmitState>({ phase: 'idle' });
 
   const record = useCallback(async (submission: Submission, result: { ok: boolean; code?: string }): Promise<'recorded' | 'stale' | 'error'> => {
@@ -103,8 +105,17 @@ export function useSubmission<T>({ sessionId, compose, recipientLabel, onRecorde
     return undefined;
   }, [compose, deliver]);
 
-  /** Send an existing submission again (a failed one, or one left pending after a reload). */
-  const resend = useCallback((submission: Submission) => deliver(submission), [deliver]);
+  /** Send an existing submission again (a failed one, or one left pending after a reload), if the round has not moved under it. */
+  const resend = useCallback(async (submission: Submission) => {
+    try { await check(submission); } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === 'ROUND_MOVED') setState({ phase: 'recap', moved: submission });
+      else if (code === 'SUBMISSION_NOT_PENDING') { toast.info('Already recorded'); onRecorded(); setState({ phase: 'idle' }); }
+      else toast.error(errorText(e));
+      return;
+    }
+    await deliver(submission);
+  }, [check, deliver, onRecorded]);
   const markSent = useCallback(async () => {
     if (state.phase !== 'manual' && state.phase !== 'failed' && state.phase !== 'timedOut') return;
     if ((await record(state.submission, { ok: true })) === 'recorded') setState({ phase: 'delivered', submission: state.submission });

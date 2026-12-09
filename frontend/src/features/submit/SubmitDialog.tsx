@@ -11,6 +11,7 @@ import { errorText } from '@/core/lib/refusals';
 import { clearDraft, useDraft } from '@/core/state/drafts';
 import type { useSubmission } from '@/core/state/submit';
 import type { SubmitInput } from '@/lib/endpoints';
+import { promptText } from '@/lib/prompt';
 import type { Blocker, Choice, Recap } from '@/lib/types';
 import { useRecap } from '@/state/recap';
 
@@ -43,10 +44,11 @@ function blockerText(b: Blocker): { title: string; body: string } {
 /**
  * The dialog behind Submit round and (`finish`) Finish session: the recap, Continue vs Commit (with an optional commit
  * message), a note to the worker, what blocks the submission, and the prompt preview. In finish mode Commit is forced
- * while anything is approved or staged. `version` follows the session detail's reloads so the recap stays live.
+ * while anything is approved or staged. `changeKey` (`recapKey`) moves when the session detail changed what the recap
+ * shows, so it stays live. Opened by a refused re-send (`moved`), it says so and starts from that submission's choice.
  */
-export function SubmitDialog({ sub, sessionId, round, finish, version, onClose }: {
-  sub: ReturnType<typeof useSubmission<SubmitInput>>; sessionId: string; round: number; finish: boolean; version: number; onClose: () => void;
+export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose }: {
+  sub: ReturnType<typeof useSubmission<SubmitInput>>; sessionId: string; round: number; finish: boolean; changeKey: string; onClose: () => void;
 }) {
   const noteKey = `submit-note:${sessionId}`;
   const messageKey = `submit-message:${sessionId}`;
@@ -58,6 +60,12 @@ export function SubmitDialog({ sub, sessionId, round, finish, version, onClose }
   const { phase } = sub.state;
   const open = phase === 'recap' || ((phase === 'composing' || phase === 'sending') && !!sub.state.viaRecap);
   const busy = phase === 'composing' || phase === 'sending';
+  const moved = sub.state.phase === 'recap' ? sub.state.moved : undefined;
+  useEffect(() => {
+    if (!moved) return;
+    setPicked(moved.choice.mode);
+    if (moved.choice.message) setMessage(moved.choice.message);
+  }, [moved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Commit needs something approved or staged; finishing with something to commit must commit. Until the first recap
   // answers, Continue is asked for (the recap's own `canCommit` does not depend on the choice).
@@ -65,7 +73,7 @@ export function SubmitDialog({ sub, sessionId, round, finish, version, onClose }
   const canCommit = known ? known.canCommit : null;
   const mode: Choice['mode'] = !canCommit ? 'continue' : finish ? 'commit' : picked;
   const input: SubmitInput = { choice: { mode, message: mode === 'commit' && message.trim() ? message : null, finish }, ...(note.trim() && { note }) };
-  const { recap, error, loading } = useRecap(sessionId, open, input, version);
+  const { recap, error, loading } = useRecap(sessionId, open, mode, finish, changeKey);
   if (recap !== known) setKnown(recap);
   useEffect(() => { if (!open) { setPreviewOpen(false); setRefusal(undefined); } }, [open]);
 
@@ -83,10 +91,13 @@ export function SubmitDialog({ sub, sessionId, round, finish, version, onClose }
       {/* Focus lands on the dialog, not its first field: a focused textarea would open a phone's keyboard over the recap. */}
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl [&>*]:min-w-0" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}>
         {/* Clear of the close button in the corner. */}
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription>{finish ? 'The worker finishes this round, then the conductor lands the worktree.' : 'The conductor relays this round to the worker.'}</DialogDescription>
         </DialogHeader>
+        {moved && (
+          <Alert variant="info"><AlertDescription>Round {moved.round} changed after its prompt was composed, so it wasn’t sent again. Check the recap, then send it afresh.</AlertDescription></Alert>
+        )}
         {error !== undefined && <Alert variant="destructive"><AlertDescription>{errorText(error)}</AlertDescription></Alert>}
         {recap ? (
           <div aria-label="Round recap" className="flex flex-col gap-0.5 rounded-md border bg-muted/40 px-3 py-2 text-sm">
@@ -139,7 +150,7 @@ export function SubmitDialog({ sub, sessionId, round, finish, version, onClose }
           </button>
           {previewOpen && (
             <div id="submit-preview">
-              {recap ? <pre aria-label="Prompt preview" className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap">{recap.text}</pre> : <Skeleton className="h-24" />}
+              {recap ? <pre aria-label="Prompt preview" className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs break-words whitespace-pre-wrap">{promptText(recap, input.choice, note)}</pre> : <Skeleton className="h-24" />}
             </div>
           )}
         </div>

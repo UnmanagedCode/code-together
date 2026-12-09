@@ -34,7 +34,7 @@ const record: RoundHistory = {
   userChanges: [hunk('c.js', 'u1', 'mine', 20)],
   threads: ['t1', 't2'],
   snapshot: { headSha: SHA, mergeBase: SHA, views: { round: [{ path: 'a.js', status: 'modified', additions: 3, deletions: 1, hunkIds: ['l1'] }], staged: [], whole: [] } },
-  submission: { id: 's1', round: 1, recipient: 'c1', text: 'THE ROUND 1 PROMPT', status: 'delivered', code: null, composedAt: 'x', deliveredAt: 'x' },
+  submission: { id: 's1', round: 1, recipient: 'c1', text: 'THE ROUND 1 PROMPT', status: 'delivered', code: null, composedAt: 'x', deliveredAt: 'x', choice: submitted.choice! },
 };
 const net = () => backend(() => detail({ rounds: [submitted, current], threads: THREADS, proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }), [
   [new RegExp(`^GET api/sessions/${ID}/rounds/1$`), record],

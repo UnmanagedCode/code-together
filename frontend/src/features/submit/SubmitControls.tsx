@@ -8,6 +8,7 @@ import { useInFlight, useSubmission } from '@/core/state/submit';
 import * as ep from '@/lib/endpoints';
 import { navigate, useRoute } from '@/lib/route';
 import type { SessionDetail } from '@/lib/types';
+import { recapKey } from '@/state/recap';
 import { SubmitDialog } from './SubmitDialog';
 
 const FINISH_HINT = 'Lands the worktree after this round';
@@ -18,10 +19,12 @@ const DONE: readonly string[] = ['delivered', 'failed', 'timedOut', 'manual'];
  * while the round is in review. Finish session opens the submit dialog in finish mode through the route (`finish=1`), so
  * a link can open it too. Below them, the re-send banner for a submission not recorded as delivered.
  */
-export function SubmitControls({ detail, version, onRecorded }: { detail: SessionDetail; version: number; onRecorded: () => void }) {
+export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; onRecorded: () => void }) {
   const s = detail.session;
   const route = useRoute();
-  const sub = useSubmission<ep.SubmitInput>({ sessionId: s.id, compose: (input) => ep.compose(s.id, input), recipientLabel: 'the conductor', onRecorded });
+  const sub = useSubmission<ep.SubmitInput>({
+    sessionId: s.id, compose: (input) => ep.compose(s.id, input), recipientLabel: 'the conductor', onRecorded, check: (x) => ep.checkResend(s.id, x.id),
+  });
   const review = s.round.state === 'review' && s.status === 'active';
   const { phase } = sub.state;
   const busy = phase === 'composing' || phase === 'sending';
@@ -35,6 +38,13 @@ export function SubmitControls({ detail, version, onRecorded }: { detail: Sessio
     if (!review) navigate({ finish: undefined }, { replace: true });
     else if (phase === 'idle') { sentFinish.current = true; sub.review(); }
   }, [finish, review]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A refused re-send of a finish reopens the recap in finish mode.
+  const moved = sub.state.phase === 'recap' ? sub.state.moved : undefined;
+  useEffect(() => {
+    if (!moved) return;
+    sentFinish.current = moved.choice.finish;
+    if (moved.choice.finish && !finish) navigate({ finish: '1' });
+  }, [moved]); // eslint-disable-line react-hooks/exhaustive-deps
   // Once the recap is done with (sent, or handed to the fallback), the route forgets `finish`; Cancel forgets it in `close`.
   useEffect(() => {
     if (finish && DONE.includes(phase)) navigate({ finish: undefined }, { replace: true });
@@ -85,7 +95,7 @@ export function SubmitControls({ detail, version, onRecorded }: { detail: Sessio
           </AlertDescription>
         </Alert>
       )}
-      <SubmitDialog sub={sub} sessionId={s.id} round={s.round.n} finish={finish} version={version} onClose={close} />
+      <SubmitDialog sub={sub} sessionId={s.id} round={s.round.n} finish={finish} changeKey={recapKey(detail)} onClose={close} />
       <SubmissionDialog sub={sub} title={finish || sentFinish.current ? 'Finish session' : 'Submit round'} />
     </>
   );

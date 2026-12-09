@@ -33,7 +33,7 @@ const TABS: { value: Tab; label: string; short: string }[] = [
   { value: 'history', label: 'History', short: 'History' },
 ];
 
-function Header({ detail, version, onRecorded }: { detail: SessionDetail; version: number; onRecorded: () => void }) {
+function Header({ detail, onRecorded }: { detail: SessionDetail; onRecorded: () => void }) {
   const s = detail.session;
   const chip = turnLabel(s);
   const roundChip = `Round ${s.round.n} · ${chip.text}`;
@@ -54,7 +54,7 @@ function Header({ detail, version, onRecorded }: { detail: SessionDetail; versio
         <Badge variant={chip.variant} className="mt-1 md:hidden">{roundChip}</Badge>
       </div>
       <Badge variant={chip.variant} className="mt-1 max-md:hidden">{roundChip}</Badge>
-      <SubmitControls detail={detail} version={version} onRecorded={onRecorded} />
+      <SubmitControls detail={detail} onRecorded={onRecorded} />
     </header>
   );
 }
@@ -104,7 +104,7 @@ export function SessionView({ id }: { id: string }) {
   return (
     <ThreadsProvider session={detail.session} threads={detail.threads} onChanged={reload}>
     <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
-      <Header detail={detail} version={res.version} onRecorded={reload} />
+      <Header detail={detail} onRecorded={reload} />
       <div className="flex min-h-0 flex-1">
         {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r">{spec}</aside>}
         <div className="flex min-w-0 flex-1 flex-col">

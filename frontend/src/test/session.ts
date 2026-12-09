@@ -40,7 +40,13 @@ export const detail = (over: Partial<SessionDetail> = {}, session: Partial<Sessi
 export const recap = (over: Partial<Recap> = {}): Recap => ({
   round: 1, counts: { approved: 2, approvedEdited: 1, rejected: 1, noVerdict: 1, lost: 0, userChanges: 2 },
   userChanges: [{ file: 'c.js', place: 'L20' }, { file: 'new.txt', place: '(new file)' }],
-  threads: 3, spec: { from: 1, to: 2 }, staged: 0, canCommit: true, blockers: [], text: 'Code Together s-0123456789 · round 1 submitted', ...over,
+  threads: 3, spec: { from: 1, to: 2 }, staged: 0, canCommit: true, blockers: [],
+  prompt: {
+    session: { id: ID, project: 'app', worktree: 'pair', worker: 'w1' }, round: 1,
+    proposals: [{ id: 'p1', title: 'Title p1', verdict: 'approved', edited: false, lost: false, regions: [{ file: 'a.js', startLine: 7, endLine: 13 }] }],
+    userChanges: [], spec: null, threads: [],
+  },
+  noteId: 't1', ...over,
 });
 
 /** The backend of one session; `extra` routes come first (a RegExp on "METHOD path?query"). */

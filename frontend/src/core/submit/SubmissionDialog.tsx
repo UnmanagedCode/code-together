@@ -35,7 +35,7 @@ export function SubmissionDialog<T>({ sub, title }: { sub: ReturnType<typeof use
     <Dialog open={!!dialogState} onOpenChange={(o) => !o && sub.close()}>
       <DialogContent className="[&>*]:min-w-0">
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription>
             {dialogState?.phase === 'manual' && 'No cc connection here: copy this prompt into the recipient session.'}
             {dialogState?.phase === 'failed' && 'The prompt was not delivered.'}

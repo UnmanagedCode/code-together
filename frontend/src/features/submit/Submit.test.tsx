@@ -7,16 +7,20 @@ import { parseRoute } from '@/lib/route';
 import type { Blocker, Recap, SessionDetail, Submission } from '@/lib/types';
 import { backend, detail, ID, openSession, recap } from '@/test/session';
 
-const SUB: Submission = { id: 's1', round: 1, recipient: 'c1', text: 'ROUND PROMPT', status: 'pending', code: null, composedAt: 'x', deliveredAt: null };
+const SUB: Submission = {
+  id: 's1', round: 1, recipient: 'c1', text: 'ROUND PROMPT', status: 'pending', code: null, composedAt: 'x', deliveredAt: null, choice: { mode: 'commit', message: 'First try', finish: false },
+};
 
-/** A session in review whose preview answers `rc` (with the input it was asked for echoed in `text`) and whose compose answers `composed`. */
-function net(rc: Partial<Recap> = {}, d: () => SessionDetail = () => detail(), composed: unknown = { ok: true, submission: SUB }) {
+/** A session in review whose preview answers `rc`, whose compose answers `composed`, and whose re-send check answers `check`. */
+function net(rc: Partial<Recap> = {}, d: () => SessionDetail = () => detail(), composed: unknown = { ok: true, submission: SUB }, check: unknown = { ok: true, submission: SUB }) {
   return backend(d, [
-    [new RegExp(`^POST api/sessions/${ID}/submissions/preview$`), (_u: URL, init?: RequestInit) => ({ ok: true, recap: recap({ ...rc, text: `PREVIEW ${String(init?.body)}` }) })],
+    [new RegExp(`^POST api/sessions/${ID}/submissions/preview$`), { ok: true, recap: recap(rc) }],
+    [new RegExp(`^POST api/sessions/${ID}/submissions/s1/check$`), check],
     [new RegExp(`^POST api/sessions/${ID}/submissions/s1/result$`), (_u: URL, init?: RequestInit) => ({ ok: true, submission: { ...SUB, status: JSON.parse(String(init?.body)).ok ? 'delivered' : 'failed' } })],
     [new RegExp(`^POST api/sessions/${ID}/submissions$`), composed],
   ]);
 }
+const previews = (n: ReturnType<typeof net>) => n.calls.filter((c) => c.url.pathname.endsWith('/preview')).map((c) => c.body);
 const composes = (n: ReturnType<typeof net>) => n.calls.filter((c) => c.method === 'POST' && c.url.pathname.endsWith('/submissions')).map((c) => c.body);
 const results = (n: ReturnType<typeof net>) => n.calls.filter((c) => c.url.pathname.endsWith('/result')).map((c) => c.body);
 const dialog = () => screen.findByRole('dialog');
@@ -64,8 +68,11 @@ test('normal mode: the recap, Commit with a message, a note, and the round sent 
   await user.type(within(dlg).getByLabelText('Message (optional)'), 'Validate the port');
   await user.type(within(dlg).getByLabelText('Note to the worker (optional)'), 'thanks');
   await user.click(within(dlg).getByRole('button', { name: 'Prompt preview' }));
-  // The preview is what would be sent: it follows the input.
-  await waitFor(() => expect(within(dlg).getByLabelText('Prompt preview').textContent).toContain('"message":"Validate the port"'));
+  // The preview is what would be sent, rendered from the recap's prompt input: it follows the input without asking again.
+  const shown = within(dlg).getByLabelText('Prompt preview').textContent;
+  expect(shown).toContain('Commit: commit the staged set with this message: "Validate the port". Then mark_committed with the sha.');
+  expect(shown).toContain('Note from the user [t1] (reply on that thread): thanks');
+  expect(previews(n)).toEqual([{ choice: { mode: 'continue', message: null, finish: false } }, { choice: { mode: 'commit', message: null, finish: false } }]);
   await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
   await waitFor(() => expect(results(n)).toEqual([{ ok: true }]));
   expect(composes(n)).toEqual([{ choice: { mode: 'commit', message: 'Validate the port', finish: false }, note: 'thanks' }]);
@@ -210,4 +217,42 @@ test('the header offers Re-send for a submission not recorded as delivered, with
   expect(document.getElementById(resend.getAttribute('aria-describedby')!)?.textContent).toContain('re-sending could deliver it twice');
   await userEvent.setup().click(resend);
   await waitFor(() => expect(bridge.sendPrompt).toHaveBeenCalledWith('c1', 'ROUND PROMPT'));
+});
+
+test('a retried send the round has moved under is not sent: the recap reopens, saying so, from that submission\'s choice', async () => {
+  // Invariant: Retry asks POST …/check first; on ROUND_MOVED nothing goes out and the user re-composes from a fresh recap
+  // (the old submission is superseded only by that new compose).
+  const bridge = installBridge();
+  bridge.sendPrompt.mockResolvedValueOnce({ ok: false, code: 'SEND_FAILED' });
+  const n = net({}, undefined, undefined, json({ ok: false, code: 'ROUND_MOVED', reason: 'moved' }, 409));
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Submit round'));
+  await recapReady();
+  await user.click(within(await dialog()).getByRole('button', { name: 'Submit round' }));
+  const fallback = await screen.findByRole('dialog', { name: 'Submit round' });
+  await user.click(within(fallback).getByRole('button', { name: 'Retry' }));
+  const dlg = await screen.findByRole('dialog', { name: /^Submit round 1/ });
+  expect(dlg.textContent).toContain('Round 1 changed after its prompt was composed, so it wasn’t sent again.');
+  expect(within(dlg).getByRole('radio', { name: 'Commit' }).getAttribute('aria-checked')).toBe('true');
+  expect((within(dlg).getByLabelText('Message (optional)') as HTMLTextAreaElement).value).toBe('First try');
+  expect(bridge.sendPrompt).toHaveBeenCalledTimes(1);
+  expect(composes(n)).toHaveLength(1);
+  await recapReady();
+  await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
+  await waitFor(() => expect(composes(n)).toHaveLength(2));
+  expect(composes(n)[1]).toEqual({ choice: { mode: 'commit', message: 'First try', finish: false } });
+});
+
+test('Re-send of a finish the round has moved under reopens the recap in finish mode', async () => {
+  // Invariant: a re-composed finish stays a finish: the refused re-send routes to finish=1.
+  const bridge = installBridge();
+  const finishing = { ...SUB, choice: { mode: 'commit' as const, message: null, finish: true } };
+  net({}, () => detail({ submissions: [finishing] }, { lastSubmission: { id: 's1', round: 1, status: 'failed', code: 'SEND_FAILED' } }), undefined,
+    json({ ok: false, code: 'ROUND_MOVED', reason: 'moved' }, 409));
+  openSession();
+  await userEvent.setup().click(await button('Re-send'));
+  expect(await screen.findByRole('heading', { name: 'Finish the session after round 1' })).toBeTruthy();
+  expect(parseRoute(location.search).finish).toBe('1');
+  expect(bridge.sendPrompt).not.toHaveBeenCalled();
 });

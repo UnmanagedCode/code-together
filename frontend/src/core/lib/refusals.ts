@@ -29,6 +29,7 @@ const BACKEND: Record<string, string> = {
   FINISH_NEEDS_COMMIT: 'Finishing lands the worktree: what is approved or staged must be committed',
   SUBMISSION_UNKNOWN: 'That submission no longer exists',
   SUBMISSION_NOT_PENDING: 'That submission was already recorded',
+  ROUND_MOVED: 'The round changed after its prompt was composed, so it was not sent again',
   INVALID_ARGUMENT: 'The request was invalid',
   UNSUPPORTED_MEDIA_TYPE: 'Unexpected backend error',
   INTERNAL: 'Unexpected backend error',

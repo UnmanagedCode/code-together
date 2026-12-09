@@ -31,7 +31,8 @@ export const postMessage = (id: string, tid: string, body: string) => api<Thread
 export const patchThread = (id: string, tid: string, status: Thread['status']) => api<ThreadReply>(thread(id, tid), json('PATCH', { status }));
 
 export interface SubmitInput { choice: Choice; note?: string }
-export const previewSubmission = (id: string, body: SubmitInput) => api<{ ok: true; recap: Recap }>(`${base(id)}/submissions/preview`, json('POST', body));
+export const previewSubmission = (id: string, body: { choice: Choice }) => api<{ ok: true; recap: Recap }>(`${base(id)}/submissions/preview`, json('POST', body));
+export const checkResend = (id: string, sid: string) => api<{ ok: true; submission: Submission }>(`${base(id)}/submissions/${encodeURIComponent(sid)}/check`, json('POST', {}));
 export const compose = (id: string, body: SubmitInput) => api<{ ok: true; submission: Submission }>(`${base(id)}/submissions`, json('POST', body));
 export const submissionResult = (id: string, sid: string, body: { ok: boolean; code?: string }) =>
   api<{ ok: true; submission: Submission }>(`${base(id)}/submissions/${encodeURIComponent(sid)}/result`, json('POST', body));
