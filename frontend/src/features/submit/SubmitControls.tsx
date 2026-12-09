@@ -62,7 +62,7 @@ export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; 
   const delivering = useInFlight(last?.id);
   const pending = last && (last.status === 'failed' || last.status === 'pending') && phase === 'idle' && !delivering
     ? detail.submissions.find((x) => x.id === last.id) : undefined;
-  const held = last?.status === 'held' && phase === 'idle' ? detail.submissions.find((x) => x.id === last.id) : undefined;
+  const held = last?.status === 'held' && (phase === 'idle' || phase === 'delivered') ? detail.submissions.find((x) => x.id === last.id) : undefined;
 
   return (
     <>
