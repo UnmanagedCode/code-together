@@ -126,9 +126,9 @@ test('the round tools\' text replies name the proposals, the regions and what is
   assert.match(await text('get_session', { session: id }, worker()), /^proposals of round 1: 1\n {2}p1 "Ten" · proposed · edited by the user/m);
 });
 
-test('reply and get_round validate with a thread of every anchor kind, resolved and outdated ones included; the summary carries the counts', async () => {
-  // Invariant: the Thread schema (each anchor kind, quote, outdated, messages by each author) and SessionSummary.counts
-  // describe what the tools answer.
+test('reply and get_round validate with a thread of every anchor kind, resolved and outdated ones included, and a round with and without a spec change; the summary carries the counts', async () => {
+  // Invariant: the Thread schema (each anchor kind, quote, outdated, messages by each author), get_round's spec (both
+  // branches of `change`) and SessionSummary.counts describe what the tools answer.
   w = await world();
   world40(w);
   const id = await openPair();
@@ -139,9 +139,11 @@ test('reply and get_round validate with a thread of every anchor kind, resolved 
   await setThreadStatus(id, tids[3], { status: 'resolved' });
   for (const tid of tids) await typed('reply', { session: id, thread: tid, body: 'ok' }, worker());
   await typed('reply', { session: id, thread: tids[0], body: 'also' }, conductor());
+  assert.equal((await typed('get_round', { session: id }, worker())).spec.change, null);
   await typed('update_spec', { session: id, spec: '# Other\n', base: 1 }, conductor()); // the spec thread goes outdated
   w.wt.write('a.js', a40({ 7: 'x', 8: 'x', 9: 'x', 10: 'x', 11: 'x', 12: 'x', 13: 'x', 30: 'thirty' })); // so does the lines thread
   const round = await typed('get_round', { session: id }, worker());
+  assert.deepEqual([round.spec.change.from, round.spec.change.to], [1, 2]);
   assert.deepEqual(round.threads.map((t) => [t.anchor.kind, t.status, Boolean(t.outdated)]), [['lines', 'open', true], ['spec', 'open', true], ['proposal', 'open', false], ['session', 'resolved', false]]);
   const got = await typed('get_session', { session: id }, worker());
   assert.deepEqual(got.session.counts.threads, { open: 3, resolved: 1, outdated: 2 });

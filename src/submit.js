@@ -3,7 +3,7 @@ import { attempt, refuse, Refusal } from './core/refusals.js';
 import { recordResult as recordSent, storeSubmission, submissionView } from './core/submissions.js';
 import { bump, HUMAN, needNotClosed } from './actors.js';
 import { byProposalId } from './attribution.js';
-import { currentSpec } from './spec.js';
+import { currentSpec, specChange } from './spec.js';
 import { currentRound, liveRound, newRound, regionFiles, roundProposals } from './rounds.js';
 import { addThread, needBody, roundThreads } from './threads.js';
 import { anchorLabel } from './core/anchor.js';
@@ -98,12 +98,6 @@ export function threadRow(t) {
   return { id: t.id, place: threadPlace(t.anchor), outdated: !!t.outdated, status: t.status, line: firstLine(human.body) };
 }
 
-/** The spec change of round `n`, `{from, to}` over its versions after v1 that `keep` accepts; null when there are none. */
-export function specChange(session, n, keep = () => true) {
-  const changed = session.spec.filter((v) => v.round === n && v.v > 1 && keep(v));
-  return changed.length ? { from: changed[0].v - 1, to: changed.at(-1).v } : null;
-}
-
 const snapshotOf = (snap) => ({
   headSha: snap.headSha, mergeBase: snap.mergeBase,
   views: Object.fromEntries(VIEWS.map((v) => [v, {
@@ -173,7 +167,7 @@ function needReview(session) {
 
 /**
  * The recap behind Submit round and Finish session, writing nothing (not even a thread follow): counts, the user's
- * changes, the threads to answer, the spec change, what blocks the submission (`blockers`: {code, reason, proposals? |
+ * changes, the threads to answer, every open thread of the session (`openThreads`, as `threadRow`s), the spec change, what blocks the submission (`blockers`: {code, reason, proposals? |
  * groups?}), what holds it for the conductor (`holds`: {spec, threads}, `gateOf`'s input), whether anything can be committed (`canCommit`: approved proposals or a non-empty Staged view), and the
  * prompt's input (`prompt`: renderPrompt's argument without `choice` and `note`) with the note's predicted thread id
  * (`noteId`). The checkout must be readable.
@@ -193,6 +187,7 @@ export const previewSubmission = (id, { choice } = {}) => attempt(() => viewSess
         userChanges: d.record.userChanges.length,
       },
       userChanges: d.userChanges, threads: d.threads.length, spec: d.spec, holds: d.holds, staged: d.staged, canCommit: d.canCommit,
+      openThreads: session.threads.filter((t) => t.status === 'open').map(threadRow),
       blockers: d.blockers,
       prompt: promptInput(session, d), noteId: `t${session.nextThread}`,
     },

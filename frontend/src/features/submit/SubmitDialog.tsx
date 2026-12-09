@@ -52,7 +52,7 @@ function describe(gate: Gate | null, finish: boolean): string {
 /**
  * The dialog behind Submit round and (`finish`) Finish session: the recap, Continue vs Commit (with an optional commit
  * message), a note, what blocks the submission, and the prompt preview. In finish mode Commit is forced
- * while anything is approved or staged. `changeKey` (`recapKey`) moves when the session detail changed what the recap
+ * while anything is approved or staged, and the session's open threads are listed (they never block finishing). `changeKey` (`recapKey`) moves when the session detail changed what the recap
  * shows, so it stays live. Opened by a refused re-send (`moved`), it says so and starts from that submission's choice.
  */
 export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose }: {
@@ -145,6 +145,21 @@ export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose
               ))}
             </ul>
             <p className="text-xs text-muted-foreground">Stay uncommitted; the conductor asks you before landing.</p>
+          </section>
+        )}
+        {finish && recap && recap.openThreads.length > 0 && (
+          <section aria-labelledby="finish-open-threads" className="flex flex-col gap-1 text-sm">
+            <h3 id="finish-open-threads" className="font-medium">Open threads</h3>
+            <ul className="flex flex-col gap-0.5">
+              {recap.openThreads.map((t) => (
+                <li key={t.id} className="flex min-w-0 gap-2">
+                  <span className="shrink-0 font-mono text-xs">{t.id}</span>
+                  <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground" title={t.place}>{t.place}</span>
+                  <span className="min-w-0 truncate text-xs" title={t.line}>{t.line}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">Resolve the settled ones in Threads before you finish; the conductor asks you about any still open before landing.</p>
           </section>
         )}
         <div className="flex flex-col gap-1.5">

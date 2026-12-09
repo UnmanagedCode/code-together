@@ -82,6 +82,20 @@ test('a spec version the human wrote in the round holds it: the notice goes to t
   assert.match(sub.prompt, /^Code Together s-\S+ · round 1 submitted/);
 });
 
+test('get_round\'s spec change is the one the released prompt\'s Spec line names', async () => {
+  // Invariant: the prompt's "get_round shows the diff" points at that same diff, a conductor version written while held included.
+  const id = await inReview();
+  await updateSpec(id, { text: 'spec v2\n', base: 1 }, () => HUMAN);
+  const sub = await compose(id);
+  assert.equal((await recordResult(id, sub.id, { ok: true })).submission.status, 'held');
+  await ok('update_spec', { session: id, spec: 'spec v3\n', base: 2 }, conductor());
+  const { prompt } = await ok('release_round', { session: id }, conductor());
+  const [, from, to] = prompt.match(/^Spec: changed v(\d+) → v(\d+) /m);
+  const { change } = (await ok('get_round', { session: id, round: 1 }, worker())).spec;
+  assert.deepEqual([change.from, change.to], [Number(from), Number(to)]);
+  assert.deepEqual([change.from, change.to], [1, 3]);
+});
+
 test('a note holds the round, with the note\'s thread in the gate', async () => {
   const id = await inReview();
   const sub = await compose(id, CONTINUE, 'Ship it');

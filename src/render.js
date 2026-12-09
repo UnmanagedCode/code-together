@@ -65,8 +65,9 @@ const BY_FILE_TEXT = { tooLarge: 'its file is too large to compare by line', rea
 
 export function renderRound(res) {
   const r = res.round;
-  const out = [`round ${r.n} ${r.state} · spec v${res.spec.version}`];
-  if (res.spec.diff) out.push(`spec changes from v${res.spec.version - 1}:`, ...rows(res.spec.diff.filter((d) => d.kind !== 'ctx')));
+  const { version, change } = res.spec;
+  const out = [`round ${r.n} ${r.state} · spec v${version}${change ? '' : `, unchanged in round ${r.n}`}`];
+  if (change) out.push(`spec changes in round ${r.n} (v${change.from} → v${change.to}):`, ...rows(change.diff.filter((d) => d.kind !== 'ctx')));
   out.push(`proposals: ${res.proposals.length}`);
   for (const p of res.proposals) {
     out.push(proposalLine({ ...p, entangled: p.entangledWith.length > 0 }));

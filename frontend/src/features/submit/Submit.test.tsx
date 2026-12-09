@@ -161,6 +161,42 @@ test('finish mode: Finish session opens the dialog through the route with Commit
   await waitFor(() => expect(parseRoute(location.search).finish).toBeUndefined());
 });
 
+const OPEN: Recap['openThreads'] = [
+  { id: 't2', place: 'a.js#L12', outdated: false, status: 'open', line: 'why this?' },
+  { id: 't5', place: 'on the session', outdated: true, status: 'open', line: 'answer this before landing' },
+];
+
+test('finish mode lists the session\'s open threads and still lets you finish', async () => {
+  // Invariant: open threads warn and never block Finish.
+  installBridge();
+  const n = net({ openThreads: OPEN });
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Finish session'));
+  const dlg = await dialog();
+  await recapReady();
+  const open = within(dlg).getByRole('region', { name: 'Open threads' });
+  expect(within(open).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['t2a.js#L12why this?', 't5on the sessionanswer this before landing']);
+  const finish = within(dlg).getByRole('button', { name: 'Finish session' }) as HTMLButtonElement;
+  expect(finish.disabled).toBe(false);
+  await user.click(finish);
+  await waitFor(() => expect(composes(n)).toEqual([{ choice: { mode: 'commit', message: null, finish: true } }]));
+});
+
+test.each([
+  ['Submit round', 'threads open', OPEN],
+  ['Finish session', 'no thread open', []],
+])('%s with %s shows no Open threads list', async (action, _what, openThreads) => {
+  // Invariant: the warning is for Finish only, and only when something is open.
+  net({ openThreads });
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button(action));
+  const dlg = await dialog();
+  await recapReady();
+  expect(within(dlg).queryByRole('region', { name: 'Open threads' })).toBeNull();
+});
+
 const EMPTY = { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 0, lost: 0, userChanges: 0 };
 
 test('an empty round with staged work: the recap says no proposals, Commit is enabled, and Commit composes {mode: commit}', async () => {

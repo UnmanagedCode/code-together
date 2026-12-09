@@ -269,6 +269,7 @@ try {
         await openSubmit(hid, phone, true);
         const forced = await page.getByRole('dialog').getByText('Finishing lands the worktree: what is staged is committed.').count();
         if (!forced || await page.getByRole('dialog').getByRole('radio').count()) errors.push(`finish dialog ${scheme} ${vp}: Commit is not forced`);
+        if (!(await page.getByRole('dialog').getByRole('region', { name: 'Open threads' }).count())) errors.push(`finish dialog ${scheme} ${vp}: the session's open threads are not listed`);
         await dialogShot('submit-finish', scheme, vp);
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
         await page.goto(q({ session: hid, view: 'history', round: '1' }));

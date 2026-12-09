@@ -304,3 +304,15 @@ test('a lines thread opened in review quotes the working tree as the user left i
   const t = await start(id, { kind: 'lines', file: 'a.js', startLine: 10 });
   assert.deepEqual(t.quote, ['TEN'], 'the user\'s own line, as the working tree has it');
 });
+
+test('close_session landed succeeds with a thread still open; its ack counts it', async () => {
+  // Invariant: open threads never refuse the conductor's landing.
+  w = await world();
+  w.wt.write('a.js', editLines({ 10: 'ten' }));
+  const id = await openPair();
+  await start(id, { kind: 'lines', file: 'a.js', startLine: 10 }, 'still open');
+  const text = (await mcp('close_session', { session: id, outcome: 'landed' }, conductor(), 'text')).text;
+  assert.match(text, /threads 1 open/);
+  const s = store.read(id);
+  assert.deepEqual([s.status, s.threads[0].status], ['closed', 'open']);
+});
