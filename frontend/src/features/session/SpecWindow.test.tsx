@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
-import type { SessionDetail, SpecVersion } from '@/lib/types';
+import type { SessionDetail, SpecVersion, Thread } from '@/lib/types';
 import { backend, detail, ID, openSession, viewport } from '@/test/session';
 
 // The spec fills the window while Source, Changes since or Edit is on (desktop only); the views stay mounted behind it.
@@ -10,8 +10,8 @@ const V1: SpecVersion = { version: 1, text: '# Port v1\n', by: { kind: 'human' }
 const V2: SpecVersion = { version: 2, text: '# Port\n\n- range\n', by: { kind: 'human' }, at: 'x', note: null, diff: [{ kind: 'add', oldN: null, newN: 3, text: '- range' }] };
 
 /** A session whose spec is at v2 (with its diff from v1); a spec save lands as v3. */
-function world() {
-  let current: SessionDetail = detail({ spec: V2 }, { specVersion: 2 });
+function world(threads: Thread[] = []) {
+  let current: SessionDetail = detail({ spec: V2, threads }, { specVersion: 2 });
   const api = backend(() => current, [
     [new RegExp(`^GET api/sessions/${ID}/spec/1$`), { ok: true, spec: V1 }],
     [new RegExp(`^PUT api/sessions/${ID}/spec$`), (_u: URL, init?: RequestInit) => {
@@ -30,9 +30,9 @@ const pressed = (name: string | RegExp) => inSpec().getByRole('button', { name }
 const split = () => screen.queryByRole('tablist') !== null;
 const fullWindow = () => screen.queryByRole('tablist') === null && screen.queryByRole('tablist', { hidden: true }) !== null;
 
-async function start(wide = true) {
+async function start(wide = true, threads: Thread[] = []) {
   const vp = viewport(wide);
-  world();
+  world(threads);
   openSession();
   const user = userEvent.setup();
   await screen.findByRole('tablist');
@@ -146,4 +146,25 @@ test("the spec's mode survives the window crossing the desktop breakpoint, and t
   await vp.set(true);
   expect(fullWindow()).toBe(true);
   expect(pressed('Source')).toBe('true');
+});
+
+test('a jump to an outdated spec thread turns Changes off: the spec shows the rendered version that lists it', async () => {
+  // Invariant: a routed spec thread with no line to sit on lands where it is listed, the rendered current version, never
+  // behind a diff that doesn't list it; with no mode left on, the spec returns to the split.
+  const outdated: Thread = {
+    id: 't5', anchor: { kind: 'spec', version: 1, startLine: 1, endLine: 1, linesHash: 'h', drifted: false }, quote: ['# Port v1'],
+    status: 'open', outdated: { round: 1, seq: 3, at: 'x' }, openedBy: { kind: 'human' }, createdAt: 'x',
+    messages: [{ id: 'm1', author: { kind: 'human' }, body: 'about t5', at: 'x', round: 1 }],
+  };
+  const { user } = await start(true, [outdated]);
+  await user.click(inSpec().getByRole('button', { name: 'Changes since v1' }));
+  await user.click(inSpec().getByRole('button', { name: 'Side by side' }));
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  expect(pressed('Changes since v1')).toBe('true');
+  await user.click(within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'Spec v1 · L1' }));
+  await waitFor(() => expect(pressed('Changes since v1')).toBe('false'));
+  expect(inSpec().queryByRole('grid', { name: 'Changes from v1 to v2' })).toBeNull();
+  expect(inSpec().getByRole('heading', { name: 'Port' })).toBeTruthy();
+  expect(within(inSpec().getByRole('region', { name: 'Spec threads' })).getByRole('article', { name: 'Thread t5' })).toBeTruthy();
+  expect(split()).toBe(true);
 });
