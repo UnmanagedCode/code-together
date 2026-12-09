@@ -44,14 +44,14 @@ test('every section in its order: stage (edited), revert (edited), keep the edit
     '- The user\'s own changes outside every proposal: keep them, never revert them, and propose them next round: src/c.js L20-L24; docs/new.md (new file)',
     'Then mark_staged every proposal you staged.',
     'Commit: commit the staged set with this message: "Validate --port". Then mark_committed with the sha.',
-    'Spec: the user changed it (v3 → v4); get_round shows the diff.',
+    'Spec: changed v3 → v4 (agreed with the user); get_round shows the diff.',
     'Answer each with reply:',
     '- [t4] on p3: why 1..65535?',
     '- [t9] src/a.js#L12-L14 (outdated): this moved',
     '- [t11] the spec#L5 (resolved): ok',
     '- [t2] on the session: thanks',
     'Note from the user [t12] (reply on that thread): Looks good.\nKeep the error text short.',
-    'Next: update_spec if this round changed what you agreed, draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
+    'Next: draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
   ].join('\n'));
 });
 
@@ -60,7 +60,7 @@ test('empty sections are left out: no stage step means no mark_staged line; Cont
   assert.equal(only.split('\n').slice(4).join('\n'), [
     '- Revert (rejected; this also discards any user edit there): p1 "One" · a.js L1-L3',
     'Continue: do not commit.',
-    'Next: update_spec if this round changed what you agreed, draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
+    'Next: draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
   ].join('\n'));
   const commit = renderPrompt({ ...base, proposals: [P('p1', 'One', 'approved', [at('a.js', 1, 3)])], choice: { mode: 'commit', message: null, finish: false } });
   assert.match(commit, /^Then mark_staged every proposal you staged\.\nCommit: commit the staged set, writing the commit message yourself\. Then mark_committed with the sha\.$/m);
@@ -69,7 +69,7 @@ test('empty sections are left out: no stage step means no mark_staged line; Cont
 test('an empty round: no step lines and no mark_staged; Commit, Continue or Finish alone', () => {
   // Invariant: a round with no proposals renders a well-formed prompt for each choice, carrying only the choice line and Next/Finish.
   const body = (choice) => renderPrompt({ ...base, choice }).split('\n').slice(4).join('\n');
-  const next = 'Next: update_spec if this round changed what you agreed, draft round 4 into the working tree, propose every change (hunks + why), then ready_round.';
+  const next = 'Next: draft round 4 into the working tree, propose every change (hunks + why), then ready_round.';
   assert.equal(body({ mode: 'continue', message: null, finish: false }), ['Continue: do not commit.', next].join('\n'));
   assert.equal(body({ mode: 'commit', message: null, finish: false }), ['Commit: commit the staged set, writing the commit message yourself. Then mark_committed with the sha.', next].join('\n'));
   const finish = body({ mode: 'continue', message: null, finish: true });

@@ -40,6 +40,19 @@ for (const [what, text] of [['the conductor convention', () => conventionText], 
   });
 }
 
+test('neither the worker skill nor the round prompt names a conductor-only tool', () => {
+  // Invariant: the worker is never told to call a tool the backend refuses it.
+  const conductorOnly = new Set(manifest.mcp.tools.filter((t) => t.audience === 'conductor').map((t) => t.name));
+  const prompt = renderPrompt({
+    session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 1, proposals: [], userChanges: [],
+    choice: { mode: 'continue', message: null, finish: false }, spec: { from: 1, to: 2 }, threads: [], note: null,
+  });
+  for (const text of [skillText, prompt]) {
+    const { prefixed, bare } = toolNames(text);
+    assert.deepEqual([...prefixed, ...bare].filter((n) => conductorOnly.has(n)), []);
+  }
+});
+
 test('the convention is a conductor convention whose skill part parses: one marker line at column 0, named as its inline line says', () => {
   // Invariant: cc splits the fragment at its `<!-- cc:skill … -->` line and names the skill cc-<scope>-<plugin id>:<slug>.
   assert.equal(convention.scope, 'conductor');

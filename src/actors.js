@@ -13,11 +13,11 @@ export function needCaller(caller) {
   return { sessionId: caller.sessionId, conductor: isConductorProject(caller.project) };
 }
 
-/** The caller as a conductor, or NOT_CONDUCTOR. */
+/** The caller as a conductor (its author), or NOT_CONDUCTOR. */
 export function needConductor(caller) {
-  const actor = needCaller(caller);
-  if (!actor.conductor) throw new Refusal('NOT_CONDUCTOR', 'only the conductor may do this');
-  return actor;
+  const { sessionId, conductor } = needCaller(caller);
+  if (!conductor) throw new Refusal('NOT_CONDUCTOR', 'only the conductor may do this');
+  return { kind: 'session', sessionId, role: 'conductor' };
 }
 
 /** The caller as the session's worker (its author), or NOT_SESSION_WORKER. */

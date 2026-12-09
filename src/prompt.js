@@ -27,7 +27,7 @@ const proposalItem = (p, extra = '') => {
  * - `session` {id, project, worktree, worker}, `round` (its number);
  * - `proposals`: [{id, title, verdict, edited, lost, regions: [{file, startLine, endLine}]}], in place order;
  * - `userChanges`: [{file, place}], one per file, `place` its changed lines (`L20-L24, L40`) or what the file is (`new file`);
- * - `choice` {mode, message, finish}; `spec` {from, to} when the user changed the spec this round, else null;
+ * - `choice` {mode, message, finish}; `spec` {from, to} when the spec changed this round, else null;
  * - `threads`: [{id, place, outdated, status, line}] to answer, `place` where it sits (`on p3`, `on the session`,
  *   `a.js#L2-L4`), `line` the first line of the newest human message;
  * - `note` {id, body} (the user's note, a session thread) or null.
@@ -68,7 +68,7 @@ export function renderPrompt(p) {
       ? `Commit: commit the staged set with this message: "${choice.message}". Then mark_committed with the sha.`
       : 'Commit: commit the staged set, writing the commit message yourself. Then mark_committed with the sha.');
   } else out.push('Continue: do not commit.');
-  if (p.spec) out.push(`Spec: the user changed it (v${p.spec.from} → v${p.spec.to}); get_round shows the diff.`);
+  if (p.spec) out.push(`Spec: changed v${p.spec.from} → v${p.spec.to} (agreed with the user); get_round shows the diff.`);
   if (p.threads.length) {
     out.push('Answer each with reply:');
     for (const t of p.threads) {
@@ -79,6 +79,6 @@ export function renderPrompt(p) {
   if (p.note) out.push(`Note from the user [${clean(p.note.id)}] (reply on that thread): ${p.note.body}`);
   out.push(choice.finish
     ? 'Finish: draft nothing more. When the steps above are done, end your turn saying so; the conductor lands the worktree.'
-    : `Next: update_spec if this round changed what you agreed, draft round ${n + 1} into the working tree, propose every change (hunks + why), then ready_round.`);
+    : `Next: draft round ${n + 1} into the working tree, propose every change (hunks + why), then ready_round.`);
   return out.join('\n');
 }

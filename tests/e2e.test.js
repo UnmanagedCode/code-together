@@ -106,7 +106,7 @@ test('two rounds and a Finish: the user edits in their editor, approves, comment
   for (const p of r1.proposals) apply(p.patch, '--cached');
   await tool('mark_staged', { session: id, proposals: ['p1', 'p2'] }, W);
   await tool('reply', { session: id, thread, body: 'The spec asks for it.' }, W);
-  await tool('update_spec', { session: id, spec: `${SPEC}- and log it\n`, base: 1 }, W);
+  await tool('update_spec', { session: id, spec: `${SPEC}- and log it\n`, base: 1 }, C);
   w.wt.write('c.js', 'export const log = () => {};\n');
   files = (await tool('get_session', { session: id }, W)).views.round.files;
   const h2 = Object.fromEntries(files.map((f) => [f.path, f.hunkIds]));

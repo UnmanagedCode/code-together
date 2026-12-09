@@ -58,7 +58,7 @@ export const openSession = (args, caller) => attempt(async () => {
     const open = store.list().find((s) => s.status !== 'closed' && s.project === args.project && s.worktree === args.worktree);
     if (open) return { ...refuse('SESSION_EXISTS', `session ${open.id} is already open on ${args.project}/${args.worktree}`), id: open.id };
     const at = now();
-    const by = { kind: 'session', sessionId: actor.sessionId, role: 'conductor' };
+    const by = actor;
     const session = {
       id: store.newId(), rev: 0, seq: 0, humanSeq: 0, agentSeq: 0,
       title: (args.title?.trim() || defaultTitle(spec)).slice(0, MAX_TITLE_CHARS),
@@ -94,7 +94,7 @@ export const closeSession = (id, { outcome } = {}, caller) => attempt(async () =
     session.status = 'closed';
     session.outcome = outcome;
     session.closedAt = now();
-    bump(session, { kind: 'session', sessionId: actor.sessionId, role: 'conductor' });
+    bump(session, actor);
     return { ok: true, session: summaryOf(session) };
   });
 });
