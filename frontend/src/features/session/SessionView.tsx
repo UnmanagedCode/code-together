@@ -1,5 +1,5 @@
 import { ArrowLeftIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -17,12 +17,12 @@ import { SubmitControls } from '@/features/submit/SubmitControls';
 import { ThreadsPane } from '@/features/threads/ThreadsPane';
 import { UpdatesBanner } from '@/features/threads/UpdatesBanner';
 import { ThreadsProvider } from '@/state/threads';
-import { SpecPanel, type SpecDraft } from './SpecPanel';
+import { SpecPanel, type SpecDraft, type SpecView } from './SpecPanel';
 import { ViewPane } from './ViewPane';
 
 type Tab = ViewName | 'threads' | 'history';
 
-/** At this width and up the spec is a pinned panel; below it, the first tab. */
+/** At this width and up the spec is a pinned panel (or the full window, see `full`); below it, the first tab. */
 const DESKTOP_QUERY = '(min-width: 64rem)';
 /** On a short viewport the page scrolls as a whole: panes scrolling on their own would be left no height under the header. */
 const SHORT_SCROLLS_PAGE = '[@media(max-height:30rem)]:h-auto';
@@ -70,7 +70,7 @@ function ViewError({ error }: { error: NonNullable<SessionDetail['viewError']> }
   );
 }
 
-/** A session: header (with Submit round and Finish session, and the banners of comments written while the worker works), the spec (pinned panel or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
+/** A session: header (with Submit round and Finish session, and the banners of comments written while the worker works), the spec (pinned panel, full window while Source, Changes since or Edit is on, or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
 export function SessionView({ id }: { id: string }) {
   const route = useRoute();
   const desktop = useMediaQuery(DESKTOP_QUERY);
@@ -79,6 +79,13 @@ export function SessionView({ id }: { id: string }) {
   const [specTab, setSpecTab] = useState(false);
   // The spec panel moves between the aside and the Spec tab (and unmounts behind another tab): its unsaved edit lives here.
   const [specDraft, setSpecDraft] = useState<SpecDraft | null>(null);
+  // Its view mode lives here for the same reason, and because it decides the layout.
+  const [specView, setSpecView] = useState<SpecView>('rendered');
+  // Reviewing (Source, Changes since) or editing the spec takes the full window on a desktop, unless the user put it side by side;
+  // that choice ends once no such mode is on.
+  const wide = specView !== 'rendered' || specDraft !== null;
+  const [sideBySide, setSideBySide] = useState(false);
+  useEffect(() => { if (!wide) setSideBySide(false); }, [wide]);
   const detail = res.data;
   if (!detail) return res.error ? <ErrorState error={res.error} onRetry={() => res.reload()} /> : <Loading label="Loading session" />;
 
@@ -93,7 +100,13 @@ export function SessionView({ id }: { id: string }) {
   const reload = () => res.reload();
   // A spec thread's place: the spec panel on a desktop, else the Spec tab.
   const toSpec = () => { if (!desktop) setSpecTab(true); };
-  const spec = <SpecPanel sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft} onChanged={reload} />;
+  const full = desktop && wide && !sideBySide;
+  const spec = (
+    <SpecPanel
+      sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft}
+      view={specView} onView={setSpecView} layout={desktop && wide ? { full, onFull: (f) => setSideBySide(!f) } : undefined} onChanged={reload}
+    />
+  );
   const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto">{spec}</div>
     : view === 'threads' ? <ThreadsPane detail={detail} onSpec={toSpec} />
     : view === 'history' ? <HistoryPane detail={detail} route={route} />
@@ -108,8 +121,10 @@ export function SessionView({ id }: { id: string }) {
     <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
       <Header detail={detail} onRecorded={reload} />
       <div className="flex min-h-0 flex-1">
-        {desktop && <aside className="w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r">{spec}</aside>}
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* One element in both layouts: a remount would reset the panel's picked version and an open composer. */}
+        {desktop && <aside className={full ? 'min-w-0 flex-1 overflow-auto' : 'w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r'}>{spec}</aside>}
+        {/* Hidden, not unmounted, behind the full-window spec: the views keep their state. */}
+        <div hidden={full} className="flex min-w-0 flex-1 flex-col">
           <Tabs value={tab} onValueChange={choose} className="border-b px-3 py-1.5">
             {/* Wraps rather than scrolls on a narrow screen: a tab scrolled out of the list would be out of sight. */}
             <TabsList className="h-auto flex-wrap">
