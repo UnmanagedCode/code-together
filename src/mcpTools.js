@@ -6,7 +6,8 @@ import { updateSpec } from './spec.js';
 import { propose } from './proposals.js';
 import { readyRound } from './rounds.js';
 import { reply } from './threads.js';
-import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound, renderReply } from './render.js';
+import { markCommitted, markStaged } from './outcomes.js';
+import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound, renderReply, renderStaged, renderCommitted } from './render.js';
 
 // Every handler returns a service result or a refusal; `views` turns a success into json (validated against the tool's
 // `outputSchema` in conductor.plugin.json) or text. Neither view carries `ok`; json drops the UI-only file `sig`.
@@ -18,6 +19,8 @@ const handlers = {
   ready_round: (a, caller) => readyRound(a.session, caller),
   get_round: (a) => getRound(a.session, { round: a.round }),
   reply: (a, caller) => reply(a.session, a.thread, { body: a.body }, (s) => needAgent(s, caller)),
+  mark_staged: (a, caller) => markStaged(a.session, a.proposals, caller),
+  mark_committed: (a, caller) => markCommitted(a.session, a.sha, caller),
   close_session: (a, caller) => closeSession(a.session, { outcome: a.outcome }, caller),
 };
 
@@ -25,8 +28,9 @@ const noSig = ({ sig, ...rest }) => rest;
 const noSigs = (v) => ({ ...v, files: v.files.map(noSig) });
 const ids = (hunks) => hunks.map((h) => h.id);
 
-// get_session json: the views without `sig`, Round naming its unproposed and user-change hunks by id; the proposals and threads are get_round's.
-function sessionJson({ ok, views: v, proposals, userChanges, unproposed, threads, ...rest }) {
+// get_session json: the views without `sig`, Round naming its unproposed and user-change hunks by id; the proposals and threads are
+// get_round's; the rounds and submissions are the UI's.
+function sessionJson({ ok, views: v, proposals, userChanges, unproposed, threads, rounds, submissions, ...rest }) {
   if (!v) return { ...rest, views: v };
   const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, noSigs(x)]));
   out.round = { ...out.round, unproposed: ids(unproposed), userChanges: ids(userChanges) };
@@ -41,6 +45,8 @@ const views = {
   ready_round: { json: ({ ok, ...rest }) => rest, text: renderReady },
   get_round: { json: ({ ok, ...rest }) => rest, text: renderRound },
   reply: { json: (res) => ({ thread: res.thread }), text: renderReply },
+  mark_staged: { json: ({ ok, ...rest }) => rest, text: renderStaged },
+  mark_committed: { json: ({ ok, ...rest }) => rest, text: renderCommitted },
   close_session: { json: (res) => ({ session: res.session }), text: (res) => renderSessionAck('closed', res.session) },
 };
 

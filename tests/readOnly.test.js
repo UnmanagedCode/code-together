@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { world, conductor, worker, editLines, SPEC } from './_world.js';
 import { makeRepo } from './_git.js';
+import { treeSig } from './_sig.js';
 import { start } from '../server.js';
 
 let server;
@@ -41,24 +41,6 @@ const mcp = async (tool, args, caller, format) => {
   assert.ok(!out.error && (format === 'json' ? out.structured : typeof out.text === 'string'), `${tool} ${format}: ${JSON.stringify(out).slice(0, 300)}`);
   return out;
 };
-
-/** Path → content hash, size and mtime of every file, and path → mtime of every directory, under `dir` (symlinks not followed). */
-function treeSig(dir) {
-  const out = {};
-  const walk = (p) => {
-    const s = fs.lstatSync(p);
-    const rel = path.relative(dir, p) || '.';
-    if (s.isDirectory()) {
-      out[`${rel}/`] = s.mtimeMs;
-      for (const name of fs.readdirSync(p)) walk(path.join(p, name));
-    } else {
-      const bytes = s.isSymbolicLink() ? Buffer.from(fs.readlinkSync(p)) : fs.readFileSync(p);
-      out[rel] = `${createHash('sha256').update(bytes).digest('hex')} ${s.size} ${s.mtimeMs}`;
-    }
-  };
-  walk(dir);
-  return out;
-}
 
 /** The worktree dirty in every way the views read: a commit, a staged hunk, an unstaged hunk, an `rm --cached` path, an untracked file, a stat-dirty file. */
 function dirty(wt) {
@@ -366,5 +348,87 @@ test('opening, replying to, resolving and following threads of every kind, while
   assert.ok((await call('GET', `/sessions/${id}`)).threads.find((t) => t.id === onLines).outdated, 'outdated');
   await readAll(id, commit);
   assert.deepEqual(sig(), rewritten);
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});
+
+test('submitting rounds (a failed send, a re-compose, delivery, a Finish), the worker\'s get_round patches and marks, and History leave the checkout, git and TMPDIR untouched by the plugin', async () => {
+  // Invariant: the submission surface writes the store only: around every plugin call (REST and MCP in both formats),
+  // between the worker's own git writes, the whole tree is byte- and mtime-identical, and no private dir is left.
+  w = await world();
+  dirty(w.wt);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, w.wt.dir];
+  const sig = () => roots.map(treeSig);
+  const still = async (what, fn) => { const before = sig(); const out = await fn(); assert.deepEqual(sig(), before, what); return out; };
+  const raw = async (tool, args, caller, format) => (await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool, arguments: args, caller, format }) })).json();
+  const apply = (patch, ...args) => execFileSync('git', ['-C', w.wt.dir, 'apply', ...args], { input: patch });
+  const roundReads = async (id) => {
+    for (const format of ['json', 'text']) {
+      await mcp('get_round', { session: id }, worker(), format);
+      await mcp('get_round', { session: id, round: 1 }, conductor(), format);
+      await mcp('get_session', { session: id }, worker(), format);
+    }
+  };
+
+  const id = await still('open, propose and ready', async () => {
+    const sid = (await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json')).structured.session.id;
+    const { views } = (await mcp('get_session', { session: sid }, worker(), 'json')).structured;
+    await mcp('propose', { session: sid, proposals: views.round.files.map((f) => ({ title: f.path, why: 'w', hunks: f.hunkIds })) }, worker(), 'json');
+    await mcp('ready_round', { session: sid }, worker(), 'text');
+    return sid;
+  });
+  const ids = Object.fromEntries((await call('GET', `/sessions/${id}`)).proposals.map((p) => [p.title, p.id]));
+  // The user, in their editor: inside the a.js region and a file of their own.
+  w.wt.write('a.js', editLines({ 2: 'two', 12: 'TWELVE', 13: 'thirteen' }));
+  w.wt.write('mine.txt', 'mine\n');
+  const commit = w.wt.git('rev-parse', 'HEAD');
+  await still('verdicts, preview, a failed send, a re-compose and delivery', async () => {
+    await call('PUT', `/sessions/${id}/proposals/${ids['a.js']}/verdict`, { verdict: 'approved' });
+    await call('PUT', `/sessions/${id}/proposals/${ids['r.txt']}/verdict`, { verdict: 'rejected' });
+    const choice = { mode: 'commit', message: 'Twelve', finish: false };
+    await call('POST', `/sessions/${id}/submissions/preview`, { choice, note: 'note' });
+    const first = (await call('POST', `/sessions/${id}/submissions`, { choice, note: 'note' })).submission;
+    await call('POST', `/sessions/${id}/submissions/${first.id}/result`, { ok: false, code: 'SEND_FAILED' });
+    const second = (await call('POST', `/sessions/${id}/submissions`, { choice })).submission;
+    await call('POST', `/sessions/${id}/submissions/${second.id}/result`, { ok: true });
+    await readAll(id, commit);
+    await call('GET', `/sessions/${id}/rounds/1`);
+    await roundReads(id);
+  });
+  const round = (await mcp('get_round', { session: id }, worker(), 'json')).structured;
+  const patch = Object.fromEntries(round.proposals.map((p) => [p.id, p.patch]));
+  apply(patch[ids['a.js']], '--cached'); // the worker stages the approved one, the user's edit included
+  apply(patch[ids['r.txt']], '-R'); // and reverts the rejected one
+  await still('mark_staged', async () => {
+    await mcp('mark_staged', { session: id, proposals: [ids['a.js']] }, worker(), 'json');
+    await mcp('mark_staged', { session: id, proposals: [ids['a.js']] }, worker(), 'text');
+    await roundReads(id);
+  });
+  w.wt.git('commit', '-q', '-m', 'Twelve');
+  const sha = w.wt.git('rev-parse', 'HEAD');
+  await still('mark_committed', async () => {
+    await mcp('mark_committed', { session: id, sha }, worker(), 'json');
+    assert.equal((await raw('mark_committed', { session: id, sha }, worker(), 'text')).code, 'NOTHING_STAGED');
+    await readAll(id, sha);
+    await call('GET', `/sessions/${id}/rounds/1`);
+  });
+  // Round 2: the worker drafts a file and proposes it with the user's own change.
+  w.wt.write('d.txt', 'd\n');
+  await still('round 2 readied, approved and finished; History; close', async () => {
+    const { views } = (await mcp('get_session', { session: id }, worker(), 'json')).structured;
+    const made = (await mcp('propose', { session: id, proposals: views.round.files.map((f) => ({ title: f.path, why: 'w', hunks: f.hunkIds })) }, worker(), 'json')).structured;
+    await mcp('ready_round', { session: id }, worker(), 'json');
+    for (const p of made.proposals) await call('PUT', `/sessions/${id}/proposals/${p.id}/verdict`, { verdict: 'approved' });
+    const choice = { mode: 'commit', message: null, finish: true };
+    await call('POST', `/sessions/${id}/submissions/preview`, { choice });
+    const sub = (await call('POST', `/sessions/${id}/submissions`, { choice })).submission;
+    await call('POST', `/sessions/${id}/submissions/${sub.id}/result`, { ok: true });
+    assert.equal((await call('GET', `/sessions/${id}`)).session.status, 'finishing');
+    await call('GET', `/sessions/${id}/rounds/2`);
+    await roundReads(id);
+    await mcp('close_session', { session: id, outcome: 'landed' }, conductor(), 'text');
+  });
   assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
 });

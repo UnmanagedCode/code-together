@@ -1,0 +1,108 @@
+// The round prompt (`renderPrompt`): the exact text the conductor relays to the worker. Golden texts per section.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { renderPrompt, regionPlace, CLIP } from '../src/prompt.js';
+
+const S = { id: 's-0123456789', project: 'app', worktree: 'pair', worker: 'w1' };
+const at = (file, startLine, endLine) => ({ file, startLine, endLine });
+const P = (id, title, verdict, regions, flags = {}) => ({ id, title, verdict, regions, edited: false, lost: false, ...flags });
+const base = { session: S, round: 3, proposals: [], userChanges: [], choice: { mode: 'continue', message: null, finish: false }, spec: null, threads: [], note: null };
+
+test('every section in its order: stage (edited), revert (edited), keep the edit, keep, lost, user changes, commit with a message, spec, threads, note, next', () => {
+  // Invariant: the prompt names each proposal under the step its verdict and attribution call for, in the plan's order.
+  const text = renderPrompt({
+    ...base,
+    proposals: [
+      P('p3', 'Validate the port', 'approved', [at('src/server.js', 40, 48)], { edited: true }),
+      P('p7', 'Parse flags', 'approved', [at('src/cli.js', 2, 2), at('src/cli.js', 9, 12)]),
+      P('p6', 'Drop the shim', 'rejected', [at('src/b.js', 3, 9)], { edited: true }),
+      P('p5', 'Rename', null, [at('src/a.js', 1, 4)], { edited: true }),
+      P('p8', 'Log it', null, [at('src/log.js', 7, 6)]),
+      P('p9', 'Moved', null, [at('src/c.js', null, null)], { lost: true }),
+    ],
+    userChanges: [{ file: 'src/c.js', place: 'L20-L24' }, { file: 'docs/new.md', place: '(new file)' }],
+    choice: { mode: 'commit', message: 'Validate --port', finish: false },
+    spec: { from: 3, to: 4 },
+    threads: [
+      { id: 't4', anchor: { kind: 'proposal', proposalId: 'p3' }, outdated: false, status: 'open', line: 'why 1..65535?' },
+      { id: 't9', anchor: { kind: 'lines', file: 'src/a.js', startLine: 12, endLine: 14 }, outdated: true, status: 'open', line: 'this moved' },
+      { id: 't11', anchor: { kind: 'spec', startLine: 5, endLine: 5, version: 4 }, outdated: false, status: 'resolved', line: 'ok' },
+      { id: 't2', anchor: { kind: 'session' }, outdated: false, status: 'open', line: 'thanks' },
+    ],
+    note: { id: 't12', body: 'Looks good.\nKeep the error text short.' },
+  });
+  assert.equal(text, [
+    'Code Together s-0123456789 · round 3 submitted · app/pair · worker w1',
+    'Relay this message unchanged to the worker with send_prompt (sessionId w1).',
+    '',
+    'Worker — session s-0123456789, round 3. code-together__get_round {session: "s-0123456789", round: 3} has each proposal\'s patch, edit and threads. Do these in order:',
+    '- Stage (approved): p3 "Validate the port" · src/server.js L40-L48 (with the user\'s edit); p7 "Parse flags" · src/cli.js L2, src/cli.js L9-L12',
+    '- Revert (rejected; this also discards any user edit there): p6 "Drop the shim" · src/b.js L3-L9 (with the user\'s edit)',
+    '- Keep the user\'s edit and propose it again, revising only where the spec or a thread asks (no verdict, edited): p5 "Rename" · src/a.js L1-L4 (with the user\'s edit)',
+    '- Keep or revise, then propose again (no verdict): p8 "Log it" · src/log.js (emptied, at L7)',
+    '- Find what is there now and propose it again (lost: the user\'s edits moved it out of recognition): p9 "Moved" · src/c.js',
+    '- The user\'s own changes outside every proposal: keep them, never revert them, and propose them next round: src/c.js L20-L24; docs/new.md (new file)',
+    'Then mark_staged every proposal you staged.',
+    'Commit: commit the staged set with this message: "Validate --port". Then mark_committed with the sha.',
+    'Spec: the user changed it (v3 → v4); get_round shows the diff.',
+    'Answer each with reply:',
+    '- [t4] on p3: why 1..65535?',
+    '- [t9] src/a.js#L12-L14 (outdated): this moved',
+    '- [t11] the spec#L5 (resolved): ok',
+    '- [t2] on the session: thanks',
+    'Note from the user [t12] (reply on that thread): Looks good.\nKeep the error text short.',
+    'Next: update_spec if this round changed what you agreed, draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
+  ].join('\n'));
+});
+
+test('empty sections are left out: no stage step means no mark_staged line; Continue says not to commit; commit without a message leaves it to the worker', () => {
+  const only = renderPrompt({ ...base, proposals: [P('p1', 'One', 'rejected', [at('a.js', 1, 3)])] });
+  assert.equal(only.split('\n').slice(4).join('\n'), [
+    '- Revert (rejected; this also discards any user edit there): p1 "One" · a.js L1-L3',
+    'Continue: do not commit.',
+    'Next: update_spec if this round changed what you agreed, draft round 4 into the working tree, propose every change (hunks + why), then ready_round.',
+  ].join('\n'));
+  const commit = renderPrompt({ ...base, proposals: [P('p1', 'One', 'approved', [at('a.js', 1, 3)])], choice: { mode: 'commit', message: null, finish: false } });
+  assert.match(commit, /^Then mark_staged every proposal you staged\.\nCommit: commit the staged set, writing the commit message yourself\. Then mark_committed with the sha\.$/m);
+});
+
+test('a rejected proposal that is lost has no patch: its revert says to find what is left of it', () => {
+  const text = renderPrompt({ ...base, proposals: [P('p2', 'Gone', 'rejected', [at('x.js', null, null)], { lost: true })] });
+  assert.match(text, /^- Revert \(rejected; this also discards any user edit there\): p2 "Gone" · x\.js \(lost: no patch; find what is left of it\)$/m);
+});
+
+test('finish: nothing more is drafted, and the user\'s outside changes are left untouched and listed, not proposed', () => {
+  // Invariant: a Finish round stages nothing unapproved and opens no next round; the conductor asks the user about the rest.
+  const text = renderPrompt({
+    ...base, proposals: [P('p1', 'One', 'approved', [at('a.js', 1, 3)])], userChanges: [{ file: 'mine.txt', place: '(new file)' }],
+    choice: { mode: 'commit', message: 'Land it', finish: true },
+  });
+  assert.match(text, /^- The user's own changes outside every proposal: leave them in the working tree untouched and list them in your final message: mine\.txt \(new file\)$/m);
+  assert.ok(text.endsWith('\nFinish: draft nothing more. When the steps above are done, end your turn saying so; the conductor lands the worktree.'));
+  assert.ok(!text.includes('Next:') && !text.includes('propose them next round'));
+});
+
+test('header fields are cleaned of control characters; titles and thread lines are clipped; the note and commit message stay verbatim', () => {
+  // Invariant: repo- and agent-supplied names cannot forge prompt lines; the user's own words reach the worker whole.
+  const long = 'x'.repeat(CLIP + 50);
+  const text = renderPrompt({
+    ...base,
+    session: { ...S, project: 'ap\np', worktree: 'pa\u0007ir' },
+    proposals: [P('p1', `Evil\nTitle ${long}`, 'approved', [at('a\n.js', 1, 1)])],
+    threads: [{ id: 't1', anchor: { kind: 'session' }, outdated: false, status: 'open', line: long }],
+    choice: { mode: 'commit', message: `Subject\n\n${long}`, finish: false },
+    note: { id: 't2', body: long },
+  });
+  const lines = text.split('\n');
+  assert.equal(lines[0], 'Code Together s-0123456789 · round 3 submitted · app/pair · worker w1');
+  const stage = lines.find((l) => l.startsWith('- Stage'));
+  assert.ok(stage.includes('"EvilTitle x') && stage.includes('…" · a.js L1'), stage);
+  assert.equal(stage.match(/"(.*)"/)[1].length, CLIP);
+  assert.ok(lines.includes(`- [t1] on the session: ${long.slice(0, CLIP - 1)}…`));
+  assert.ok(text.includes(`with this message: "Subject\n\n${long}".`));
+  assert.ok(text.includes(`(reply on that thread): ${long}\n`));
+});
+
+test('regionPlace: lines, a single line, an emptied region, and a lost or whole-file one', () => {
+  assert.deepEqual([at('a', 2, 5), at('a', 2, 2), at('a', 4, 3), at('a', null, null)].map(regionPlace), ['a L2-L5', 'a L2', 'a (emptied, at L4)', 'a']);
+});

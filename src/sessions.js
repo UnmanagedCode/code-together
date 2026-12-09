@@ -4,7 +4,7 @@ import { attempt, refuse, Refusal } from './core/refusals.js';
 import { lookupCheckout, sessionRow } from './core/checkouts.js';
 import { bump, needConductor } from './actors.js';
 import { checkSpec, currentSpec } from './spec.js';
-import { currentRound } from './rounds.js';
+import { currentRound, newRound } from './rounds.js';
 import { sessionLink } from './links.js';
 import { threadCounts } from './threads.js';
 
@@ -66,7 +66,7 @@ export const openSession = (args, caller) => attempt(async () => {
       worker: args.worker, conductor: actor.sessionId,
       status: 'active', outcome: null, createdAt: at, closedAt: null, lastActivityAt: at,
       spec: [{ v: 1, text: spec, by, at, round: 1, note: null }],
-      rounds: [{ n: 1, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null }],
+      rounds: [newRound(1, at)],
       proposals: [], nextProposal: 1,
       threads: [], nextThread: 1,
       submissions: [], nextSubmission: 1,

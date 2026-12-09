@@ -6,6 +6,9 @@ import { draft, openPair, reviewRound, roundHunks, world40, a40 } from './_pair.
 import { handle, _toolNames } from '../src/mcpTools.js';
 import { validate } from './_schema.js';
 import { setThreadStatus, startThread } from '../src/threads.js';
+import { execFileSync } from 'node:child_process';
+import { setVerdict } from '../src/proposals.js';
+import { composeSubmission, recordResult } from '../src/submit.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
 const schemaOf = (tool) => manifest.mcp.tools.find((t) => t.name === tool).outputSchema;
@@ -148,4 +151,30 @@ test('reply and get_round validate with a thread of every anchor kind, resolved 
 
 test('the tools this backend implements are exactly the manifest\'s', () => {
   assert.deepEqual(_toolNames().sort(), manifest.mcp.tools.map((t) => t.name).sort());
+});
+
+test('the submitted round\'s tools validate: get_round with patches and frozen flags, mark_staged and mark_committed, in json; their text names the patch and the marks', async () => {
+  // Invariant: the json of get_round (a submitted round, `patch` string or null), mark_staged and mark_committed matches
+  // the manifest; text get_round carries each patch in a fence an agent can feed to git apply as it stands.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  await reviewRound(w, id);
+  w.wt.write('a.js', a40({ 10: 'TEN', 30: 'thirty' }));
+  await setVerdict(id, 'p1', 'approved');
+  const sub = (await composeSubmission(id, { choice: { mode: 'commit', message: null, finish: false } })).submission;
+  await recordResult(id, sub.id, { ok: true });
+  const round = await typed('get_round', { session: id }, worker());
+  assert.deepEqual([round.round.n, round.round.state, round.proposals[0].edited], [1, 'submitted', true]);
+  const text = (await handle({ tool: 'get_round', arguments: { session: id }, caller: worker(), format: 'text' })).body.text;
+  const fenced = text.match(/^ {4}patch \(git apply --cached stages it; git apply -R reverts it\):\n```diff\n([\s\S]*?)\n```$/m);
+  assert.ok(fenced, text);
+  assert.equal(`${fenced[1]}\n`, round.proposals[0].patch);
+  execFileSync('git', ['-C', w.wt.dir, 'apply', '--cached'], { input: round.proposals[0].patch });
+  assert.deepEqual(await typed('mark_staged', { session: id, proposals: ['p1'] }, worker()), { proposals: [{ id: 'p1', state: 'staged' }] });
+  w.wt.git('commit', '-q', '-m', 'Ten');
+  const sha = w.wt.git('rev-parse', 'HEAD');
+  assert.deepEqual(await typed('mark_committed', { session: id, sha }, worker()), { commit: { sha, subject: 'Ten' }, proposals: ['p1'] });
+  assert.equal((await typed('get_round', { session: id }, worker())).proposals[0].state, 'committed');
+  assert.match((await handle({ tool: 'mark_committed', arguments: { session: id, sha }, caller: worker(), format: 'text' })).body.error, /no proposal is marked staged/);
 });
