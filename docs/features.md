@@ -9,7 +9,7 @@
 
 ## Session view
 
-- **Header:** back to the list, "Code Together" (h1), the session title (h2), `project/worktree`, `branch ← baseBranch`, and the chip "Round n · <turn>". On a phone the chip sits under the title. A long title or name is cut with an ellipsis and shown whole in its tooltip; the same holds in the session list.
+- **Header:** back to the list, "Code Together" (h1), the session title (h2), `project/worktree`, `branch ← baseBranch`, the chip "Round n · <turn>", then **Submit round** (primary) and, set apart, **Finish session** (described as "Lands the worktree after this round"). Both are enabled only while the round is in review, and gone once the session is finishing or closed; on a phone (< 768 px) they are one **Submit** menu. On a phone the chip sits under the title. A long title or name is cut with an ellipsis and shown whole in its tooltip; the same holds in the session list. Below them, a **re-send banner** when the last submission is failed ("Round n wasn’t delivered (code)") or pending ("Round n isn’t recorded as delivered", warning it may already have arrived) and this page is not delivering it now: **Re-send** sends the same submission again.
 - **Short viewport** (under 30rem tall): the page scrolls as a whole instead of each pane.
 - **Spec:** rendered markdown.
   - Desktop (≥ 1024 px wide): a pinned panel on the left with its own scroll.
@@ -19,11 +19,12 @@
   - **Source**: the version as numbered lines. On the current version its spec threads sit under their last line, and its lines can be selected to comment on (below); a past version's source is read-only.
   - **Spec threads** (current version): listed under the rendered spec; under Source, only the outdated ones are listed, since the others sit on their lines.
   - **Edit** (current version, session not closed): a text box, then **Save as v(n+1)** or **Cancel**. If the spec moved on meanwhile (`SPEC_CONFLICT`), the text box keeps your text and says which version is current; saving again writes your text over it. A save goes against the version you started editing: if the worker or conductor writes a newer one meanwhile, the text box says so as soon as it arrives, and your save is refused once with that notice before a second save replaces it. An unsaved edit is kept while you switch tabs or the window crosses the desktop width, until you save or cancel.
-- **Tabs:** **Round** (its proposal count) | **Staged** | **Whole worktree** (Whole on a phone), each file view with its file count | **Threads** (its open thread count); a tab list wider than the screen wraps onto a second line. The tab is `view` in the route; Round is the default.
+- **Tabs:** **Round** (its proposal count) | **Staged** | **Whole worktree** (Whole on a phone), each file view with its file count | **Threads** (its open thread count) | **History** (its submitted rounds); a tab list wider than the screen wraps onto a second line. The tab is `view` in the route; Round is the default.
   - **Round:** the round (below).
   - **Staged:** HEAD → index.
   - **Whole worktree:** merge base of the base branch and HEAD → working tree, plus untracked files. Outside a commit its files show their line threads and take new ones (below).
   - **Threads:** every thread of the session (below).
+  - **History:** every round (below).
 - **Files (Staged, Whole worktree):** a list (status letter, path, +/−) beside the open file's diff; on a phone, the list, then the file with a back button. Wide screens open the first file when none is chosen.
 - **Diff:** the core diff renderer, read-only: syntax highlighting, word emphasis, Inline / Split (Split when the pane is wide enough), Diff options (Ignore whitespace, Context lines), and expandable unchanged context.
 - **Commits (Whole worktree):** "All changes · base → working tree", then each commit of merge-base..HEAD, newest first. Choosing a commit lists that commit's files; its diffs carry the badge "commit <short> · read-only".
@@ -44,7 +45,7 @@ Proposals are in file → line order of their first hunk.
 
 ### Proposal card
 
-- **Header:** id (`p<n>`), title, and the state chip: **No verdict**, **Approved**, **Rejected** (later **Staged**, **Committed**), with "· your edit" when you edited it; **commented** while a thread on the proposal is open.
+- **Header:** id (`p<n>`), title, and the state chip: **No verdict**, **Approved**, **Rejected**, then **Staged** once the worker reports it staged (`mark_staged`) and **Committed `<short sha>`** once it reports the commit (`mark_committed`), with "· your edit" when you edited it; **commented** while a thread on the proposal is open.
 - **Where:** each hunk's region (its new-side lines, context included): in review where it is now (`L40–48`, "emptied", or "lines not found"), with **Open in editor**; while drafting the proposed lines.
 - **Spec:** the spec item the worker tied it to, if any. **Why:** markdown.
 - **Changes:** while drafting the proposed hunks; in review the live hunks attributed to it, so your edits inside it show here. In review they show their line threads under the threads' last lines and take new ones; while drafting they take none.
@@ -75,6 +76,30 @@ When the worker readies the round, each proposal hunk's working-tree lines (cont
 
 The exact rules and their limits are in [architecture.md](architecture.md#attribution).
 
+## Submitting a round
+
+**Submit round** (or **Finish session**) opens the submit dialog; nothing is written until you send it.
+
+- **Recap:** "2 approved (1 with your edit) · 1 rejected · 1 without a verdict · 1 lost · 2 of your changes outside proposals", then "3 threads with new comments · spec changed v3 → v4" (threads whose newest message is yours: the worker answers each). Parts that are zero are left out. It follows your verdicts and edits while open.
+- **When the worker has staged what you approved:** **Continue — keep it staged**, or **Commit** with **Message (optional)** ("Empty: the worker writes it"). Commit is disabled, saying why, while nothing is approved or staged.
+- **Note to the worker (optional):** kept in the session as a session thread the worker answers.
+- **Prompt preview:** the prompt exactly as it would be sent, following your input.
+- **Blocked** (an alert, and the send button disabled): **Approved but lost** (an approved proposal whose lines can't be found: reject it or clear its verdict); **Joined proposals need one verdict** (proposals your edit entangled have different verdicts).
+- **Send** composes the prompt and delivers it to the conductor through cc; "Sent to the conductor" confirms it, the round becomes submitted and round n+1 opens drafting. A refused compose (the round moved underneath) stays in the dialog with the reason.
+- **Delivery fallback:** without cc (no bridge) the prompt is shown to copy into the conductor's session, then **Mark as sent**; a failed send shows cc's reason with **Retry** (the same submission), **Open agent**, **Copy prompt** and **Mark as sent**; no answer within `SEND_DEADLINE_MS` (`frontend/src/core/state/submit.ts`) warns that a retry could deliver it twice.
+- **Finish session** opens the same dialog in finish mode (`finish=1` in the route, so a link opens it too; outside review the key is dropped): titled "Finish the session after round n"; while anything is approved or staged, Commit is forced ("Finishing lands the worktree: what is staged is committed.", message optional), else "Nothing to commit."; your changes outside proposals are listed with "Stay uncommitted; the conductor asks you before landing."; the button reads **Finish session**. Once delivered the session is **finishing**: no round opens, and the conductor lands the worktree when the worker is done.
+- Your edits after a submission belong to the next round only once the worker readies it (see the round table): leave the files alone while the worker works.
+
+## History
+
+Every round, newest first: its number, state, choice ("Continue", "Commit: “message”", "Finish · Commit"), commit (short sha and subject, once the worker reports it), spec version and tally. A submitted round expands (`round` in the route) into what was frozen when it was submitted — nothing is re-read from git:
+
+- its proposal cards with their verdicts, the worker's outcome as the state chip (**Staged**, **Committed `<sha>`**), their changes and "proposed → yours" edit rows as they were, and their threads among the round's; no verdict, comment or Open in editor;
+- **Your changes outside any proposal** as they were;
+- **Threads**: the round's other threads (its session, line and spec threads, the note included);
+- **When submitted**: HEAD and base, and each view's files and +/− at the time;
+- **The prompt sent**: the delivered submission's text.
+
 ## Threads
 
 A thread is a conversation that the user opens on one of these places:
@@ -104,8 +129,16 @@ The manifest (`conductor.plugin.json`) owns each tool's input and output schema;
 | `update_spec` | the session's worker, or the conductor | Writes a new spec version from `base` (the version edited), with an optional `note`. A stale `base` refuses `SPEC_CONFLICT`; an identical text writes nothing. |
 | `propose` | the session's worker, while drafting | Replaces the round's proposals: each `{title, why, hunks, spec?}`, every live Round hunk in at most one. The same hunk set keeps its id. Answers the hunks still unproposed. |
 | `ready_round` | the session's worker | Ends the worker's turn: the round goes to review and each proposal's regions are recorded. Refuses while a live hunk is unproposed or a proposed one is gone. Answers the session link. |
-| `get_round` | any | A round (default: the current one): each proposal's state and flags (`edited`, `lost`, `entangledWith`, `commented`), its threads' ids, where its regions are now with proposed → yours rows, the user's changes outside them, (drafting) the unproposed hunks, and the round's threads (each one still open or written in that round) with their messages. |
+| `get_round` | any | A round (default: the last submitted one while the worker drafts the next, else the current one): each proposal's state and flags (`edited`, `lost`, `entangledWith`, `commented`), its threads' ids, where its regions are with proposed → yours rows (a submitted round's as its record froze them), its `patch` (below), the user's changes outside them, (drafting) the unproposed hunks, and the round's threads (each one still open or written in that round) with their messages. |
 | `reply` | the session's worker, or the conductor | Adds a message to a thread. Agents never open, resolve or reopen threads. |
+| `mark_staged` | the session's worker | Reports approved proposals of the last submitted round staged; each must have nothing left in the Round view. |
+| `mark_committed` | the session's worker | Reports the commit holding the staged set: every staged proposal becomes committed in it, and the round records the commit. |
 | `close_session` | conductor | Closes the session with `outcome` `landed` or `abandoned`. |
 
 Text format renders the same facts as lines for an agent to read (`src/render.js`).
+
+**Patches.** A proposal's `patch` is a unified diff of its attributed hunks as they are in the Round view now, the user's edits included: `git apply --cached` stages it, `git apply -R` reverts it. It is null for a lost proposal, one with nothing left unstaged, a file-level change (binary, too large, a mode-only change: `git add -- <path>` / `git checkout -- <path>`), and outside the round the working tree is attributed to (in review, or the last submitted round while the worker works it). The plugin builds patches; the worker applies them.
+
+**The round prompt** (`renderPrompt`, `src/prompt.js`) is what Submit sends the conductor, who relays it to the worker unchanged: a header line `Code Together <session> · round <n> submitted · <project>/<worktree> · worker <id>`, then the steps in order — Stage (approved), Revert (rejected), Keep or revise (no verdict), Find what is there now (lost), the user's own changes (keep them and propose them next round; on Finish leave them and list them), `mark_staged`, Commit (then `mark_committed`) or Continue, the spec change, Answer each thread with `reply`, the Note, then Next (draft round n+1) or Finish. Empty steps are left out.
+
+**Plugin surfaces.** The conductor convention `conventions/conductor-together.md` (opt-in "Pair in code-together"; cc loads the part after its `<!-- cc:skill … -->` line as the skill `cc-conductor-code-together:pair-in-code-together`) tells the conductor when to open a session, how to relay a submitted round, and how to land after Finish. The worker skill `skills/pair-session/SKILL.md` (`pair-session`) tells the worker how to draft, propose, stage and revert with patches, and report.
