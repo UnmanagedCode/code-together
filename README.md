@@ -32,7 +32,7 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **Threads in very large files stay put**: a line thread is not followed in a file the snapshot did not read, one over `MAX_FOLLOWED_LINES`, or one past its `MAX_FOLLOW_STEPS` budget (`src/core/follow.js`); it keeps its last place until the file is followable again. A thread whose lines can't be found goes outdated and stays outdated.
 - **Working-tree edits show by polling** (`REVIEW_POLL_MS` in review, else `IDLE_POLL_MS`, `frontend/src/state/session.ts`): an edit in the worktree emits no event.
 - **Open in editor** renders only inside cc (it needs the cc bridge).
-- **A fresh worktree of this repo needs `npm install`** (dependencies and the built UI are not tracked).
+- **A fresh worktree of this repo needs `npm install`, never `npm ci`.** Dependencies and the built UI are not tracked, and `package-lock.json` is gitignored by design and must never be committed, so `npm ci` (which requires a lockfile) fails.
 
 ## Quick start
 
