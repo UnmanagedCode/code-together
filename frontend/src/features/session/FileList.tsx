@@ -8,13 +8,13 @@ import { buildTree, folderPrefixes, visibleRows, type Row } from './fileTree';
 const LETTER: Record<FileEntry['status'], string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
 /** Indent steps stop here, so a deep tree (compaction merges only fileless folders) keeps room for its names in the pane. */
 const INDENT_CAP = 8;
-// Bidi embedding, override and isolate controls: in a label they could make one name read as another.
-const BIDI = /[\u202A-\u202E\u2066-\u2069]/g;
-const showBidi = (s: string) => s.replace(BIDI, (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase()}⟩`);
+// Invisible format characters (bidi marks and controls, zero-width characters): in a label they could make one name read as another.
+const FORMAT = /\p{Cf}/gu;
+const showFormat = (s: string) => s.replace(FORMAT, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`);
 
-/** Truncates from the left, so a long path or compacted chain keeps its end in sight; bidi controls show as codes (the tooltip keeps the raw path). */
+/** Truncates from the left, so a long path or compacted chain keeps its end in sight; invisible format characters show as codes (the tooltip keeps the raw path). */
 function Name({ text, title }: { text: string; title: string }) {
-  return <span className="min-w-0 flex-1 truncate font-mono text-xs" dir="rtl" title={title}><bdi dir="ltr">{showBidi(text)}</bdi></span>;
+  return <span className="min-w-0 flex-1 truncate font-mono text-xs" dir="rtl" title={title}><bdi dir="ltr">{showFormat(text)}</bdi></span>;
 }
 
 /**

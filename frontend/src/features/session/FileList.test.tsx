@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { expect, test } from 'vitest';
 import type { FileEntry } from '@/core/lib/types';
 import { navigate, parseRoute, useRoute } from '@/lib/route';
@@ -13,9 +13,11 @@ const FILES = [entry('z.md', { status: 'added', additions: 4, deletions: 0 }), e
  * FileList as the session page holds it: collapse in state; the selected file is the route's, else a default (the wide
  * screen's tree-first file); only the route's file reveals.
  */
-function Page({ files = FILES, initial = new Set<string>(), fallback }: { files?: FileEntry[]; initial?: ReadonlySet<string>; fallback?: string }) {
+function Page({ files = FILES, initial = new Set<string>(), fallback, collapse }: { files?: FileEntry[]; initial?: ReadonlySet<string>; fallback?: string; collapse?: string }) {
   const route = useRoute();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(initial);
+  // A collapse made from outside the tree (the page's state changing under it).
+  useEffect(() => { if (collapse !== undefined) setCollapsed((c) => new Set([...c, collapse])); }, [collapse]);
   return <FileList files={files} selected={route.file ?? fallback} reveal={route.file} label="Whole worktree files" collapsed={collapsed} onCollapsedChange={setCollapsed} />;
 }
 const tree = () => screen.getByRole('tree', { name: 'Whole worktree files' });
@@ -94,7 +96,7 @@ test('the arrow keys, Home and End move focus through the visible rows without o
 });
 
 test('selecting a file inside a collapsed folder opens its folders; the user can collapse them again', async () => {
-  // Invariant: a jump or link to a file always lands on a visible row, and reveal happens on a change of file only.
+  // Invariant: a jump or link to a file always lands on a visible row, and reveal happens on a change of the route's file only.
   render(<Page initial={new Set(['src', 'src/lib'])} />);
   expect(within(tree()).queryByRole('treeitem', { name: /x\.js/ })).toBeNull();
   act(() => navigate({ file: 'src/lib/x.js' }));
@@ -153,6 +155,19 @@ test('when the focused row disappears, focus moves to the selected file\'s row, 
   expect(document.activeElement).toBe(item('src'));
 });
 
+test('when the focused row is hidden by a collapse, focus moves to the selected file\'s row', async () => {
+  // Invariant: a row hidden under a collapsed folder while focused hands focus to the fallback row, not the page.
+  const user = userEvent.setup();
+  history.replaceState(null, '', '?file=test/t.js');
+  const { rerender } = render(<Page />);
+  await user.tab();
+  await user.keyboard('{Home}{ArrowDown}{ArrowDown}');
+  expect(focused()).toContain('x.js');
+  rerender(<Page collapse="src/lib" />);
+  expect(within(tree()).queryByRole('treeitem', { name: /x\.js/ })).toBeNull();
+  expect(document.activeElement).toBe(item(/t\.js/));
+});
+
 test('a row disappearing while focus is outside the tree leaves focus where it is', async () => {
   // Invariant: the tree takes focus back only from itself, never from the rest of the page.
   const user = userEvent.setup();
@@ -171,13 +186,18 @@ test('a row disappearing while focus is outside the tree leaves focus where it i
   expect(within(tree()).queryAllByRole('treeitem').includes(document.activeElement as HTMLElement)).toBe(false);
 });
 
-test('bidi control characters in a name show as visible codes; the tooltip keeps the raw path', () => {
-  // Invariant: a displayed name cannot be reordered by bidi controls into a different-looking name.
-  const spoof = 'evil\u2066/\u202Egnp.js';
-  render(<Page files={[entry(spoof)]} />);
-  const file = item(/gnp\.js/);
-  expect(file.textContent).toContain('⟨U+202E⟩gnp.js');
-  expect(item(/evil/).textContent).toBe('evil⟨U+2066⟩');
-  expect(tree().textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
-  expect(within(file).getByTitle(spoof)).toBeTruthy();
+test('invisible format characters (Unicode Cf) in a name show as visible codes; plain names and the tooltip are untouched', () => {
+  // Invariant: no displayed name carries an invisible format character, so bidi marks, controls or zero-width characters
+  // cannot make one path look like another.
+  const names = ['evil\u2066/\u202Egnp.js', 'deploy\u200F12\u200F34.sh', 'a\u061C12\u061C34.sh', 'report\u200B.pdf', 'plain-name_1.(2).js'];
+  render(<Page files={names.map((n) => entry(n))} />);
+  // The row whose tooltip is this raw path (or folder path).
+  const shown = (title: string) => within(tree()).getByTitle(title).closest('[role="treeitem"]')!.textContent;
+  expect(shown(names[0])).toContain('⟨U+202E⟩gnp.js');
+  expect(shown('evil\u2066')).toBe('evil⟨U+2066⟩');
+  expect(shown(names[1])).toContain('deploy⟨U+200F⟩12⟨U+200F⟩34.sh');
+  expect(shown(names[2])).toContain('a⟨U+061C⟩12⟨U+061C⟩34.sh');
+  expect(shown(names[3])).toContain('report⟨U+200B⟩.pdf');
+  expect(shown(names[4])).toContain('plain-name_1.(2).js');
+  expect(tree().textContent).not.toMatch(/\p{Cf}/u);
 });

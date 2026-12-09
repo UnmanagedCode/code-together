@@ -28,7 +28,7 @@
 - **Files (Staged, Whole worktree):** a collapsible file tree beside the open file's diff; on a phone, the tree, then the file with a back button. The commit drill-down lists its files the same way.
   - **Rows:** a folder row shows a chevron and its name; a file row shows its status letter, its name and +/−. Each row's tooltip is its full path.
   - **Indent stops deepening** past `INDENT_CAP` levels (`frontend/src/features/session/FileList.tsx`), so a deep tree keeps room for its names; deeper rows still report their real level to assistive tech.
-  - **Bidi controls show as codes:** in a row's name, U+202A–U+202E and U+2066–U+2069 read as `⟨U+202E⟩` etc., so they can't make one name look like another; the tooltip keeps the raw path.
+  - **Invisible format characters (Unicode category Cf) show as codes:** in a row's name, bidi marks, embeddings, overrides and isolates, zero-width characters, U+FEFF, the soft hyphen and the rest of Cf read as `⟨U+200F⟩` etc., so they can't make one name look like another; the tooltip keeps the raw path.
   - **Order:** in each folder, its sub-folders first, then its files, each sorted by path (code-unit order, as git sorts).
   - **Compacted chains:** a folder whose only child is a folder shares its row with it (`src/core/x`); a folder is never merged into a file.
   - **Expanded at first:** nothing is hidden until you collapse it.
