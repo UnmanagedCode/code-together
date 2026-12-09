@@ -6,6 +6,8 @@ import { byProposalId } from './attribution.js';
 import { currentSpec } from './spec.js';
 import { currentRound, liveRound, newRound, regionFiles, roundProposals } from './rounds.js';
 import { addThread, needBody, roundThreads } from './threads.js';
+import { anchorLabel } from './core/anchor.js';
+import { clean } from './core/text.js';
 import { inSession, viewSession, VIEWS } from './views.js';
 import { renderPrompt } from './prompt.js';
 
@@ -39,16 +41,15 @@ function checkNote(note) {
   return body;
 }
 
-/** The changed new-side lines of a text hunk as `L<a>-L<b>` (a deletion counts at the line after it). */
+/** The changed new-side lines of a text hunk as `L<a>-L<b>` (a deletion counts at the line after it). A loop, not a spread: a hunk can hold any number of lines. */
 function span(h) {
-  const at = [];
+  let a = Infinity;
+  let b = -Infinity;
   let n = h.newStart;
   for (const l of h.lines) {
-    if (l.t === 'add') at.push(n);
-    if (l.t === 'del') at.push(n); else n++;
+    if (l.t === 'add' || l.t === 'del') { a = Math.min(a, n); b = Math.max(b, n); }
+    if (l.t !== 'del') n++;
   }
-  const a = Math.min(...at);
-  const b = Math.max(...at);
   return b > a ? `L${a}-L${b}` : `L${a}`;
 }
 
@@ -85,6 +86,8 @@ function entangledGroups(ids, att) {
 }
 
 const firstLine = (body) => body.split('\n').find((l) => l.trim()) ?? '';
+/** Where a thread sits, for the prompt: `on p3`, `on the session`, else its anchor label (`a.js#L2-L4`, `the spec#L5`). */
+const threadPlace = (a) => (a.kind === 'proposal' ? `on ${clean(a.proposalId)}` : a.kind === 'session' ? 'on the session' : clean(anchorLabel(a)));
 const snapshotOf = (snap) => ({
   headSha: snap.headSha, mergeBase: snap.mergeBase,
   views: Object.fromEntries(VIEWS.map((v) => [v, {
@@ -120,7 +123,7 @@ function draft(session, snap, choice) {
     blockers.push({ code: 'FINISH_NEEDS_COMMIT', reason: 'finishing lands the worktree: commit what is approved and staged (choose Commit)' });
   }
   const threads = roundThreads(session, round.n).filter((t) => t.messages.at(-1).author.kind === 'human')
-    .map((t) => ({ id: t.id, anchor: t.anchor, outdated: !!t.outdated, status: t.status, line: firstLine(t.messages.at(-1).body) }));
+    .map((t) => ({ id: t.id, place: threadPlace(t.anchor), outdated: !!t.outdated, status: t.status, line: firstLine(t.messages.at(-1).body) }));
   const mine = session.spec.filter((v) => v.round === round.n && v.by.kind === 'human');
   const spec = mine.length ? { from: mine[0].v - 1, to: currentSpec(session).v } : null;
   const record = {
@@ -133,10 +136,14 @@ function draft(session, snap, choice) {
   return { round, proposals, userChanges: changePlaces(live.userChanges), threads, spec, blockers, canCommit, record, staged: snap.views.staged.files.length };
 }
 
-const promptOf = (session, d, choice, note) => renderPrompt({
+/** renderPrompt's input from a draft, without the choice and the note: JSON, so the UI can render it as compose will. */
+const promptInput = (session, d) => ({
   session: { id: session.id, project: session.project, worktree: session.worktree, worker: session.worker },
-  round: d.round.n, proposals: d.proposals, userChanges: d.userChanges, choice, spec: d.spec, threads: d.threads, note,
+  round: d.round.n,
+  proposals: d.proposals.map(({ id, title, verdict, edited, lost, regions }) => ({ id, title, verdict, edited, lost, regions: regions.map(({ file, startLine, endLine }) => ({ file, startLine, endLine })) })),
+  userChanges: d.userChanges, spec: d.spec, threads: d.threads,
 });
+const promptOf = (session, d, choice, note) => renderPrompt({ ...promptInput(session, d), choice, note });
 
 // The current round must be in review: what a submission judges.
 function needReview(session) {
@@ -146,15 +153,15 @@ function needReview(session) {
 }
 
 /**
- * The recap behind Submit round and Finish session, writing nothing: counts, the user's changes, the threads to
- * answer, the spec change, what blocks the submission (`blockers`: {code, reason, proposals? | groups?}), whether
- * anything can be committed (`canCommit`: approved proposals or a non-empty Staged view) and the prompt text (the
- * note's thread id predicted). The checkout must be readable.
+ * The recap behind Submit round and Finish session, writing nothing (not even a thread follow): counts, the user's
+ * changes, the threads to answer, the spec change, what blocks the submission (`blockers`: {code, reason, proposals? |
+ * groups?}), whether anything can be committed (`canCommit`: approved proposals or a non-empty Staged view), and the
+ * prompt's input (`prompt`: renderPrompt's argument without `choice` and `note`) with the note's predicted thread id
+ * (`noteId`). The checkout must be readable.
  */
-export const previewSubmission = (id, { choice, note } = {}) => attempt(() => viewSession(id, async (session, env) => {
+export const previewSubmission = (id, { choice } = {}) => attempt(() => viewSession(id, async (session, env) => {
   needReview(session);
   const c = checkChoice(choice);
-  const body = checkNote(note);
   const d = draft(session, await env.snapshot(), c);
   const count = (pred) => d.proposals.filter(pred).length;
   return {
@@ -168,10 +175,27 @@ export const previewSubmission = (id, { choice, note } = {}) => attempt(() => vi
       },
       userChanges: d.userChanges, threads: d.threads.length, spec: d.spec, staged: d.staged, canCommit: d.canCommit,
       blockers: d.blockers,
-      text: promptOf(session, d, c, body ? { id: `t${session.nextThread}`, body } : null),
+      prompt: promptInput(session, d), noteId: `t${session.nextThread}`,
     },
   };
-}, { prefetch: regionFiles }));
+}, { prefetch: regionFiles, persist: false }));
+
+/**
+ * Whether submission `sid` may be sent again (Retry, Re-send): it is pending or failed (SUBMISSION_NOT_PENDING), its
+ * round is still in review, and the Round view is as it was composed (ROUND_MOVED otherwise, with the frozen `choice`):
+ * a re-send must not carry changes its frozen record does not show. Writes nothing.
+ */
+export const checkResend = (id, sid) => attempt(() => viewSession(id, async (session, env) => {
+  const sub = session.submissions.find((s) => s.id === sid);
+  if (!sub) return refuse('SUBMISSION_UNKNOWN', `unknown submission: ${sid}`);
+  if (sub.status !== 'pending' && sub.status !== 'failed') return refuse('SUBMISSION_NOT_PENDING', `submission ${sid} is ${sub.status}`);
+  needReview(session);
+  const snap = await env.snapshot();
+  if (snap.views.round.fingerprint !== sub.frozen.snapshot.views.round.fingerprint) {
+    return { ...refuse('ROUND_MOVED', `the Round view changed since round ${sub.round}'s prompt was composed: compose it again`), choice: sub.frozen.choice };
+  }
+  return { ok: true, submission: submissionView(sub) };
+}, { persist: false }));
 
 /**
  * Composes the current round's submission to the conductor and stores it pending (superseding a pending or failed

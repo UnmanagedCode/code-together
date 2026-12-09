@@ -1,7 +1,7 @@
 import { clean } from './core/text.js';
-import { anchorLabel } from './core/anchor.js';
 
-// The text of a submitted round: what the conductor relays to the worker unchanged. Pure. Header fields (ids, names,
+// The text of a submitted round: what the conductor relays to the worker unchanged. Pure, and free of Node imports: the
+// UI renders the submit dialog's prompt preview with it too, from the preview's `prompt` input. Header fields (ids, names,
 // paths, titles) go through clean(); thread lines are clipped to CLIP characters; the user's note and commit message go
 // verbatim. A section with nothing in it is left out.
 
@@ -22,16 +22,14 @@ const proposalItem = (p, extra = '') => {
   return `${clean(p.id)} "${name(p.title)}"${places ? ` · ${places}` : ''}${p.edited ? " (with the user's edit)" : ''}${extra}`;
 };
 
-/** Where a thread sits, for its line: `on p3`, `on the session`, else its anchor label (`a.js#L2-L4`, `the spec#L5`). */
-const threadPlace = (t) => (t.anchor.kind === 'proposal' ? `on ${clean(t.anchor.proposalId)}` : t.anchor.kind === 'session' ? 'on the session' : clean(anchorLabel(t.anchor)));
-
 /**
  * The round prompt. `p` holds:
  * - `session` {id, project, worktree, worker}, `round` (its number);
  * - `proposals`: [{id, title, verdict, edited, lost, regions: [{file, startLine, endLine}]}], in place order;
  * - `userChanges`: [{file, place}], one per file, `place` its changed lines (`L20-L24, L40`) or what the file is (`new file`);
  * - `choice` {mode, message, finish}; `spec` {from, to} when the user changed the spec this round, else null;
- * - `threads`: [{id, anchor, outdated, status, line}] to answer, `line` the first line of the newest human message;
+ * - `threads`: [{id, place, outdated, status, line}] to answer, `place` where it sits (`on p3`, `on the session`,
+ *   `a.js#L2-L4`), `line` the first line of the newest human message;
  * - `note` {id, body} (the user's note, a session thread) or null.
  */
 export function renderPrompt(p) {
@@ -75,7 +73,7 @@ export function renderPrompt(p) {
     out.push('Answer each with reply:');
     for (const t of p.threads) {
       const tags = [t.outdated && 'outdated', t.status === 'resolved' && 'resolved'].filter(Boolean);
-      out.push(`- [${clean(t.id)}] ${threadPlace(t)}${tags.length ? ` (${tags.join(', ')})` : ''}: ${clip(t.line)}`);
+      out.push(`- [${clean(t.id)}] ${clean(t.place)}${tags.length ? ` (${tags.join(', ')})` : ''}: ${clip(t.line)}`);
     }
   }
   if (p.note) out.push(`Note from the user [${clean(p.note.id)}] (reply on that thread): ${p.note.body}`);

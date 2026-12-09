@@ -24,10 +24,10 @@ test('every section in its order: stage (edited), revert (edited), keep the edit
     choice: { mode: 'commit', message: 'Validate --port', finish: false },
     spec: { from: 3, to: 4 },
     threads: [
-      { id: 't4', anchor: { kind: 'proposal', proposalId: 'p3' }, outdated: false, status: 'open', line: 'why 1..65535?' },
-      { id: 't9', anchor: { kind: 'lines', file: 'src/a.js', startLine: 12, endLine: 14 }, outdated: true, status: 'open', line: 'this moved' },
-      { id: 't11', anchor: { kind: 'spec', startLine: 5, endLine: 5, version: 4 }, outdated: false, status: 'resolved', line: 'ok' },
-      { id: 't2', anchor: { kind: 'session' }, outdated: false, status: 'open', line: 'thanks' },
+      { id: 't4', place: 'on p3', outdated: false, status: 'open', line: 'why 1..65535?' },
+      { id: 't9', place: 'src/a.js#L12-L14', outdated: true, status: 'open', line: 'this moved' },
+      { id: 't11', place: 'the spec#L5', outdated: false, status: 'resolved', line: 'ok' },
+      { id: 't2', place: 'on the session', outdated: false, status: 'open', line: 'thanks' },
     ],
     note: { id: 't12', body: 'Looks good.\nKeep the error text short.' },
   });
@@ -89,7 +89,7 @@ test('header fields are cleaned of control characters; titles and thread lines a
     ...base,
     session: { ...S, project: 'ap\np', worktree: 'pa\u0007ir' },
     proposals: [P('p1', `Evil\nTitle ${long}`, 'approved', [at('a\n.js', 1, 1)])],
-    threads: [{ id: 't1', anchor: { kind: 'session' }, outdated: false, status: 'open', line: long }],
+    threads: [{ id: 't1', place: 'on the session', outdated: false, status: 'open', line: long }],
     choice: { mode: 'commit', message: `Subject\n\n${long}`, finish: false },
     note: { id: 't2', body: long },
   });

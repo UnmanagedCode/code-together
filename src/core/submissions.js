@@ -1,12 +1,12 @@
-// Copied from code-review src/submissions.js; adapted: storeSubmission, recordResult and BRIDGE_CODES only, over a session object (the caller holds its lock and bumps its counters); BRIDGE_CODES is cc's current sendPrompt set (adds VIEW_ONLY, REQUEST_FAILED); a submission carries `frozen` and no `kind`; a delivered result calls `onDelivered(submission)`; compose and preview are code-together's own (src/submit.js)
+// Copied from code-review src/submissions.js; adapted: storeSubmission, recordResult and BRIDGE_CODES only, over a session object (the caller holds its lock and bumps its counters); BRIDGE_CODES is cc's current sendPrompt set (adds VIEW_ONLY, REQUEST_FAILED); a submission carries `frozen` (its view shows only `frozen.choice`) and no `kind`; a delivered result calls `onDelivered(submission)`; compose and preview are code-together's own (src/submit.js)
 import { Refusal } from './refusals.js';
 
 /** cc bridge codes the UI may report for a failed send (cc docs/plugins/runtime.md); any other code is refused. */
 export const BRIDGE_CODES = ['INVALID_ARGUMENT', 'SESSION_UNKNOWN', 'SESSION_NOT_LIVE', 'SESSION_NOT_READY', 'VIEW_ONLY', 'SEND_FAILED', 'LOOKUP_FAILED', 'REQUEST_FAILED', 'HOST_ERROR'];
 const now = () => new Date().toISOString();
 
-/** A submission as the API shows it (`frozen` stays in the store). */
-export const submissionView = (s) => ({ id: s.id, round: s.round, recipient: s.recipient, text: s.text, status: s.status, code: s.code, composedAt: s.composedAt, deliveredAt: s.deliveredAt });
+/** A submission as the API shows it: `frozen` stays in the store, but for its `choice` (a re-compose starts from it). */
+export const submissionView = (s) => ({ id: s.id, round: s.round, recipient: s.recipient, text: s.text, status: s.status, code: s.code, composedAt: s.composedAt, deliveredAt: s.deliveredAt, choice: s.frozen.choice });
 
 /** Stores a composed submission; it supersedes every pending or failed one, so the last submission is the live one. */
 export function storeSubmission(session, { round, recipient, text, frozen }) {

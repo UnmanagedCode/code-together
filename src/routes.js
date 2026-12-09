@@ -9,7 +9,7 @@ import { HUMAN } from './actors.js';
 import { getSpecVersion, updateSpec } from './spec.js';
 import { setVerdict } from './proposals.js';
 import { reply, setThreadStatus, startThread } from './threads.js';
-import { composeSubmission, previewSubmission, recordResult } from './submit.js';
+import { checkResend, composeSubmission, previewSubmission, recordResult } from './submit.js';
 import { handle as handleMcp } from './mcpTools.js';
 
 export const HEARTBEAT_MS = 25000;
@@ -73,6 +73,7 @@ export function apiRouter() {
   r.get('/sessions/:id/rounds/:n', route((req) => roundHistory(req.params.id, req.params.n)));
   r.post('/sessions/:id/submissions/preview', route((req) => previewSubmission(req.params.id, { choice: req.body?.choice, note: req.body?.note })));
   r.post('/sessions/:id/submissions', route((req) => composeSubmission(req.params.id, { choice: req.body?.choice, note: req.body?.note })));
+  r.post('/sessions/:id/submissions/:sid/check', route((req) => checkResend(req.params.id, req.params.sid)));
   r.post('/sessions/:id/submissions/:sid/result', route((req) => recordResult(req.params.id, req.params.sid, { ok: req.body?.ok, code: req.body?.code })));
 
   r.get('/events', (req, res) => {

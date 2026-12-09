@@ -28,7 +28,7 @@ for (const [what, text] of [['the conductor convention', () => conventionText], 
   session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 1,
   proposals: [{ id: 'p1', title: 't', verdict: 'approved', edited: false, lost: false, regions: [] }],
   userChanges: [], choice: { mode: 'commit', message: null, finish: false }, spec: null,
-  threads: [{ id: 't1', anchor: { kind: 'session' }, outdated: false, status: 'open', line: 'q' }], note: null,
+  threads: [{ id: 't1', place: 'on the session', outdated: false, status: 'open', line: 'q' }], note: null,
 })]]) {
   test(`${what} names only tools that exist: this plugin's (prefixed or bare) or cc's`, () => {
     // Invariant: an agent following the text never calls a tool that is not there.
@@ -49,6 +49,20 @@ test('the convention is a conductor convention whose skill part parses: one mark
   const [inline, skill] = conventionText.split(markers[0]);
   assert.ok(inline.includes(`\`cc-${convention.scope}-${manifest.id}:${convention.slug}\``), inline);
   assert.ok(skill.trim().length > 0);
+});
+
+test('a submitted round relays itself: its prompt tells the conductor to send_prompt it unchanged, and the convention\'s skill loads on it', () => {
+  // Invariant: the convention carries no relay instruction of its own, so the prompt's second line must, and the
+  // skill (with its landing steps) must still trigger on a message starting "Code Together s-".
+  const text = renderPrompt({
+    session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 2, proposals: [], userChanges: [],
+    choice: { mode: 'commit', message: null, finish: true }, spec: null, threads: [], note: null,
+  });
+  const [first, second] = text.split('\n');
+  assert.match(first, /^Code Together s-0123456789 · round 2 submitted/);
+  assert.equal(second, 'Relay this message unchanged to the worker with send_prompt (sessionId w1).');
+  const marker = conventionText.split('\n').find((l) => l.startsWith('<!-- cc:skill'));
+  assert.ok(marker.includes('"Code Together s-"'), marker);
 });
 
 test('the convention\'s spawn line carries the playbook and stage; the worker is told only its session, not the spec', () => {

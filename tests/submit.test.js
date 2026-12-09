@@ -9,7 +9,8 @@ import { getSession, roundHistory } from '../src/detail.js';
 import { setVerdict } from '../src/proposals.js';
 import { startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
-import { composeSubmission, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
+import { changePlaces, checkResend, composeSubmission, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
+import { renderPrompt } from '../src/prompt.js';
 import { HUMAN } from '../src/actors.js';
 import { MAX_BODY_CHARS } from '../src/threads.js';
 
@@ -37,8 +38,8 @@ async function deliver(id, choice, note) {
   return r.submission;
 }
 
-test('preview writes nothing and recaps the round: counts, the user\'s changes, threads to answer, the spec change, and the prompt with the note\'s predicted thread', async () => {
-  // Invariant: preview is a pure read: no submission, no thread, no rev change.
+test('preview writes nothing and recaps the round: counts, the user\'s changes, threads to answer, the spec change, and the prompt\'s input with the note\'s predicted thread', async () => {
+  // Invariant: preview is a pure read: no submission, no thread, no rev change; its `prompt` renders the round's steps.
   const id = await inReview();
   w.wt.write('a.js', a40({ 10: 'TEN', 30: 'thirty' }));
   w.wt.write('mine.txt', 'mine\n');
@@ -47,15 +48,17 @@ test('preview writes nothing and recaps the round: counts, the user\'s changes, 
   await startThread(id, { anchor: { kind: 'proposal', proposalId: 'p1' }, body: 'why ten?\nmore' });
   await updateSpec(id, { text: 'spec v2\n', base: 1 }, () => HUMAN);
   const { rev } = store.read(id);
-  const got = await previewSubmission(id, { choice: CONTINUE, note: 'a note' });
+  const got = await previewSubmission(id, { choice: CONTINUE });
   assert.equal(got.ok, true, JSON.stringify(got));
   const { recap } = got;
   assert.deepEqual(recap.counts, { approved: 1, approvedEdited: 1, rejected: 1, noVerdict: 2, lost: 0, userChanges: 1 });
   assert.deepEqual(recap.userChanges, [{ file: 'mine.txt', place: '(new file)' }]);
   assert.deepEqual([recap.threads, recap.spec, recap.staged, recap.canCommit, recap.blockers], [1, { from: 1, to: 2 }, 0, true, []]);
-  assert.match(recap.text, /^- Stage \(approved\): p1 "Ten" · a\.js L7-L13 \(with the user's edit\)$/m);
-  assert.match(recap.text, /^- \[t1\] on p1: why ten\?$/m);
-  assert.match(recap.text, /^Note from the user \[t2\] \(reply on that thread\): a note$/m);
+  assert.equal(recap.noteId, 't2');
+  const text = renderPrompt({ ...recap.prompt, choice: CONTINUE, note: { id: recap.noteId, body: 'a note' } });
+  assert.match(text, /^- Stage \(approved\): p1 "Ten" · a\.js L7-L13 \(with the user's edit\)$/m);
+  assert.match(text, /^- \[t1\] on p1: why ten\?$/m);
+  assert.match(text, /^Note from the user \[t2\] \(reply on that thread\): a note$/m);
   const s = store.read(id);
   assert.deepEqual([s.rev, s.submissions.length, s.threads.length], [rev, 0, 1]);
 });
@@ -238,4 +241,51 @@ test('get_round defaults to the last submitted round while the next one drafts, 
   await ok('ready_round', { session: id }, worker());
   assert.deepEqual((await ok('get_round', { session: id }, worker())).round, { n: 2, state: 'review', choice: null, specVersion: null });
   assert.equal((await mcp('get_round', { session: id, round: 3 }, worker())).code, 'ROUND_UNKNOWN');
+});
+
+test('the preview\'s prompt input, rendered with the dialog\'s message and note, is exactly what compose sends', async () => {
+  // Invariant: the UI renders the prompt preview from `recap.prompt` with the shared renderPrompt (no preview per
+  // keystroke), so that input must carry everything compose renders: the message and note trimmed as compose trims them.
+  const id = await inReview();
+  w.wt.write('a.js', a40({ 10: 'TEN', 30: 'thirty' }));
+  await setVerdict(id, 'p1', 'approved');
+  await startThread(id, { anchor: { kind: 'lines', file: 'a.js', startLine: 20, endLine: 20 }, body: 'line twenty?' });
+  const { recap } = await previewSubmission(id, { choice: { mode: 'commit', message: null, finish: true } });
+  const shown = renderPrompt({ ...recap.prompt, choice: { mode: 'commit', message: 'Ship it', finish: true }, note: { id: recap.noteId, body: 'thanks' } });
+  const { submission } = await composeSubmission(id, { choice: { mode: 'commit', message: '  Ship it ', finish: true }, note: ' thanks\n' });
+  assert.equal(submission.text, shown);
+});
+
+test('preview persists no thread follow: a line thread the user\'s edit moved stays stored where it was', async () => {
+  // Invariant: preview runs without the read path's persist, so it writes nothing at all (no rev bump, no event).
+  const id = await inReview();
+  await startThread(id, { anchor: { kind: 'lines', file: 'a.js', startLine: 20, endLine: 20 }, body: 'here' });
+  const before = store.read(id);
+  w.wt.write('a.js', a40({ 1: 'one\nzero', 10: 'ten', 30: 'thirty' }));
+  assert.equal((await previewSubmission(id, { choice: CONTINUE })).ok, true);
+  const after = store.read(id);
+  assert.deepEqual([after.rev, after.threads[0].anchor.startLine], [before.rev, 20]);
+});
+
+test('a failed or pending submission may be re-sent only while the Round view is as it was composed: else ROUND_MOVED', async () => {
+  // Invariant: a re-send never carries changes its frozen record does not show; recording a delivery is never refused for it.
+  const id = await inReview();
+  const sub = (await composeSubmission(id, { choice: COMMIT('m') })).submission;
+  assert.deepEqual((await checkResend(id, sub.id)).submission.id, sub.id, 'pending, nothing moved');
+  await recordResult(id, sub.id, { ok: false, code: 'SEND_FAILED' });
+  assert.equal((await checkResend(id, sub.id)).ok, true, 'failed, nothing moved');
+  w.wt.write('a.js', a40({ 10: 'ten', 12: 'more', 30: 'thirty' }));
+  const moved = await checkResend(id, sub.id);
+  assert.deepEqual([moved.code, moved.choice], ['ROUND_MOVED', { mode: 'commit', message: 'm', finish: false }]);
+  assert.equal(store.read(id).submissions[0].status, 'failed', 'the check writes nothing');
+  assert.equal((await checkResend(id, 's9')).code, 'SUBMISSION_UNKNOWN');
+  assert.equal((await recordResult(id, sub.id, { ok: true })).submission.status, 'delivered', 'a delivery already made is still recorded');
+  assert.equal((await checkResend(id, sub.id)).code, 'SUBMISSION_NOT_PENDING');
+});
+
+test('the user\'s changes are placed without spreading their lines into Math.min/max: a 200k-line hunk is fine', () => {
+  // Invariant: changePlaces' span is a loop, so a regenerated large file cannot overflow the stack (and 500 the dialog).
+  const n = 200_000;
+  const hunk = { file: 'big.txt', fileStatus: 'modified', kind: 'text', newStart: 1, lines: Array.from({ length: n }, () => ({ t: 'add', text: 'x' })) };
+  assert.deepEqual(changePlaces([hunk]), [{ file: 'big.txt', place: `L1-L${n}` }]);
 });

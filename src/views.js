@@ -217,12 +217,12 @@ export function sessionEnv(session, prefetch = [], { persist } = {}) {
 /**
  * Read path: `fn(session, env)` on the stored session, lock-free; `prefetch(session)` names the working-tree files the
  * snapshot reads. A snapshot that moved or outdated a line thread persists that follow (and only that) under the
- * session's lock, on the session as stored then.
+ * session's lock, on the session as stored then, unless `persist` is false (a read that must write nothing at all).
  */
-export function viewSession(id, fn, { prefetch } = {}) {
+export function viewSession(id, fn, { prefetch, persist: persists = true } = {}) {
   const session = store.read(id);
   if (!session) return refuse('SESSION_UNKNOWN', `unknown session: ${id}`);
-  const persist = (snap) => store.mutate(id, (stored) => { followThreads(stored, snap); return { ok: true }; });
+  const persist = persists ? (snap) => store.mutate(id, (stored) => { followThreads(stored, snap); return { ok: true }; }) : undefined;
   return fn(session, sessionEnv(session, prefetch?.(session), { persist }));
 }
 

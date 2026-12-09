@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { world, conductor, SPEC } from './_world.js';
-import { world40, reviewRound } from './_pair.js';
+import { world40, reviewRound, a40 } from './_pair.js';
 import { openSession } from '../src/sessions.js';
 import { start, CSP } from '../server.js';
 import { MAX_BODY_BYTES } from '../src/routes.js';
@@ -140,8 +140,9 @@ test('the thread routes: open, reply and resolve as the human; refusals map to t
 });
 
 test('the submission routes: preview, compose and the bridge result as the human, and a submitted round\'s history; refusals map to their statuses', async () => {
-  // Invariant: POST …/submissions/preview, POST …/submissions, POST …/submissions/:sid/result and GET …/rounds/:n are the
-  // UI's submission surface, answering {ok, recap | submission | round…} and refusing with each code's HTTP status.
+  // Invariant: POST …/submissions/preview, POST …/submissions, POST …/submissions/:sid/check, POST …/submissions/:sid/result
+  // and GET …/rounds/:n are the UI's submission surface, answering {ok, recap | submission | round…} and refusing with each
+  // code's HTTP status.
   w = await world();
   world40(w);
   const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
@@ -155,14 +156,18 @@ test('the submission routes: preview, compose and the bridge result as the human
   await reviewRound(w, id);
   await send('PUT', '/proposals/p1/verdict', { verdict: 'approved' });
   assert.deepEqual(await code('POST', '/submissions/preview', { choice: { mode: 'continue', finish: true } }), [200, undefined], 'a preview lists blockers, it does not refuse them');
-  const [ps, preview] = await send('POST', '/submissions/preview', { choice, note: 'n' });
-  assert.deepEqual([ps, preview.recap.counts.approved, typeof preview.recap.text], [200, 1, 'string']);
+  const [ps, preview] = await send('POST', '/submissions/preview', { choice });
+  assert.deepEqual([ps, preview.recap.counts.approved, typeof preview.recap.prompt, preview.recap.noteId], [200, 1, 'object', 't1']);
   assert.deepEqual(await code('POST', '/submissions', { choice: { mode: 'continue', finish: true } }), [409, 'FINISH_NEEDS_COMMIT']);
   assert.deepEqual(await code('POST', '/submissions', { choice: 'x' }), [400, 'INVALID_ARGUMENT']);
   assert.deepEqual(await code('POST', '/submissions', { choice }, 'text/plain'), [415, 'UNSUPPORTED_MEDIA_TYPE']);
   const [cs, composed] = await send('POST', '/submissions', { choice, note: 'n' });
   assert.deepEqual([cs, composed.submission.status], [200, 'pending']);
   const sid = composed.submission.id;
+  assert.deepEqual(await code('POST', `/submissions/${sid}/check`, {}), [200, undefined]);
+  w.wt.write('a.js', a40({ 10: 'ten', 12: 'more', 30: 'thirty' }));
+  assert.deepEqual(await code('POST', `/submissions/${sid}/check`, {}), [409, 'ROUND_MOVED']);
+  assert.deepEqual(await code('POST', '/submissions/s9/check', {}), [404, 'SUBMISSION_UNKNOWN']);
   assert.deepEqual(await code('POST', `/submissions/${sid}/result`, { ok: false, code: 'WHAT' }), [400, 'INVALID_ARGUMENT']);
   assert.deepEqual(await code('POST', '/submissions/s9/result', { ok: true }), [404, 'SUBMISSION_UNKNOWN']);
   assert.deepEqual(await code('GET', '/rounds/1'), [404, 'ROUND_UNKNOWN']);
