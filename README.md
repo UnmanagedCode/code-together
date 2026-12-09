@@ -66,7 +66,7 @@ frontend/src/core/   UI files copied from code-review: diff renderer, resource c
 tests/               backend tests and their fixtures (_fakeCc, _git, _world, _store, _schema)
 conventions/         the conductor's opt-in pairing convention (cc loads it from the manifest)
 skills/              the worker's pair-session skill
-harness/playwright/  visual and interaction harness: seed.mjs, snap.mjs, golden.mjs
+harness/playwright/  visual and interaction harness: seed.mjs, snap.mjs, golden.mjs, spec-window.mjs
 ```
 
 ## Docs
