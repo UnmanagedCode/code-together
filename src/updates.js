@@ -39,7 +39,11 @@ export function composeUpdate(session, thread, message) {
 /** The updates held for the conductor, in id order: held ones, and gated ones still pending or failed (their notice may have arrived). */
 export const heldUpdates = (session) => session.submissions.filter((s) => s.kind === 'update' && s.gate && LIVE.includes(s.status));
 
-/** Ids of the threads of round `n`'s updates superseded while held: the round's prompt lists them. */
+/**
+ * Ids of the threads of round `n`'s gated updates that `ready_round` superseded: the round's prompt lists them. A gated
+ * one counts whether or not its result was recorded (a notice can reach the conductor while its result POST fails);
+ * listing one whose notice never arrived only repeats the user's comment to the worker.
+ */
 export const supersededHeldThreads = (session, n) => [...new Set(session.submissions
-  .filter((s) => s.kind === 'update' && s.round === n && s.status === 'superseded' && s.heldAt)
+  .filter((s) => s.kind === 'update' && s.gate && s.round === n && s.status === 'superseded')
   .flatMap((s) => s.frozen.threads))];

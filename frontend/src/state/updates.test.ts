@@ -70,3 +70,33 @@ test('without a bridge an update stays pending: nothing is sent or recorded', as
   await deliverUpdate(ID, update(1), () => {});
   expect(api.calls).toEqual([]);
 });
+
+test('Re-send pressed twice (or while its check runs) sends each update once', async () => {
+  // Invariant 2: never twice — the ids are taken before the first await, so a second Re-send finds them on their way.
+  const log: string[] = [];
+  backend(log);
+  const bridge = installBridge();
+  bridge.sendPrompt.mockImplementation(async (_sid, text) => { log.push(`send ${text}`); return { ok: true }; });
+  const stuck = [update(1, { status: 'failed', code: 'SEND_FAILED' }), update(2)];
+  await Promise.all([resendUpdates(ID, stuck, () => {}), resendUpdates(ID, stuck, () => {})]);
+  expect(bridge.sendPrompt.mock.calls.map((c) => c[1])).toEqual(['UPDATE 1', 'UPDATE 2']);
+});
+
+test('updates queued while one is sending go out in id order, whatever order they were queued in', async () => {
+  // Invariant 2: per-recipient order follows the update ids (message seq), not the order the comment POSTs answered.
+  const log: string[] = [];
+  backend(log);
+  const bridge = installBridge();
+  const waiting: ((r: BridgeResult) => void)[] = [];
+  bridge.sendPrompt.mockImplementation((_sid, text) => { log.push(`send ${text}`); return new Promise((r) => waiting.push(r)); });
+  const first = deliverUpdate(ID, update(1), () => {});
+  await tick();
+  const later = [deliverUpdate(ID, update(3), () => {}), deliverUpdate(ID, update(2), () => {})];
+  for (let i = 0; i < 3; i++) {
+    await tick();
+    waiting[i]({ ok: true });
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  await Promise.all([first, ...later]);
+  expect(log.filter((l) => l.startsWith('send'))).toEqual(['send UPDATE 1', 'send UPDATE 2', 'send UPDATE 3']);
+});

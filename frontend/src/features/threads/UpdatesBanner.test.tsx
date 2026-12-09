@@ -50,3 +50,14 @@ test('round submissions never show in the update banners', async () => {
   expect(screen.queryByRole('alert', { name: 'Comments not delivered' })).toBeNull();
   expect(screen.queryByRole('alert', { name: 'Comments held for the conductor' })).toBeNull();
 });
+
+test('outside cc (no bridge) a pending update shows no not-delivered banner and no Re-send: it rides the next submission', async () => {
+  // Invariant: the banner never offers a Re-send that cannot send, and never contradicts the hint ("Can’t be sent from
+  // outside cc; it rides your next submission").
+  backend(() => detail({ threads: [sessionThread], submissions: [sub(3, {})] }, drafting));
+  openSession();
+  await screen.findByRole('heading', { name: 'Validate the port' });
+  await screen.findByRole('tab', { name: /Threads/ });
+  expect(screen.queryByRole('alert', { name: 'Comments not delivered' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Re-send' })).toBeNull();
+});

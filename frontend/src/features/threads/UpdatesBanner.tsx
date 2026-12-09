@@ -1,5 +1,6 @@
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { getBridge } from '@/core/lib/bridge';
 import { useInFlightAmong } from '@/core/state/submit';
 import { placeLabel } from '@/core/threads/ThreadCard';
 import type { SessionDetail, Submission } from '@/lib/types';
@@ -17,12 +18,13 @@ function placeOf(detail: SessionDetail, u: Submission): string {
 /**
  * The session's updates (comments written while the worker works) that need the user to know: the ones held for the
  * conductor, and the ones not delivered (failed, or pending and not on their way from this page) with Re-send, which
- * sends them oldest first.
+ * sends them oldest first. Outside cc (no bridge) nothing can be sent, so there is no not-delivered banner: those
+ * comments ride the next submission, as their hint says.
  */
 export function UpdatesBanner({ detail, onRecorded }: { detail: SessionDetail; onRecorded: () => void }) {
   const updates = detail.session.status === 'closed' ? [] : detail.submissions.filter((x) => x.kind === 'update');
   const held = updates.filter((x) => x.status === 'held');
-  const open = updates.filter((x) => x.status === 'pending' || x.status === 'failed');
+  const open = getBridge() ? updates.filter((x) => x.status === 'pending' || x.status === 'failed') : [];
   const going = useInFlightAmong(open.map((x) => x.id));
   const stuck = open.filter((x) => !going.includes(x.id));
   const delivery = useUpdateDelivery(detail.session.id, onRecorded);

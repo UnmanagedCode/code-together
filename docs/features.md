@@ -80,7 +80,7 @@ The exact rules and their limits are in [architecture.md](architecture.md#attrib
 
 **Submit round** (or **Finish session**) opens the submit dialog; nothing is written until you send it.
 
-- **Recap:** "2 approved (1 with your edit) · 1 rejected · 1 without a verdict · 1 lost · 2 of your changes outside proposals", then "3 threads with new comments · spec changed v3 → v4" (the versions you or the conductor wrote this round; threads whose newest message is yours: the worker answers each). Parts that are zero are left out; a round with no proposals starts "No proposals". It follows your verdicts and edits while open.
+- **Recap:** "2 approved (1 with your edit) · 1 rejected · 1 without a verdict · 1 lost · 2 of your changes outside proposals", then "3 threads with new comments · spec changed v3 → v4" (the versions you or the conductor wrote this round; the threads the worker will answer: those whose newest message is yours, and those of comments held for the conductor that the worker's `ready_round` overtook, even once the conductor replied). Parts that are zero are left out; a round with no proposals starts "No proposals". It follows your verdicts and edits while open.
 - **When the worker has staged what you approved:** **Continue — keep it staged**, or **Commit** with **Message (optional)** ("Empty: the worker writes it"). Commit is disabled, saying why, while nothing is approved or staged.
 - **Where it goes:** the dialog's description says whether the round goes straight to the worker or waits for the conductor, and why. A round is **held** for the conductor when it carries a spec version you wrote this round (after v1; one the conductor wrote never holds), a note, or a new message of yours, written this round, on a spec, proposal or session thread. Everything else goes to the worker at once: verdicts and edits, Continue, Commit and Finish, comments on code lines, and messages from an earlier round. The rule is `gateOf` (`src/prompt.js`), shared by the dialog and compose.
 - **Note (optional):** kept in the session as a session thread; a note goes to the conductor first.
@@ -130,12 +130,12 @@ A thread is a conversation that the user opens on one of these places:
 
 ### Comments while the worker works
 
-While the worker drafts a round, or the session is finishing, each comment you post (a reply or a new thread) is sent at once, one at a time in the order you wrote them, by the page you wrote it in:
+While the worker drafts a round, or the session is finishing, each comment you post (a reply or a new thread) is sent at once, one at a time, oldest first, by the page you wrote it in:
 
 - **Code lines:** goes to the worker now; it folds what you ask into the round it is drafting (once it has readied the round it only replies: the comment then rides your next submission).
 - **Spec, a proposal or the session:** goes to the conductor now, and waits for it: the conductor settles it with you, then `release_round` sends it to the worker. The header's **held banner** ("Your comment on <place> waits for the conductor: …", labelled "Comments held for the conductor") shows meanwhile. When the worker readies the round first, the held comment rides your submission instead: the round's prompt lists its thread, and it holds the round while its newest message is still yours.
 - **Not delivered:** a failed send, or one the page did not record (closed mid-send, no answer from cc), stops the comments after it; the header's banner ("N comments weren’t delivered (code)", or "aren’t recorded as delivered" with the warning that re-sending could deliver them twice) offers **Re-send**, which sends them oldest first.
-- Outside cc nothing is sent at once: comments wait and ride your next submission (finishing: open the session in cc to send them).
+- Outside cc nothing is sent at once, and no not-delivered banner or Re-send shows: comments wait and ride your next submission (finishing: open the session in cc to send them).
 
 ## MCP tools
 

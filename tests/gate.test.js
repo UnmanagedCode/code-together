@@ -204,3 +204,15 @@ test('Finish after a held update was superseded: held like Submit, its prompt li
   assert.match(sub.prompt, new RegExp(`^- \\[${tid}\\] on the session: while you draft$`, 'm'));
   assert.match(sub.prompt, /^Finish: draft nothing more/m);
 });
+
+test('a gated update whose notice was sent but never recorded, then answered by the conductor and superseded: the next prompt still lists its thread', async () => {
+  // Invariant 4: what a superseded held update said is never lost, even when its result POST never landed (status pending, no heldAt).
+  const id = await inReview();
+  await deliverRound(id);
+  const { thread, update } = await startThread(id, { anchor: ANCHORS.session, body: 'sent, not recorded' });
+  await ok('reply', { session: id, thread: thread.id, body: 'settled with the user' }, conductor());
+  await readyAgain(id);
+  assert.equal(store.read(id).submissions.find((x) => x.id === update.id).status, 'superseded');
+  const sub = await compose(id);
+  assert.match(sub.prompt, new RegExp(`^- \\[${thread.id}\\] on the session: sent, not recorded$`, 'm'));
+});
