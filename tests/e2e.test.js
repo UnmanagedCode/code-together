@@ -116,6 +116,17 @@ test('two rounds and a Finish: the user edits in their editor, approves, comment
   await tool('mark_staged', { session: id, proposals: ['p1', 'p2'] }, W);
   await tool('reply', { session: id, thread, body: 'The spec asks for it.' }, W);
   await tool('update_spec', { session: id, spec: `${SPEC}- and log it\n`, base: 1 }, C);
+
+  // 5b. While the worker drafts round 2, the user comments on a line: each comment comes back as an update to the worker,
+  // which the page sends and records.
+  const opened = await rest('POST', `/sessions/${id}/threads`, { anchor: { kind: 'lines', file: 'a.js', startLine: 12 }, body: 'Keep this short' });
+  assert.deepEqual([opened.update.kind, opened.update.recipient, opened.update.gate], ['update', 'w1', null]);
+  const more = await rest('POST', `/sessions/${id}/threads/${opened.thread.id}/messages`, { body: 'and name it well' });
+  assert.deepEqual([more.update.recipient, more.update.threads], ['w1', [opened.thread.id]]);
+  assert.match(more.update.text, new RegExp(`^- \\[${opened.thread.id}\\] a\\.js#L12: and name it well$`, 'm'));
+  assert.equal((await rest('POST', `/sessions/${id}/submissions/${more.update.id}/result`, { ok: true })).submission.status, 'delivered');
+  assert.equal((await rest('GET', `/sessions/${id}`)).session.turn, 'worker', 'an update never changes whose turn it is');
+  await tool('reply', { session: id, thread: opened.thread.id, body: 'Done.' }, W);
   w.wt.write('c.js', 'export const log = () => {};\n');
   files = (await tool('get_session', { session: id }, W)).views.round.files;
   const h2 = Object.fromEntries(files.map((f) => [f.path, f.hunkIds]));

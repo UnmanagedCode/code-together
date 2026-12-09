@@ -2,10 +2,10 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, conductor, worker } from './_world.js';
-import { ok, mcp, openPair, reviewRound, world40 } from './_pair.js';
+import { deliverRound, ok, mcp, openPair, readyAgain, reviewRound, world40 } from './_pair.js';
 import * as store from '../src/core/store.js';
 import { setVerdict } from '../src/proposals.js';
-import { startThread } from '../src/threads.js';
+import { reply, startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
 import { composeSubmission, recordResult } from '../src/submit.js';
 import { HUMAN } from '../src/actors.js';
@@ -160,4 +160,70 @@ test('the role check comes first: a worker on an unknown session is NOT_CONDUCTO
   w = await world();
   assert.equal((await release('s-0000000000', worker())).code, 'NOT_CONDUCTOR');
   assert.equal((await release('s-0000000000', conductor())).code, 'SESSION_UNKNOWN');
+});
+
+/** Round 2 drafting, then a held update per anchor in `anchors` (new threads, notices recorded): answers their thread ids. */
+async function heldUpdates(anchors) {
+  const id = await inReview();
+  await deliverRound(id);
+  const tids = [];
+  for (const anchor of anchors) {
+    const { thread, update } = await startThread(id, { anchor, body: `on ${anchor.kind}` });
+    assert.equal((await recordResult(id, update.id, { ok: true })).submission.status, 'held');
+    tids.push(thread.id);
+  }
+  return { id, tids };
+}
+const SESSION = { kind: 'session' };
+const SPEC_LINE = { kind: 'spec', version: 1, startLine: 1 };
+const updatesOf = (id) => store.read(id).submissions.filter((s) => s.kind === 'update');
+
+test('release sends every held update in one prompt, threads in the order written, once; a second release sends nothing', async () => {
+  // Invariant 2: per-recipient order, never twice; the conductor never carries the text.
+  const { id, tids } = await heldUpdates([SESSION, SPEC_LINE]);
+  await reply(id, tids[0], { body: 'and a follow-up' }, () => HUMAN);
+  assert.equal(updatesOf(id).length, 3);
+  const out = await ok('release_round', { session: id }, conductor());
+  assert.equal(w.cc.state.sends.length, 1);
+  const [sent] = w.cc.state.sends;
+  assert.equal(sent.sessionId, 'w1');
+  assert.equal(out.prompt, sent.text);
+  assert.equal(out.round, 2);
+  assert.match(sent.text, /^Code Together s-\S+ · the user commented while you work on round 2/);
+  const rows = sent.text.split('\n').filter((l) => l.startsWith('- ['));
+  assert.deepEqual(rows, [`- [${tids[0]}] on the session: and a follow-up`, `- [${tids[1]}] the spec#L1: on spec`]);
+  assert.deepEqual(updatesOf(id).map((u) => [u.status, u.prompt === sent.text]), [['delivered', true], ['delivered', true], ['delivered', true]]);
+  assert.equal(store.read(id).rounds.at(-1).state, 'drafting', 'a released update settles no round');
+  assert.equal((await release(id)).code, 'ROUND_NOT_HELD');
+  assert.equal(w.cc.state.sends.length, 1);
+  assert.match((await mcp('release_round', { session: id }, conductor(), 'text')).error ?? '', /nothing of session/);
+});
+
+test('a spec the conductor changed before release is named in the released update prompt', async () => {
+  // Invariant: the worker learns the agreed spec with the comments it settles.
+  const { id } = await heldUpdates([SPEC_LINE]);
+  await ok('update_spec', { session: id, spec: 'spec v2\n', base: 1 }, conductor());
+  const { prompt } = await ok('release_round', { session: id }, conductor());
+  assert.match(prompt, /^Spec: changed v1 → v2 \(agreed with the user\); get_round shows the diff\.$/m);
+});
+
+test('DELIVERY_FAILED leaves the held updates held, with nothing written', async () => {
+  const { id } = await heldUpdates([SESSION, SESSION]);
+  const before = store.read(id);
+  w.cc.state.sendHook = () => ({ status: 200, body: { ok: false, code: 'SESSION_NOT_LIVE', reason: 'gone' } });
+  const out = await release(id);
+  assert.deepEqual([out.code, out.details.cause], ['DELIVERY_FAILED', 'SESSION_NOT_LIVE']);
+  const after = store.read(id);
+  assert.deepEqual(after.submissions, before.submissions);
+  assert.equal(after.rev, before.rev);
+});
+
+test('a held update superseded by ready_round is not released: ROUND_NOT_HELD saying the comments ride the submission, nothing sent', async () => {
+  // Invariant 3: a held round and a held update never coexist; once in review, what the user wrote rides their submission.
+  const { id } = await heldUpdates([SESSION]);
+  await readyAgain(id);
+  const out = await release(id);
+  assert.equal(out.code, 'ROUND_NOT_HELD');
+  assert.match(out.error, /ride the user's submission/);
+  assert.deepEqual(w.cc.state.sends, []);
 });

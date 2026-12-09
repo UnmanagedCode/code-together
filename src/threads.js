@@ -5,10 +5,13 @@ import { splitLines } from './core/git.js';
 import { bump, HUMAN, needNotClosed } from './actors.js';
 import { currentSpec } from './spec.js';
 import { inSession } from './views.js';
+import { submissionView } from './core/submissions.js';
+import { composeUpdate } from './updates.js';
 
 // Conversations on the session: the human opens a thread on working-tree lines, spec lines, a proposal or the session,
 // and resolves or reopens it; the human, the worker and the conductor reply. Threads are never deleted: one whose lines
-// can no longer be found goes outdated (core/follow.js) and keeps its last place.
+// can no longer be found goes outdated (core/follow.js) and keeps its last place. A human message written while the
+// worker works composes an update in the same write (src/updates.js).
 
 /** The longest message body, in characters. */
 export const MAX_BODY_CHARS = 20_000;
@@ -132,14 +135,20 @@ async function followFirst(session, env) {
   }
 }
 
-/** The human opens a thread on `anchor` ({kind: lines | spec | proposal | session, …}) with its first message `body`. */
+const updateView = (u) => (u ? submissionView(u) : null);
+
+/**
+ * The human opens a thread on `anchor` ({kind: lines | spec | proposal | session, …}) with its first message `body`;
+ * `update`: the update it composed (`composeUpdate`), or null.
+ */
 export const startThread = (id, { anchor, body } = {}) => attempt(() => inSession(id, async (session, env) => {
   needNotClosed(session);
   needBody(body);
   checkAnchor(anchor);
   const built = await buildAnchor(session, env, anchor);
   if (built.ok === false) return built;
-  return { ok: true, thread: threadView(addThread(session, built, body)) };
+  const thread = addThread(session, built, body);
+  return { ok: true, thread: threadView(thread), update: updateView(composeUpdate(session, thread, thread.messages[0])) };
 }));
 
 /** Adds an open thread by the human on a built (stored-shape) anchor, `body` its first message; answers it. The caller holds the lock and has checked `body`. */
@@ -153,15 +162,20 @@ export function addThread(session, anchor, body) {
   return thread;
 }
 
-/** A reply on thread `tid` by `author(session)` (the human, or an agent the caller's role allows: that call's refusal otherwise), answering the thread where its lines are now (`followFirst`). */
+/**
+ * A reply on thread `tid` by `author(session)` (the human, or an agent the caller's role allows: that call's refusal
+ * otherwise), answering the thread where its lines are now (`followFirst`) and the update a human reply composed
+ * (`composeUpdate`; null for an agent's).
+ */
 export const reply = (id, tid, { body } = {}, author) => attempt(() => inSession(id, async (session, env) => {
   const by = author(session);
   needNotClosed(session);
   needBody(body);
   const thread = findThread(session, tid);
   await followFirst(session, env);
-  thread.messages.push(message(session, by, body));
-  return { ok: true, thread: threadView(thread) };
+  const m = message(session, by, body);
+  thread.messages.push(m);
+  return { ok: true, thread: threadView(thread), update: updateView(composeUpdate(session, thread, m)) };
 }));
 
 /** The human resolves (`resolved`) or reopens (`open`) thread `tid`; its present status writes nothing (a follow it made is still stored). */

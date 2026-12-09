@@ -25,6 +25,8 @@ export const STEPS = [
       if (sub.heldAt === undefined) sub.heldAt = null;
     }
   },
+  // A submission's kind: every one stored before updates is a round's.
+  (s) => { for (const sub of s.submissions ?? []) if (sub.kind === undefined) sub.kind = 'round'; },
 ];
 
 /** Upgrades every stored session through `STEPS`; `server.js` `start()` runs it before listening. */

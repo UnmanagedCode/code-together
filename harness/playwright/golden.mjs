@@ -1,8 +1,9 @@
 // Interaction check of the golden path, driven as the user would: seeds one world (seed.mjs), edits a file on disk
 // mid-review and waits for its card to turn edited, approves it, comments on it, submits the round through a stub cc
 // bridge (it records each prompt and answers ok): the comment holds the round, so the notice goes to the conductor and
-// the page shows it held; the conductor's release_round (over MCP) sends the worker the round, and round 2 opens. Then
-// it finds the edit in History.
+// the page shows it held; the conductor's release_round (over MCP) sends the worker the round, and round 2 opens. While
+// the worker drafts it, a line reply goes to the worker at once and a session comment to the conductor, held. Then it
+// finds the edit in History.
 // Then, at phone width, finishes `hist` from the header menu with Commit forced and a message, and sees it finishing.
 // Fails on a step that does not happen, or on a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/golden.mjs   (shots land in harness/playwright/out/)
@@ -106,6 +107,32 @@ try {
       if (!sends[0].text.includes('Prefix the message with')) throw new Error('the worker prompt does not carry the comment to answer');
     });
     await shot('delivered');
+    await step('while the worker drafts round 2: a line reply goes to the worker, then a session comment to the conductor, in that order', async () => {
+      const before = (await page.evaluate(() => window.__sent)).length;
+      await page.getByRole('tab', { name: /Threads/ }).click();
+      const thread = page.getByRole('article', { name: `Thread ${world.threads.replied}` });
+      const reply = thread.getByRole('textbox', { name: 'Reply' });
+      await reply.fill('Quote the range in the message too.');
+      await thread.getByText('Goes to the worker now.').waitFor();
+      await shot('mid-draft-hint');
+      await thread.getByRole('button', { name: 'Reply' }).click();
+      await thread.getByText('Quote the range in the message too.').waitFor();
+      await page.getByRole('button', { name: 'Comment on the session' }).click();
+      const form = page.getByRole('form', { name: 'Comment on The session' });
+      await form.getByText(/^Goes to the conductor now/).waitFor();
+      await form.getByLabel('Message').fill('Should the README say which ports are valid?');
+      await form.getByRole('button', { name: 'Post' }).click();
+      await page.getByLabel('Comments held for the conductor').waitFor();
+      const sent = (await page.evaluate(() => window.__sent)).slice(before);
+      if (sent.length !== 2) throw new Error(`sent: ${JSON.stringify(sent)}`);
+      if (sent[0].sessionId !== 'w1' || !sent[0].text.startsWith(`Code Together ${id} · the user commented while you work on round 2`) || !sent[0].text.includes('Quote the range')) throw new Error(`first: ${JSON.stringify(sent[0])}`);
+      if (sent[1].sessionId !== 'c1' || !sent[1].text.startsWith(`Code Together ${id} · round 2 comments held for you`) || !sent[1].text.includes('Should the README')) throw new Error(`second: ${JSON.stringify(sent[1])}`);
+      const { submissions, session } = await world.call('GET', `sessions/${id}`);
+      const statuses = submissions.filter((x) => x.kind === 'update').map((x) => x.status);
+      if (statuses.join() !== 'delivered,held') throw new Error(`updates: ${statuses}`);
+      if (session.turn !== 'worker') throw new Error(`turn ${session.turn}`);
+    });
+    await shot('mid-draft-held');
     await step('History keeps round 1 with the edit after the files move on', async () => {
       world.worktrees.pair.write('src/main.js', `${MAIN_EDITED}// later\n`);
       await page.getByRole('tab', { name: /History/ }).click();

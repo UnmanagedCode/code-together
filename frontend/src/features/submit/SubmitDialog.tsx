@@ -71,8 +71,8 @@ export function SubmitDialog({ sub, sessionId, round, finish, changeKey, onClose
   const moved = sub.state.phase === 'recap' ? sub.state.moved : undefined;
   useEffect(() => {
     if (!moved) return;
-    setPicked(moved.choice.mode);
-    if (moved.choice.message) setMessage(moved.choice.message);
+    if (moved.choice) setPicked(moved.choice.mode);
+    if (moved.choice?.message) setMessage(moved.choice.message);
   }, [moved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Commit needs something approved or staged; finishing with something to commit must commit. Until the first recap

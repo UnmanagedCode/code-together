@@ -2,7 +2,7 @@
 // change, the worker's unstaged draft and an untracked file), a fake cc, a temp store, a booted server and one session
 // opened over MCP whose round is in review: the worker proposed every change, readied the round, and the user then edited
 // the files (one proposal edited, one lost, a change of their own). A second session, on worktree `draft`,
-// is still drafting; a third has max-length unbroken project, worktree, branch, title and commit-subject names, and a
+// is still drafting, with a comment of the user's held for the conductor and one whose send to the worker failed; a third has max-length unbroken project, worktree, branch, title and commit-subject names, and a
 // change of the user's own on its deep path. A fourth, on worktree `hist`, has round 1 submitted (Commit, with a message
 // whose body is one unbroken token), staged and committed by its worker, and round 2 in review with an approved
 // proposal the user's edit then lost, another approved, one without a verdict, and a new file of the user's own. A
@@ -212,8 +212,12 @@ async function longThreads(call, id) {
   await call('POST', `sessions/${id}/threads`, { anchor: { kind: 'session' }, body: unbroken });
 }
 
-/** A second worktree `draft` whose worker is still drafting: one change proposed, one not yet. */
-async function draftingSession(w, mcp) {
+/**
+ * A second worktree `draft` whose worker is still drafting: one change proposed, one not yet. The user commented while
+ * it drafts: on the session (an update held for the conductor, its notice recorded) and on a line (an update to the
+ * worker whose send failed).
+ */
+async function draftingSession(w, call, mcp) {
   const wt = w.addWorktree('draft');
   w.session('w-draft', { worktree: 'draft' });
   wt.write('src/port.js', PORT_V2);
@@ -221,7 +225,11 @@ async function draftingSession(w, mcp) {
   const { session } = await mcp('open_session', { project: 'app', worktree: 'draft', worker: 'w-draft', spec: SPEC, title: 'Validate the port (second try)' }, conductor());
   const files = (await mcp('get_session', { session: session.id }, worker('w-draft'))).views.round.files;
   await mcp('propose', { session: session.id, proposals: [{ title: 'Check the port range', why: 'The range the spec names.', hunks: files.find((f) => f.path === 'src/port.js').hunkIds }] }, worker('w-draft'));
-  return session;
+  const asked = await call('POST', `sessions/${session.id}/threads`, { anchor: { kind: 'session' }, body: 'Could the README list the valid range too?' });
+  await call('POST', `sessions/${session.id}/submissions/${asked.update.id}/result`, { ok: true });
+  const line = await call('POST', `sessions/${session.id}/threads`, { anchor: { kind: 'lines', file: 'src/port.js', startLine: 2, endLine: 2 }, body: 'Name this constant after the range.' });
+  await call('POST', `sessions/${session.id}/submissions/${line.update.id}/result`, { ok: false, code: 'SEND_FAILED' });
+  return { ...session, threads: { held: asked.thread.id, failed: line.thread.id } };
 }
 
 /** The commit message of `hist`'s round 1: a plain subject, then a body that is one unbroken token. */
@@ -400,7 +408,7 @@ try {
     await reviewRound(w, mcp, session.id);
     const threads = await pairThreads(w, call, mcp, session.id);
     const commits = (await call('GET', `sessions/${session.id}`)).views.whole.commits;
-    const drafting = await draftingSession(w, mcp);
+    const drafting = await draftingSession(w, call, mcp);
     const long = await longWorld(w, mcp);
     await longThreads(call, long.id);
     const hist = await historySession(w, call, mcp);

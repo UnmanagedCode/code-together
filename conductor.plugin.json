@@ -940,7 +940,7 @@
       {
         "name": "release_round",
         "audience": "conductor",
-        "description": "Conductor only. Sends a round held for you to its worker: the user submitted it with a spec change, a note or new comments on the spec, a proposal or the session, and the plugin held it until you settled those with the user. The worker gets the round with the spec and threads as they are now; the answer quotes what it received. Refuses ROUND_NOT_HELD (no round is held), ROUND_MOVED (the user changed the round since submitting: they submit it again) and DELIVERY_FAILED (details.cause: cc's code; the round stays held, so call again once the worker can take it).",
+        "description": "Conductor only. Sends what is held for you to the worker: a round the user submitted with a spec change, a note or new comments on the spec, a proposal or the session, or comments they wrote on those while the worker works; the plugin held it until you settled those with the user. The worker gets the round with the spec and threads as they are now; the answer quotes what it received. Refuses ROUND_NOT_HELD (nothing is held), ROUND_MOVED (the user changed the round since submitting: they submit it again) and DELIVERY_FAILED (details.cause: cc's code; what was held stays held, so call again once the worker can take it).",
         "inputSchema": {
           "type": "object",
           "properties": {

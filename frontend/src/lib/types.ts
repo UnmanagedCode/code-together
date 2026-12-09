@@ -62,13 +62,18 @@ export interface Gate {
 /** What a recap says would hold a submission, before the note is typed. */
 export interface Holds { spec: { from: number; to: number } | null; threads: Gate['threads'] }
 
-/** A composed round and how its delivery went: `text` is what the page sends `recipient` (the worker, or the conductor when `gate` holds the round), `prompt` what the worker receives. */
+/**
+ * A composed round, or an update (one comment the user wrote while the worker works), and how its delivery went: `text`
+ * is what the page sends `recipient` (the worker, or the conductor when `gate` holds it), `prompt` what the worker receives.
+ */
 export interface Submission {
-  id: string; round: number; recipient: string; text: string; status: 'pending' | 'held' | 'delivered' | 'failed' | 'superseded'; code: string | null;
+  id: string; kind: 'round' | 'update'; round: number; recipient: string; text: string; status: 'pending' | 'held' | 'delivered' | 'failed' | 'superseded'; code: string | null;
   composedAt: string; deliveredAt: string | null;
   gate: Gate | null; prompt: string; heldAt: string | null;
-  /** What it was composed with: a re-compose starts from it. */
-  choice: Choice;
+  /** What a round was composed with: a re-compose starts from it. Null for an update. */
+  choice: Choice | null;
+  /** An update's thread (the one its message is on). */
+  threads?: string[];
 }
 
 /** A round as the detail lists it; `tally` once it is submitted. */

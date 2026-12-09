@@ -1,6 +1,7 @@
 import { clean } from './core/text.js';
 
-// The text a submitted round sends the worker, and the notice a held round sends the conductor. Pure, and free of Node imports: the
+// The text a submitted round sends the worker, and the notice a held round sends the conductor; the same pair for the
+// comments the user writes while the worker works (an update). Pure, and free of Node imports: the
 // UI renders the submit dialog's prompt preview with it too, from the preview's `prompt` input. Header fields (ids, names,
 // paths, titles) go through clean(); thread lines are clipped to CLIP characters; the user's note and commit message go
 // verbatim. A section with nothing in it is left out.
@@ -21,6 +22,18 @@ const proposalItem = (p, extra = '') => {
   const places = [...new Set(p.regions.map(regionPlace))].join(', ');
   return `${clean(p.id)} "${name(p.title)}"${places ? ` · ${places}` : ''}${p.edited ? " (with the user's edit)" : ''}${extra}`;
 };
+
+/** The thread anchor kinds whose new human message holds a round (or an update) for the conductor. */
+export const HOLDING_ANCHORS = ['spec', 'proposal', 'session'];
+
+/** The threads to answer, `[{id, place, outdated, status, line}]`, as lines: none for none. */
+export function threadSection(threads) {
+  if (!threads.length) return [];
+  return ['Answer each with reply:', ...threads.map((t) => {
+    const tags = [t.outdated && 'outdated', t.status === 'resolved' && 'resolved'].filter(Boolean);
+    return `- [${clean(t.id)}] ${clean(t.place)}${tags.length ? ` (${tags.join(', ')})` : ''}: ${clip(t.line)}`;
+  })];
+}
 
 /**
  * The round prompt. `p` holds:
@@ -66,13 +79,7 @@ export function renderPrompt(p) {
       : 'Commit: commit the staged set, writing the commit message yourself. Then mark_committed with the sha.');
   } else out.push('Continue: do not commit.');
   if (p.spec) out.push(`Spec: changed v${p.spec.from} → v${p.spec.to} (agreed with the user); get_round shows the diff.`);
-  if (p.threads.length) {
-    out.push('Answer each with reply:');
-    for (const t of p.threads) {
-      const tags = [t.outdated && 'outdated', t.status === 'resolved' && 'resolved'].filter(Boolean);
-      out.push(`- [${clean(t.id)}] ${clean(t.place)}${tags.length ? ` (${tags.join(', ')})` : ''}: ${clip(t.line)}`);
-    }
-  }
+  out.push(...threadSection(p.threads));
   if (p.note) out.push(`Note from the user [${clean(p.note.id)}] (reply on that thread): ${p.note.body}`);
   out.push(choice.finish
     ? 'Finish: draft nothing more. When the steps above are done, end your turn saying so; the conductor lands the worktree.'
@@ -101,4 +108,34 @@ export function renderNotice({ session: s, round: n, choice, gate }) {
   for (const t of gate.threads) out.push(`- [${clean(t.id)}] ${clean(t.place)}: ${clip(t.line)}`);
   out.push(`Settle these with the user, then code-together__release_round {session: "${sid}"}.`);
   return out.join('\n');
+}
+
+/**
+ * The prompt an update sends the worker: the comments the user wrote while it works round `round` (drafting it, or
+ * `finishing` the session), listed as the round prompt lists threads (`threadSection`). `spec` {from, to} when the spec
+ * changed since the comments were written, else null.
+ */
+export function renderUpdate({ session: s, round: n, threads, spec, finishing }) {
+  const sid = clean(s.id);
+  const out = [
+    `Code Together ${sid} · the user commented while you work on round ${n} · ${clean(s.project)}/${clean(s.worktree)}`,
+    `code-together__get_round {session: "${sid}", round: ${n}} has the threads in full.`,
+    ...threadSection(threads),
+  ];
+  if (spec) out.push(`Spec: changed v${spec.from} → v${spec.to} (agreed with the user); get_round shows the diff.`);
+  out.push(finishing
+    ? 'Finish: draft nothing more; answer only.'
+    : `Fold what they ask into round ${n} while you are still drafting it; once you have called ready_round, touch no file: it rides the user's next submission.`);
+  return out.join('\n');
+}
+
+/** The notice a held update sends the conductor: one line per thread that waits on it (`gate.threads`). */
+export function renderUpdateNotice({ session: s, round: n, gate, finishing }) {
+  const sid = clean(s.id);
+  return [
+    `Code Together ${sid} · round ${n} comments held for you · ${clean(s.project)}/${clean(s.worktree)} · worker ${clean(s.worker)}`,
+    'The user commented while the worker works; it reaches the worker once you release it. It waits on:',
+    ...gate.threads.map((t) => `- [${clean(t.id)}] ${clean(t.place)}: ${clip(t.line)}`),
+    `Settle these with the user, then code-together__release_round {session: "${sid}"}${finishing ? ', before you land the session.' : '.'}`,
+  ].join('\n');
 }

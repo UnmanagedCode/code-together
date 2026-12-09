@@ -7,6 +7,7 @@ import { focusOnArrival, ThreadCard } from '@/core/threads/ThreadCard';
 import { navigate } from '@/lib/route';
 import type { SessionDetail, Thread } from '@/lib/types';
 import { useThreads } from '@/state/threads';
+import { commentHint } from './route';
 
 type Filter = Thread['status'];
 const FILTERS: { value: Filter; label: string; empty: string }[] = [
@@ -36,7 +37,7 @@ function jumpFor(t: Thread, detail: SessionDetail, onSpec: () => void): (() => v
 
 /** The Threads tab: every thread of the session, open or resolved, each with its place; a new comment on the session. */
 export function ThreadsPane({ detail, onSpec }: { detail: SessionDetail; onSpec: () => void }) {
-  const { threads, writable } = useThreads();
+  const { threads, writable, session } = useThreads();
   const [filter, setFilter] = useState<Filter>('open');
   const [composing, setComposing] = useState(false);
   const shown = threads.filter((t) => t.status === filter);
@@ -55,7 +56,7 @@ export function ThreadsPane({ detail, onSpec }: { detail: SessionDetail; onSpec:
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => setComposing(true)}><MessageSquarePlusIcon />Comment on the session</Button>
         )}
       </div>
-      {composing && <Composer anchor={{ kind: 'session' }} label="The session" onClose={() => setComposing(false)} />}
+      {composing && <Composer anchor={{ kind: 'session' }} label="The session" onClose={() => setComposing(false)} hint={commentHint(session, 'session')} />}
       {shown.length ? (
         <section aria-label={`${FILTERS.find((f) => f.value === filter)!.label} threads`} className="flex flex-col gap-3">
           {shown.map((t) => <ThreadCard key={t.id} thread={t} showLocation onJump={jumpFor(t, detail, onSpec)} takesFocus={false} />)}

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gateOf, renderNotice, renderPrompt } from '../src/prompt.js';
+import { gateOf, renderNotice, renderPrompt, renderUpdate, renderUpdateNotice } from '../src/prompt.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -24,7 +24,7 @@ function toolNames(text) {
   return { prefixed, bare: [...new Set(bare)] };
 }
 
-for (const [what, text] of [['the conductor convention', () => conventionText], ['the worker skill', () => skillText], ['the held notice', () => notice()], ['the round prompt', () => renderPrompt({
+for (const [what, text] of [['the conductor convention', () => conventionText], ['the worker skill', () => skillText], ['the held notice', () => notice()], ['the update prompt', () => updatePrompt()], ['the update notice', () => updateNotice()], ['the round prompt', () => renderPrompt({
   session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 1,
   proposals: [{ id: 'p1', title: 't', verdict: 'approved', edited: false, lost: false, regions: [] }],
   userChanges: [], choice: { mode: 'commit', message: null, finish: false }, spec: null,
@@ -36,18 +36,25 @@ for (const [what, text] of [['the conductor convention', () => conventionText], 
     for (const n of prefixed) assert.ok(OURS.has(n), `code-together__${n}`);
     const unknown = bare.filter((n) => !OURS.has(n) && !CC_TOOLS.has(n));
     assert.deepEqual(unknown, [], `unknown tool names: ${unknown.join(', ')}`);
-    assert.ok(bare.some((n) => OURS.has(n)), 'it names at least one of this plugin\'s tools');
+    assert.ok([...prefixed, ...bare].some((n) => OURS.has(n)), 'it names at least one of this plugin\'s tools');
   });
 }
 
-test('neither the worker skill nor the round prompt names a conductor-only tool', () => {
+const UPDATE_ROWS = [{ id: 't1', place: 'a.js#L2', outdated: false, status: 'open', line: 'q' }];
+const updatePrompt = (finishing = false) => renderUpdate({ session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 2, threads: UPDATE_ROWS, spec: { from: 1, to: 2 }, finishing });
+const updateNotice = () => renderUpdateNotice({
+  session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 2, finishing: true,
+  gate: gateOf({ spec: null, threads: [{ id: 't1', place: 'on the session', line: 'q' }] }, null),
+});
+
+test('neither the worker skill, the round prompt nor the update prompt names a conductor-only tool', () => {
   // Invariant: the worker is never told to call a tool the backend refuses it.
   const conductorOnly = new Set(manifest.mcp.tools.filter((t) => t.audience === 'conductor').map((t) => t.name));
   const prompt = renderPrompt({
     session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 1, proposals: [], userChanges: [],
     choice: { mode: 'continue', message: null, finish: false }, spec: { from: 1, to: 2 }, threads: [], note: null,
   });
-  for (const text of [skillText, prompt]) {
+  for (const text of [skillText, prompt, updatePrompt(), updatePrompt(true)]) {
     const { prefixed, bare } = toolNames(text);
     assert.deepEqual([...prefixed, ...bare].filter((n) => conductorOnly.has(n)), []);
   }
@@ -70,7 +77,7 @@ const notice = () => renderNotice({
   gate: gateOf({ spec: { from: 1, to: 2 }, threads: [{ id: 't1', place: 'on the session', line: 'q' }] }, { id: 't2', body: 'n' }),
 });
 
-test('a submitted round is delivered by the plugin: no line asks anyone to relay it, and the held notice names release_round', () => {
+test('a submitted round and an update are delivered by the plugin: no line asks anyone to relay them, and both held notices name release_round', () => {
   // Invariant: the convention carries no relay instruction and the worker prompt asks the worker for none; both
   // messages open "Code Together s-", so the convention's skill loads on the conductor's notice and on a quote of the prompt.
   const prompt = renderPrompt({
@@ -81,6 +88,10 @@ test('a submitted round is delivered by the plugin: no line asks anyone to relay
   assert.doesNotMatch(prompt, /relay|send_prompt/i);
   assert.match(notice(), /^Code Together s-0123456789 · round 2 held for you/);
   assert.match(notice(), /code-together__release_round \{session: "s-0123456789"\}/);
+  assert.match(updatePrompt(), /^Code Together s-0123456789 · the user commented/);
+  assert.doesNotMatch(updatePrompt(), /relay|send_prompt/i);
+  assert.match(updateNotice(), /^Code Together s-0123456789 · round 2 comments held for you/);
+  assert.match(updateNotice(), /code-together__release_round \{session: "s-0123456789"\}/);
   const marker = conventionText.split('\n').find((l) => l.startsWith('<!-- cc:skill'));
   assert.ok(marker.includes('starts or quotes "Code Together s-"'), marker);
   assert.doesNotMatch(conventionText, /relay/i);

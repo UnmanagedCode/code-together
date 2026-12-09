@@ -13,7 +13,7 @@ beforeEach(() => { toasts.success.mockClear(); });
 
 /** A round that goes straight to the worker. */
 const SUB: Submission = {
-  id: 's1', round: 1, recipient: 'w1', text: 'ROUND PROMPT', gate: null, prompt: 'ROUND PROMPT', heldAt: null, status: 'pending', code: null, composedAt: 'x', deliveredAt: null, choice: { mode: 'commit', message: 'First try', finish: false },
+  id: 's1', kind: 'round', round: 1, recipient: 'w1', text: 'ROUND PROMPT', gate: null, prompt: 'ROUND PROMPT', heldAt: null, status: 'pending', code: null, composedAt: 'x', deliveredAt: null, choice: { mode: 'commit', message: 'First try', finish: false },
 };
 /** The same round held for the conductor: `text` is the notice it is sent. */
 const HELD: Submission = { ...SUB, recipient: 'c1', text: 'ROUND NOTICE', gate: { spec: null, note: { id: 't1', body: 'thanks' }, threads: [] } };

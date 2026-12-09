@@ -25,6 +25,7 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **Filter drivers run.** Working-tree reads, and the `hash-object` that restages a path the index dropped, run the clean/smudge filter drivers the repo configures. Hooks never run (`core.hooksPath=/dev/null` on every git call), and `--no-ext-diff` and `--no-textconv` keep external diff and textconv drivers off.
 - **Staged and the commit drill-down are read-only views**: staging, reverting and committing are the worker's, done when a submitted round asks for them.
 - **Delivery is recorded by the page that sent it**: a prompt sent while that page closes stays pending, and **Re-send** could then deliver it twice (the banner warns).
+- **Comments written while the worker works are sent by the page you wrote them in**: with two pages open, two sent in the same instant may reach the worker out of order. Outside cc they can't be sent at once and ride your next submission.
 - **Edits made while the worker is drafting are read as the worker's**: only a round in review attributes working-tree changes to you.
 - **An edit that destroys a proposal's surrounding lines makes it `lost`**: it can be rejected or left without a verdict, not approved.
 - **`-U3` hunks can merge nearby edits into one unit**: your edit within a few lines of a proposed change joins that proposal's live hunk.

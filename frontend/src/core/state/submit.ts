@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/state/submit.ts; adapted: useSubmission({sessionId, compose, recipientLabel, onRecorded}) with `recipientLabel` a function of the submission with `compose` taking the dialog's input (choice and note); no recipient picker, no Guide me (`start`); `send` hands a compose refusal back to the recap, which shows it, instead of toasting it; `resend` first asks `check` whether the submission may still go, and a ROUND_MOVED refusal reopens the recap (`moved`) to compose afresh; imports point into `core/`
+// Copied from code-review frontend/src/state/submit.ts; adapted: useSubmission({sessionId, compose, recipientLabel, onRecorded}) with `recipientLabel` a function of the submission with `compose` taking the dialog's input (choice and note); no recipient picker, no Guide me (`start`); `send` hands a compose refusal back to the recap, which shows it, instead of toasting it; `resend` first asks `check` whether the submission may still go, and a ROUND_MOVED refusal reopens the recap (`moved`) to compose afresh; the in-flight set is shared with update delivery (`flight`, `useInFlightAmong`); imports point into `core/`
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { getBridge, sendPromptWithin } from '@/core/lib/bridge';
@@ -15,11 +15,17 @@ export const SEND_DEADLINE_MS = 25_000;
 const inFlight = new Set<string>();
 const listeners = new Set<() => void>();
 const publish = () => listeners.forEach((l) => l());
-const flight = (id: string, on: boolean) => { if (on) inFlight.add(id); else inFlight.delete(id); publish(); };
+/** Marks submission `id` as on its way from this page (or queued to go), or no longer. */
+export const flight = (id: string, on: boolean) => { if (on) inFlight.add(id); else inFlight.delete(id); publish(); };
 export function resetInFlight(): void { inFlight.clear(); publish(); }
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 /** Whether this page is delivering submission `id` right now. */
 export const useInFlight = (id: string | undefined): boolean => useSyncExternalStore(subscribe, () => id !== undefined && inFlight.has(id));
+/** Which of `ids` this page is delivering (or has queued) right now. */
+export function useInFlightAmong(ids: string[]): string[] {
+  const key = useSyncExternalStore(subscribe, () => ids.filter((id) => inFlight.has(id)).join(','));
+  return key ? key.split(',') : [];
+}
 
 export type SubmitState =
   | { phase: 'idle' }

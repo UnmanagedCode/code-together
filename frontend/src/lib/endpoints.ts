@@ -25,9 +25,11 @@ export const putVerdict = (id: string, pid: string, verdict: 'approved' | 'rejec
   api<{ ok: true; proposal: { id: string; verdict: 'approved' | 'rejected' | null } }>(`${base(id)}/proposals/${encodeURIComponent(pid)}/verdict`, json('PUT', { verdict }));
 
 type ThreadReply = { ok: true; thread: Thread };
+/** A human message's answer: its thread, and the update it composed while the worker works (else null). */
+type MessageReply = ThreadReply & { update: Submission | null };
 const thread = (id: string, tid: string) => `${base(id)}/threads/${encodeURIComponent(tid)}`;
-export const createThread = (id: string, body: { anchor: ThreadAnchorInput; body: string }) => api<ThreadReply>(`${base(id)}/threads`, json('POST', body));
-export const postMessage = (id: string, tid: string, body: string) => api<ThreadReply>(`${thread(id, tid)}/messages`, json('POST', { body }));
+export const createThread = (id: string, body: { anchor: ThreadAnchorInput; body: string }) => api<MessageReply>(`${base(id)}/threads`, json('POST', body));
+export const postMessage = (id: string, tid: string, body: string) => api<MessageReply>(`${thread(id, tid)}/messages`, json('POST', { body }));
 export const patchThread = (id: string, tid: string, status: Thread['status']) => api<ThreadReply>(thread(id, tid), json('PATCH', { status }));
 
 export interface SubmitInput { choice: Choice; note?: string }
