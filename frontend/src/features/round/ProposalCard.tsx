@@ -1,12 +1,15 @@
-import { CheckIcon, XIcon } from 'lucide-react';
+import { CheckIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Composer } from '@/core/threads/Composer';
 import { Markdown } from '@/core/threads/Markdown';
+import { ThreadCard } from '@/core/threads/ThreadCard';
 import { openFileLink } from '@/lib/openLink';
-import type { ByFile, FileHunk, Proposal, SessionSummary } from '@/lib/types';
+import type { ByFile, FileHunk, Proposal, SessionSummary, Thread } from '@/lib/types';
+import { useThreads } from '@/state/threads';
 import { byFile, Hunks, RowDiff } from './Hunks';
 
 export type Verdict = 'approved' | 'rejected' | null;
@@ -46,11 +49,16 @@ function places(p: Proposal, session: SessionSummary): Place[] {
  * One proposal: what (title, state), where (its regions, with Open in editor), why (markdown), the changes (live in
  * review: the worker's draft with the user's edits), the user's edit as proposed → yours, and the verdict buttons (in
  * review; pressing the current verdict again clears it). Rejecting an edited proposal asks first: it reverts the edit too.
+ * Its threads follow, with a Comment button for a new one; `linesOf(file)`: the line threads its live changes show (in
+ * review, where the lines can also be selected to start one).
  */
-export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: {
-  proposal: Proposal; session: SessionSummary; review: boolean; busy: boolean; onVerdict: (v: Verdict) => void;
+export function ProposalCard({ proposal: p, session, review, busy, onVerdict, linesOf }: {
+  proposal: Proposal; session: SessionSummary; review: boolean; busy: boolean; onVerdict: (v: Verdict) => void; linesOf?: (file: string) => Thread[];
 }) {
   const [confirm, setConfirm] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const { threads, writable } = useThreads();
+  const mine = threads.filter((t) => t.anchor.kind === 'proposal' && t.anchor.proposalId === p.id);
   // Before review there is nothing to judge yet: a proposal is just that.
   const chip = p.state === 'proposed' && !review ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
@@ -72,6 +80,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
         <Badge variant="outline" className="font-mono">{p.id}</Badge>
         <h3 id={titleId} className="min-w-0 flex-1 basis-40 font-semibold wrap-anywhere">{p.title}</h3>
         <Badge variant={chip.variant}>{chip.text}{p.edited ? ' · your edit' : ''}</Badge>
+        {p.commented && <Badge variant="warning">commented</Badge>}
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Where</dt>
@@ -94,7 +103,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
       {p.entangled && p.attribution && (
         <Alert><AlertDescription>Your edit joined this with {p.attribution.entangledWith.join(', ')}: give them the same verdict.</AlertDescription></Alert>
       )}
-      {shown.length ? byFile(shown).map((g) => <Hunks key={g.file} file={g.file} hunks={g.hunks} />)
+      {shown.length ? byFile(shown).map((g) => <Hunks key={g.file} file={g.file} hunks={g.hunks} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />)
         : <p className="text-sm text-muted-foreground">No changes left here in the working tree.</p>}
       {edits.map((r) => (
         <section key={r.hunkId} aria-label={`Your edit in ${r.file}`} className="flex flex-col gap-1">
@@ -105,6 +114,13 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
       {uncompared.map(([file, why]) => (
         <p key={file} className="text-xs text-muted-foreground wrap-anywhere">Your edit in {file} can’t be compared with the proposal: {WHY_UNCOMPARED[why]}.</p>
       ))}
+      {mine.length > 0 && (
+        <section aria-label={`Threads on ${p.id}`} className="flex flex-col gap-2">
+          {mine.map((t) => <ThreadCard key={t.id} thread={t} />)}
+        </section>
+      )}
+      {composing && <Composer anchor={{ kind: 'proposal', proposalId: p.id }} label={`Proposal ${p.id}`} onClose={() => setComposing(false)} />}
+      <div className="flex flex-wrap gap-2">
       {review && (
         <div className="flex flex-wrap gap-2" role="group" aria-label={`Verdict on ${p.id}`}>
           <Button size="sm" variant={p.verdict === 'approved' ? 'default' : 'outline'} aria-pressed={p.verdict === 'approved'} aria-disabled={busy || undefined} disabled={p.lost && p.verdict !== 'approved'}
@@ -116,6 +132,10 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict }: 
           </Button>
         </div>
       )}
+      {writable && !composing && (
+        <Button size="sm" variant="ghost" className="ml-auto" aria-label={`Comment on ${p.id}`} onClick={() => setComposing(true)}><MessageSquarePlusIcon />Comment</Button>
+      )}
+      </div>
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent>
           <DialogHeader>

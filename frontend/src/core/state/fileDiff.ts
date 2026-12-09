@@ -1,8 +1,8 @@
-// Copied from code-review frontend/src/state/fileDiff.ts; adapted: a session view's file (or a commit's) by sig; no commit-list, past-round, comparison or thread modes, no `reveal`; imports point into `core/`
+// Copied from code-review frontend/src/state/fileDiff.ts; adapted: a session view's file (or a commit's) by sig; no commit-list, past-round, comparison or thread modes; imports point into `core/`
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { contextBaseline, trimContext } from '@/core/lib/contextLines';
-import { buildRows, gapSpans, type Expansion, type Expansions, type Row } from '@/core/lib/diffRows';
+import { buildRows, gapNeeds, gapSpans, type Expansion, type Expansions, type Row } from '@/core/lib/diffRows';
 import * as ep from '@/lib/endpoints';
 import { errorText } from '@/core/lib/refusals';
 import type { Side } from '@/core/lib/types';
@@ -125,13 +125,27 @@ export function useFileDiff({ sessionId, view, commit, path, sig }: FileDiffOpti
     return expandTo({ [gapKey]: next });
   }, [file, switching, shown.hunks, shownTotal, side, effective, expandTo]);
 
+  /** Opens the context that hides any line of `targets` (a thread's range, say), each on its side. */
+  const reveal = useCallback((targets: { side: Side; start: number; end: number }[]) => {
+    if (!file || switching) return;
+    const changes: Expansions = {};
+    for (const t of targets) {
+      for (const g of gapNeeds(shown.hunks, shownTotal, t.side, t.start, t.end, side)) {
+        const cur = changes[g.gapKey] ?? expansions[g.gapKey] ?? NONE;
+        changes[g.gapKey] = 'top' in g ? { ...cur, top: Math.max(cur.top, g.top) } : { ...cur, bottom: Math.max(cur.bottom, g.bottom) };
+      }
+    }
+    const need = Object.entries(changes).filter(([k, v]) => v.top > (effective[k]?.top ?? 0) || v.bottom > (effective[k]?.bottom ?? 0));
+    if (need.length) void expandTo(Object.fromEntries(need));
+  }, [file, switching, shown.hunks, shownTotal, side, expansions, effective, expandTo]);
+
   const rows: Row[] = useMemo(
     () => (file && !file.binary && !file.tooLarge ? buildRows({ hunks: shown.hunks, expansions: effective, texts, total: shownTotal, side }) : []),
     [file, shown.hunks, effective, texts, shownTotal, side],
   );
 
   return {
-    file, rows, side, total, switching, expand, reload: fetched.reload,
+    file, rows, side, total, switching, expand, reveal, reload: fetched.reload,
     loading: fetched.loading && (!fetched.data || switching),
     error: fetched.error,
   };

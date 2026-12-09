@@ -67,12 +67,27 @@ test('STEPS bring a session stored before proposals to the current shape, once',
   // Invariant: application code reads the current shape only: an older session gains `proposals`, `nextProposal` and each round's `record`.
   const rounds = [{ n: 1, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, commit: null }];
   seed('s-000000000a', { rounds, submissions: [], nextSubmission: 1 });
-  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null }], proposals: [{ id: 'p1' }], nextProposal: 2, submissions: [], nextSubmission: 1 });
+  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null }], proposals: [{ id: 'p1' }], nextProposal: 2, threads: [], nextThread: 1, submissions: [], nextSubmission: 1 });
   await migrateStore(STEPS);
   const a = store.read('s-000000000a');
   assert.deepEqual([a.proposals, a.nextProposal, a.rounds[0].record, a.rev], [[], 1, null, 4]);
   const b = store.read('s-000000000b');
   assert.deepEqual([b.proposals, b.nextProposal, b.rev], [[{ id: 'p1' }], 2, 3], 'a current session is not written');
+  await migrateStore(STEPS);
+  assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
+});
+
+test('STEPS bring a session stored before threads to the current shape, once, keeping the threads a session has', async () => {
+  // Invariant: an older session gains `threads: []` and `nextThread: 1`; one that has threads keeps them and its counter, unwritten.
+  const rounds = [{ n: 1, state: 'review', openedAt: 'x', readyAt: 'y', submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null }];
+  seed('s-000000000a', { rounds, proposals: [], nextProposal: 1, submissions: [], nextSubmission: 1 });
+  const kept = [{ id: 't1', anchor: { kind: 'session' }, status: 'open', outdated: null, messages: [] }];
+  seed('s-000000000b', { rounds, proposals: [], nextProposal: 1, threads: kept, nextThread: 2, submissions: [], nextSubmission: 1 });
+  await migrateStore(STEPS);
+  const a = store.read('s-000000000a');
+  assert.deepEqual([a.threads, a.nextThread, a.rev], [[], 1, 4]);
+  const b = store.read('s-000000000b');
+  assert.deepEqual([b.threads, b.nextThread, b.rev], [kept, 2, 3]);
   await migrateStore(STEPS);
   assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
 });

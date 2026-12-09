@@ -92,3 +92,18 @@ test('propose and ready_round are the session worker\'s alone; update_spec its w
   assert.ok((await call('propose', { session: id, proposals: [] }, worker())).structured);
   assert.ok((await call('update_spec', { session: id, spec: 'x', base: 1 }, conductor('c2'))).structured);
 });
+
+test('reply is the session worker\'s or a conductor\'s; opening and resolving threads have no MCP tool', async () => {
+  // Invariant: the backend checks `reply`'s caller against the session; only the human (REST) opens, resolves or reopens.
+  w = await world();
+  w.wt.write('b.js', 'x\n');
+  const id = (await call('open_session', OPEN, conductor())).structured.session.id;
+  const { startThread } = await import('../src/threads.js');
+  const tid = (await startThread(id, { anchor: { kind: 'session' }, body: 'q' })).thread.id;
+  assert.equal((await call('reply', { session: id, thread: tid, body: 'a' }, worker('w2'))).code, 'NOT_SESSION_AGENT');
+  assert.ok((await call('reply', { session: id, thread: tid, body: 'a' }, worker())).structured);
+  assert.ok((await call('reply', { session: id, thread: tid, body: 'a' }, conductor('c2'))).structured);
+  const manifest = (await import('../conductor.plugin.json', { with: { type: 'json' } })).default;
+  const names = manifest.mcp.tools.map((t) => t.name);
+  assert.ok(!names.some((n) => /thread|resolve|annotate/.test(n)), names.join(', '));
+});

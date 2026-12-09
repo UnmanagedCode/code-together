@@ -5,6 +5,7 @@ import { UNREACHABLE } from './core/exec.js';
 import { lookupCheckout } from './core/checkouts.js';
 import * as git from './core/git.js';
 import * as store from './core/store.js';
+import { followThreads, threadFiles } from './core/follow.js';
 
 /** The session's views, by name: what each one diffs is in `buildSessionSnapshot`. */
 export const VIEWS = ['round', 'staged', 'whole'];
@@ -174,9 +175,11 @@ export const fileEntry = (f) => ({
 
 /**
  * Lazy, memoised view of a session's checkout and snapshot for one request: `snapshot()` runs at most once, reading
- * the working-tree files `prefetch` names in the same call. A worktree cc no longer lists is CHECKOUT_GONE.
+ * the working-tree files `prefetch` names, and those of the session's line threads, in the same call. Every snapshot
+ * follows the line threads (`followThreads`) on `session` before anyone reads it; `persist(snap)`, when given, is
+ * called once the follow changed a thread. A worktree cc no longer lists is CHECKOUT_GONE.
  */
-export function sessionEnv(session, prefetch = []) {
+export function sessionEnv(session, prefetch = [], { persist } = {}) {
   let co;
   let snap;
   const env = {
@@ -188,7 +191,14 @@ export function sessionEnv(session, prefetch = []) {
       return co;
     },
     snapshot() {
-      snap ??= (async () => buildSessionSnapshot((await env.checkout()).place, session.baseBranch, prefetch))();
+      snap ??= (async () => {
+        // Region files first: the prefetch's byte total goes to attribution before the threads.
+        const files = [...new Set([...prefetch, ...threadFiles(session)])];
+        const s = await buildSessionSnapshot((await env.checkout()).place, session.baseBranch, files);
+        const followed = followThreads(session, s);
+        if (persist && (followed.moved || followed.outdated)) await persist(s);
+        return s;
+      })();
       return snap;
     },
     /** The snapshot, or a `viewError` {code, reason} when the checkout cannot be read now. */
@@ -204,14 +214,19 @@ export function sessionEnv(session, prefetch = []) {
   return env;
 }
 
-/** Read path: `fn(session, env)` on the stored session, lock-free; `prefetch(session)` names the working-tree files the snapshot reads. */
+/**
+ * Read path: `fn(session, env)` on the stored session, lock-free; `prefetch(session)` names the working-tree files the
+ * snapshot reads. A snapshot that moved or outdated a line thread persists that follow (and only that) under the
+ * session's lock, on the session as stored then.
+ */
 export function viewSession(id, fn, { prefetch } = {}) {
   const session = store.read(id);
   if (!session) return refuse('SESSION_UNKNOWN', `unknown session: ${id}`);
-  return fn(session, sessionEnv(session, prefetch?.(session)));
+  const persist = (snap) => store.mutate(id, (stored) => { followThreads(stored, snap); return { ok: true }; });
+  return fn(session, sessionEnv(session, prefetch?.(session), { persist }));
 }
 
-/** Write path: `fn(session, env)` under the session's lock (`store.mutate`: persisted when changed, not on a refusal). */
+/** Write path: `fn(session, env)` under the session's lock (`store.mutate`: persisted when changed, the threads' follow included, not on a refusal). */
 export function inSession(id, fn, { prefetch } = {}) {
   return store.mutate(id, (session) => fn(session, sessionEnv(session, prefetch?.(session))));
 }

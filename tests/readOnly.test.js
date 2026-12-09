@@ -269,6 +269,28 @@ async function reviewAll(id) {
   for (const verdict of ['approved', 'rejected', null]) for (const pid of ['p1', 'p2', 'p3']) await call('PUT', `/sessions/${id}/proposals/${pid}/verdict`, { verdict });
 }
 
+/**
+ * Every thread write and read of a session: a thread of each anchor kind opened by the human, replies by the human and,
+ * in both formats, the worker and the conductor, resolve and reopen; then the reads that follow them.
+ */
+async function threadsAll(id, file) {
+  const spec = (await call('GET', `/sessions/${id}`)).spec.version;
+  const anchors = [{ kind: 'lines', file, startLine: 1, endLine: 2 }, { kind: 'spec', version: spec, startLine: 1 }, { kind: 'proposal', proposalId: 'p1' }, { kind: 'session' }];
+  const ids = [];
+  for (const anchor of anchors) ids.push((await call('POST', `/sessions/${id}/threads`, { anchor, body: `on ${anchor.kind}` })).thread.id);
+  for (const tid of ids) {
+    await call('POST', `/sessions/${id}/threads/${tid}/messages`, { body: 'and' });
+    for (const format of ['json', 'text']) {
+      await mcp('reply', { session: id, thread: tid, body: `worker ${format}` }, worker(), format);
+      await mcp('reply', { session: id, thread: tid, body: `conductor ${format}` }, conductor(), format);
+    }
+    await call('PATCH', `/sessions/${id}/threads/${tid}`, { status: 'resolved' });
+    await call('PATCH', `/sessions/${id}/threads/${tid}`, { status: 'open' });
+  }
+  for (const format of ['json', 'text']) await mcp('get_round', { session: id }, worker(), format);
+  return ids;
+}
+
 test('proposing, readying and reviewing a round, with the user editing inside a region and outside every one, leave the checkout, git and TMPDIR untouched', async () => {
   // Invariant: the round tools and the routes the review uses only read the working tree, its index and git, whatever the user did to the files.
   w = await world();
@@ -308,5 +330,41 @@ test('proposing, readying and reviewing a round, with the user editing inside a 
   await readAll(id, commit);
   await reviewAll(id);
   assert.deepEqual(sig(), edited);
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});
+
+test('opening, replying to, resolving and following threads of every kind, while the user moves and rewrites their lines, leave the checkout, git and TMPDIR untouched', async () => {
+  // Invariant: threads are store-only: following a line thread through the user's edits (moved, outdated) only reads the
+  // working tree, and no thread write or read touches the checkout or git.
+  w = await world();
+  dirty(w.wt);
+  const commit = w.wt.git('rev-parse', 'HEAD');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, w.wt.dir];
+  const sig = () => roots.map(treeSig);
+  const id = (await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor(), 'json')).structured.session.id;
+  const { views } = (await mcp('get_session', { session: id }, worker(), 'json')).structured;
+  await mcp('propose', { session: id, proposals: views.round.files.flatMap((f) => f.hunkIds).map((h, i) => ({ title: `p${i}`, why: 'w', hunks: [h] })) }, worker(), 'json');
+  await mcp('ready_round', { session: id }, worker(), 'json');
+  const before = sig();
+  const [onLines] = await threadsAll(id, 'a.js');
+  await readAll(id, commit);
+  assert.deepEqual(sig(), before, 'threads opened, answered and resolved');
+
+  // The user moves the commented lines down, then rewrites the file: the thread moves, then goes outdated.
+  w.wt.write('a.js', `top\n${editLines({ 2: 'two', 12: 'twelve' })}`);
+  const moved = sig();
+  const d = await call('GET', `/sessions/${id}`);
+  assert.equal(d.threads.find((t) => t.id === onLines).anchor.startLine, 2, 'followed');
+  await readAll(id, commit);
+  await threadsAll(id, 'a.js');
+  assert.deepEqual(sig(), moved);
+  w.wt.write('a.js', 'all\nnew\n');
+  const rewritten = sig();
+  assert.ok((await call('GET', `/sessions/${id}`)).threads.find((t) => t.id === onLines).outdated, 'outdated');
+  await readAll(id, commit);
+  assert.deepEqual(sig(), rewritten);
   assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
 });

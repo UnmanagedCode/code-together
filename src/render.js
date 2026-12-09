@@ -1,10 +1,13 @@
 import { clean } from './core/text.js';
+import { anchorLabel } from './core/anchor.js';
 
 // Plain-text renderings for MCP results: agents read these, so they stay compact. Header fields go through clean().
 
-/** The two header lines of a SessionSummary: identity and state, then who and where. */
+const threadCount = ({ open, resolved, outdated }) => (open + resolved ? ` · threads ${open} open, ${resolved} resolved${outdated ? `, ${outdated} outdated` : ''}` : '');
+
+/** The header lines of a SessionSummary: identity and state, then who and where, then the link. */
 export const summaryLines = (s) => [
-  `${clean(s.id)} · ${clean(s.title)} · round ${s.round.n} ${s.round.state} · turn ${s.turn} · ${s.status}${s.outcome ? ` (${s.outcome})` : ''}`,
+  `${clean(s.id)} · ${clean(s.title)} · round ${s.round.n} ${s.round.state} · turn ${s.turn} · ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${threadCount(s.counts.threads)}`,
   `${clean(s.project)}/${clean(s.worktree)} · branch ${clean(s.branch)} ← ${clean(s.baseBranch)} · worker ${clean(s.worker)} · spec v${s.specVersion}`,
   `link: ${s.link}`,
 ];
@@ -14,7 +17,7 @@ export const renderSessionAck = (verb, s) => [`${verb} session ${clean(s.id)}`, 
 
 const files = (fs) => fs.map((f) => `  ${clean(f.path)}  ${f.status}  +${f.additions} -${f.deletions}  hunks ${f.hunkIds.length}`);
 
-const flags = (p) => [p.edited && 'edited by the user', p.lost && 'lost', p.entangled && 'entangled'].filter(Boolean);
+const flags = (p) => [p.edited && 'edited by the user', p.lost && 'lost', p.entangled && 'entangled', p.commented && 'commented'].filter(Boolean);
 const proposalLine = (p) => `  ${p.id} "${clean(p.title)}" · ${p.state}${flags(p).map((f) => ` · ${f}`).join('')} · hunks ${p.hunks.map((h) => clean(h.id)).join(', ')}`;
 const hunkLabel = (h) => `${clean(h.id)} ${clean(h.file)}${h.kind === 'text' ? ` ${clean(h.header)}` : ''}`;
 
@@ -70,6 +73,7 @@ export function renderRound(res) {
     if (p.specRef) out.push(`    spec: ${clean(p.specRef)}`);
     out.push(`    why: ${p.why}`);
     if (p.entangledWith.length) out.push(`    one of the user's edits joins it to ${p.entangledWith.map(clean).join(', ')}`);
+    if (p.threads.length) out.push(`    threads: ${p.threads.map(clean).join(', ')}`);
     for (const g of p.regions) {
       out.push(`    ${place(g)} · ${g.live}${g.byFile ? ` (${BY_FILE_TEXT[g.byFile]}: attributed by file, the whole file is this proposal's)` : ''}`);
       if (g.edit) out.push('      proposed → yours:', ...rows(g.edit));
@@ -77,5 +81,21 @@ export function renderRound(res) {
   }
   if (res.userChanges.length) out.push(`the user's changes outside every proposal: ${res.userChanges.length}`, ...res.userChanges.flatMap(hunkBlock));
   if (res.unproposed.length) out.push(`unproposed hunks: ${res.unproposed.length}`, ...res.unproposed.flatMap(hunkBlock));
+  if (res.threads.length) out.push(`threads (open, or written in round ${r.n}): ${res.threads.length}`, ...res.threads.flatMap(threadLines));
   return out.join('\n');
 }
+
+const who = (a) => (a.kind === 'human' ? 'the user' : clean(a.role));
+
+/**
+ * A thread as lines: its id, place (`anchorLabel`), status and whether it is outdated (with the lines it last sat on),
+ * then each message with its author and round; bodies verbatim, indented.
+ */
+export const threadLines = (t) => [
+  `[${clean(t.id)}] ${clean(anchorLabel(t.anchor))} · ${t.status}${t.outdated ? ` · outdated since round ${t.outdated.round}: its lines can't be found; they were:` : ''}`,
+  ...(t.outdated && t.quote ? t.quote.map((l) => `    > ${l}`) : []),
+  ...t.messages.flatMap((m) => [`  ${who(m.author)} (round ${m.round}):`, ...m.body.split('\n').map((l) => `    ${l}`)]),
+];
+
+/** `reply`: the thread as it is now. */
+export const renderReply = (res) => [`replied on ${clean(res.thread.id)}`, ...threadLines(res.thread)].join('\n');

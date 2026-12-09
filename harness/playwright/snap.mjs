@@ -66,18 +66,67 @@ try {
         await element('card-entangled', card('Listen on loopback only'));
         await element('card-lost', card('Test port 0'));
         await element('user-changes', page.getByRole('region', { name: 'Your changes outside any proposal' }));
+        // A proposal with a thread (replied by the worker): flagged commented, its thread on the card.
+        await element('card-commented', card('Exit 2 on a bad port'));
         if (phone) {
           await page.getByRole('tab', { name: /Spec/ }).click();
-          await page.getByRole('region', { name: 'Spec' }).getByRole('heading', { name: 'Scope' }).waitFor();
+          await page.getByRole('region', { name: 'Spec', exact: true }).getByRole('heading', { name: 'Scope' }).waitFor();
           await shot('spec');
         }
-        // The spec's changes from v1 (the worker added a line).
+        // The spec's changes from v2 (the worker trimmed a line).
         if (phone) await page.getByRole('tab', { name: /Spec/ }).click();
-        const spec = page.getByRole('region', { name: 'Spec' });
-        await spec.getByRole('button', { name: 'Changes since v1' }).click();
-        await spec.getByRole('grid', { name: 'Changes from v1 to v2' }).waitFor();
+        const spec = page.getByRole('region', { name: 'Spec', exact: true });
+        await spec.getByRole('button', { name: 'Changes since v2' }).click();
+        await spec.getByRole('grid', { name: 'Changes from v2 to v3' }).waitFor();
         await element('spec-changes', spec);
-        await spec.getByRole('button', { name: 'Changes since v1' }).click();
+        // A shot of the whole (tall) panel can cross the desktop breakpoint for a moment, remounting the panel with its
+        // toggles reset: set each toggle by its state, never by flipping it.
+        const toggle = async (name, on) => {
+          const b = spec.getByRole('button', { name });
+          if ((await b.getAttribute('aria-pressed') === 'true') !== on) await b.click();
+        };
+        await toggle('Changes since v2', false);
+        // The spec's source: its live thread under its line; selecting a line opens the composer.
+        await toggle('Source', true);
+        const source = spec.getByRole('grid', { name: 'Spec v3 source' });
+        await source.getByRole('article', { name: `Thread ${world.threads.spec}` }).waitFor();
+        await source.getByRole('gridcell', { name: /^new line 7\b/ }).focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('c');
+        await spec.getByRole('form', { name: 'Comment on Spec v3 · L7' }).waitFor();
+        await shot('spec-source');
+        await spec.getByRole('button', { name: 'Cancel' }).click();
+        await toggle('Source', false);
+        // The Threads tab: open threads with their places (the outdated one quoting the lines it was on), then resolved.
+        await open(q({ session: id, view: 'threads' }), page.getByRole('article', { name: `Thread ${world.threads.outdated}` }));
+        await shot('threads');
+        await element('thread-outdated', page.getByRole('article', { name: `Thread ${world.threads.outdated}` }));
+        await page.getByRole('button', { name: /^Resolved/ }).click();
+        await page.getByRole('article', { name: `Thread ${world.threads.session}` }).waitFor();
+        await shot('threads-resolved');
+        // Line threads in Whole worktree: the re-anchored one routed (ringed), and a new selection's composer.
+        await open(q({ session: id, view: 'whole', file: 'src/serve.js', thread: world.threads.drifted }), page.getByRole('article', { name: `Thread ${world.threads.drifted}` }));
+        await shot('whole-thread');
+        await open(q({ session: id, view: 'whole', file: 'src/port.js' }), page.getByRole('article', { name: `Thread ${world.threads.replied}` }));
+        await diffOf('src/port.js').getByRole('gridcell', { name: /^new line 5\b/ }).focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Shift+ArrowDown');
+        await page.keyboard.press('c');
+        await page.getByRole('form', { name: 'Comment on src/port.js · L5–L6' }).waitFor();
+        await shot('whole-composer');
+        // A keyboard jump from the Threads tab lands focus on the card it goes to; an outdated thread's lands on its
+        // file's outdated list.
+        const jumpFocus = async (tid, place) => {
+          await open(q({ session: id, view: 'threads' }), page.getByRole('article', { name: `Thread ${tid}` }));
+          await page.getByRole('article', { name: `Thread ${tid}` }).getByRole('button', { name: place }).focus();
+          await page.keyboard.press('Enter');
+          await page.waitForFunction((t) => document.activeElement?.getAttribute('data-thread') === t, tid, { timeout: 5000 })
+            .catch(() => errors.push(`jump ${tid} ${scheme} ${vp}: focus did not land on the card`));
+        };
+        await jumpFocus(world.threads.replied, 'src/port.js · L8');
+        await jumpFocus(world.threads.outdated, 'README.md · L5');
+        await page.getByRole('region', { name: 'Outdated threads on README.md' }).waitFor();
+        await shot('whole-outdated');
         // The drafting session: the banner, a read-only card, what is not proposed yet.
         await open(q({ session: world.drafting.id }), page.getByRole('region', { name: 'Not proposed' }));
         await shot('round-drafting');
@@ -127,6 +176,29 @@ try {
     await bigCard.getByText(/can’t be compared with the proposal: the file is too large/).waitFor();
     await bigCard.screenshot({ path: path.join(outDir, 'card-too-large-light-desktop.png'), animations: 'disabled' });
     console.log(`screenshot: ${path.join(outDir, 'card-too-large-light-desktop.png')}`);
+    // A keyboard jump at a short desktop height lands its focused card in view once the layout settles: the re-anchored
+    // line thread (its diff opens context and rows after the card first shows) and the outdated spec thread (the pinned
+    // spec panel's card, not the Threads-tab copy beside it).
+    for (const [width, height] of [[1024, 260], [1280, 260], [1024, 400]]) {
+      await page.setViewportSize({ width, height });
+      for (const [tid, place] of [[world.threads.drifted, 'src/serve.js · L15'], [world.threads.specOutdated, 'Spec v2 · L10']]) {
+        await page.goto(q({ session: id, view: 'threads' }));
+        const from = page.getByRole('region', { name: 'Open threads' }).getByRole('article', { name: `Thread ${tid}` });
+        await from.getByRole('button', { name: place }).focus();
+        await page.keyboard.press('Enter');
+        const landed = await page.waitForFunction((t) => {
+          const el = document.activeElement;
+          if (el?.getAttribute('data-thread') !== t) return false;
+          const r = el.getBoundingClientRect();
+          return r.bottom > 0 && r.top < innerHeight;
+        }, tid, { timeout: 5000 }).then(() => true, () => false);
+        await page.waitForTimeout(500); // past any late layout change: it must still be in view
+        const r = await page.evaluate(() => { const b = document.activeElement.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), focus: document.activeElement.getAttribute('data-thread') }; });
+        if (!landed || r.focus !== tid || r.bottom <= 0 || r.top >= height) errors.push(`landing ${tid} ${width}x${height}: ${JSON.stringify(r)}`);
+        await page.screenshot({ path: path.join(outDir, `landing-${tid}-${width}x${height}.png`), animations: 'disabled' });
+      }
+      console.log(`landing checked: ${width}x${height}`);
+    }
     // Layout with max-length unbroken names: no page overflow, the round chip never overlapped, the tabs in their own
     // box, and on a short viewport the views still get room (the page scrolls as a whole).
     await page.emulateMedia({ colorScheme: 'light' });
@@ -143,6 +215,8 @@ try {
         chipOverlapped: !!chip && texts.some((t) => overlap(box(t), box(chip))),
         textPastEdge: texts.some((t) => box(t).right > vw + 0.5),
         tabsPastEdge: tabs ? box(tabs).right - vw : 0,
+        // A tab clipped by its list (scrolled or wrapped out of it) is out of sight.
+        tabsClipped: tabs ? [...tabs.querySelectorAll('[role="tab"]')].filter((t) => { const a = box(t), b = box(tabs); return a.right > Math.min(vw, b.right) + 0.5 || a.bottom > b.bottom + 0.5; }).map((t) => t.textContent) : [],
         scrollable: document.documentElement.scrollHeight - innerHeight,
       };
     };
@@ -150,7 +224,7 @@ try {
       await page.setViewportSize({ width, height });
       const size = `${width}x${height}`;
       const check = (where, m) => {
-        if (m.pageOverflow > 0 || m.chipOverlapped || m.textPastEdge || m.tabsPastEdge > 0.5) errors.push(`layout ${where} ${size}: ${JSON.stringify(m)}`);
+        if (m.pageOverflow > 0 || m.chipOverlapped || m.textPastEdge || m.tabsPastEdge > 0.5 || m.tabsClipped.length) errors.push(`layout ${where} ${size}: ${JSON.stringify(m)}`);
       };
       await page.goto(q());
       await page.getByRole('link', { name: new RegExp(LONG.title) }).waitFor();
@@ -171,6 +245,28 @@ try {
         return { pageOverflow: document.documentElement.scrollWidth - vw, cardPastEdge: el.getBoundingClientRect().right - vw };
       });
       if (card.pageOverflow > 0 || card.cardPastEdge > 0.5) errors.push(`layout round ${size}: ${JSON.stringify(card)}`);
+      // Threads with max-length unbroken bodies, in the Threads tab and under their lines on the deep path: every card inside the page.
+      const cards = () => {
+        const vw = document.documentElement.clientWidth;
+        const arts = [...document.querySelectorAll('article[data-thread]')];
+        return {
+          pageOverflow: document.documentElement.scrollWidth - vw,
+          cardsPastEdge: arts.filter((el) => el.getBoundingClientRect().right > vw + 0.5).length,
+          // The card's header (badges and place) stays inside the card.
+          headerPastCard: arts.filter((el) => [...el.querySelectorAll('header *')].some((c) => c.getBoundingClientRect().right > el.getBoundingClientRect().right + 0.5)).length,
+        };
+      };
+      await page.goto(q({ session: world.long.id, view: 'threads' }));
+      await page.locator('article[data-thread]').first().waitFor();
+      const tc = await page.evaluate(cards);
+      if (tc.pageOverflow > 0 || tc.cardsPastEdge || tc.headerPastCard) errors.push(`layout threads ${size}: ${JSON.stringify(tc)}`);
+      check('threads', await page.evaluate(layout));
+      await page.screenshot({ path: path.join(outDir, `long-threads-${size}.png`), animations: 'disabled', fullPage: height < 480 });
+      await page.goto(q({ session: world.long.id, view: 'whole', file: `src/${'deeply/nested/'.repeat(6)}port.js` }));
+      await page.locator('[role=grid] article[data-thread]').first().waitFor();
+      const lc = await page.evaluate(cards);
+      if (lc.pageOverflow > 0 || lc.cardsPastEdge || lc.headerPastCard) errors.push(`layout line thread ${size}: ${JSON.stringify(lc)}`);
+      await page.screenshot({ path: path.join(outDir, `long-line-thread-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       check('round', await page.evaluate(layout));
       await page.screenshot({ path: path.join(outDir, `long-round-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       // The reject confirm fits the viewport whole (no clipped or scrolled-away control, focus on a visible one), and

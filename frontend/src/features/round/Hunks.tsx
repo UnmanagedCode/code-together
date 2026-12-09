@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { HunkHeader } from '@/core/diff/HunkHeader';
 import { InlineRow } from '@/core/diff/InlineRow';
 import { useTokenizer } from '@/core/diff/useTokenizer';
@@ -9,7 +9,8 @@ import { languageFor } from '@/core/lib/highlight';
 import type { DiffFile, DiffLine } from '@/core/lib/types';
 import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
 import { cn } from '@/core/lib/utils';
-import type { DiffRow, FileHunk } from '@/lib/types';
+import type { DiffRow, FileHunk, Thread } from '@/lib/types';
+import { useLineThreads } from '@/features/threads/LineThreads';
 
 /** Hunks grouped by file, in the order they come. */
 export function byFile(hunks: FileHunk[]): { file: string; fileStatus: FileHunk['fileStatus']; hunks: FileHunk[] }[] {
@@ -30,20 +31,32 @@ export function changedSpan(h: FileHunk): { line: number; endLine: number } | nu
   return { line, endLine: line };
 }
 
-/** One file's hunks, read-only and without the unchanged lines between them: a proposal's, or the user's own changes. */
-export function Hunks({ file, hunks, header }: { file: string; hunks: FileHunk[]; header?: ReactNode }) {
+const NO_THREADS: Thread[] = [];
+
+/**
+ * One file's hunks without the unchanged lines between them: a proposal's, or the user's own changes. `threads`: the
+ * file's line threads, each under its last line when that line shows here (only where the rows are working-tree lines);
+ * `commentable`: their working-tree lines can be selected to start one.
+ */
+export function Hunks({ file, hunks, header, threads = NO_THREADS, commentable = false }: { file: string; hunks: FileHunk[]; header?: ReactNode; threads?: Thread[]; commentable?: boolean }) {
   const tokenize = useTokenizer(true);
   const wrap = !useMediaQuery(WIDE_QUERY);
   const rows = useMemo(() => buildRows({ hunks, expansions: {}, texts: {}, total: null }).filter((r) => r.kind !== 'gap'), [hunks]);
   const decos = useMemo(() => decorateRows(rows, languageFor(file), tokenize, { side: 'new', ignoreWhitespace: false }), [rows, file, tokenize]);
   const gutterW = gutterWidth({ hunks, lineCount: null } as unknown as DiffFile, wrap);
+  const enabled = commentable && hunks.some((h) => h.kind === 'text' && h.fileStatus !== 'deleted');
+  const lt = useLineThreads({
+    rows, threads, enabled, resetKey: file, what: file,
+    anchorFor: (s) => ({ kind: 'lines', file, startLine: s.start, endLine: s.end }),
+  });
+  const threaded = enabled || lt.placed.length > 0;
   // One block per hunk, scrolling sideways as one (a narrow screen wraps instead).
   const blocks: Row[][] = [];
   for (const r of rows) if (r.kind === 'hunk' || !blocks.length) blocks.push([r]); else blocks[blocks.length - 1].push(r);
   return (
     <div className="overflow-hidden rounded-md border">
       {header}
-      <div role="grid" aria-label={`Changes in ${file}`} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5">
+      <div ref={lt.grid} role="grid" aria-label={`Changes in ${file}`} aria-multiselectable={enabled || undefined} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5 pointer-coarse:leading-7">
         {blocks.map((block) => (
           <div key={block[0].key} role="rowgroup" className={cn(!wrap && 'overflow-x-auto')}>
             {block.map((r) => {
@@ -51,7 +64,13 @@ export function Hunks({ file, hunks, header }: { file: string; hunks: FileHunk[]
                 return r.hunk.kind === 'text' ? <HunkHeader key={r.key} row={r} />
                   : <p key={r.key} className="px-3 py-1 font-sans text-muted-foreground">{(r.hunk as FileHunk).fileStatus} file · no lines to show (binary, too large, or a mode or name change)</p>;
               }
-              return r.kind === 'line' ? <InlineRow key={r.key} line={r.line} segs={decos.get(r.line)} wrap={wrap} /> : null;
+              if (r.kind !== 'line') return null;
+              return (
+                <Fragment key={r.key}>
+                  <InlineRow line={r.line} segs={decos.get(r.line)} wrap={wrap} lines={threaded ? lt.lines : undefined} />
+                  {threaded && lt.below(r.line.new)}
+                </Fragment>
+              );
             })}
           </div>
         ))}

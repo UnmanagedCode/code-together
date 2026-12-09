@@ -3,6 +3,9 @@
 // opened over MCP whose round is in review: the worker proposed every change, readied the round, and the user then edited
 // the files (one proposal edited, two entangled, one lost, a change of their own). A second session, on worktree `draft`,
 // is still drafting; a third has max-length unbroken project, worktree, branch, title and commit-subject names.
+// Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
+// user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
+// long session, threads with max-length unbroken bodies on its deep path.
 // Reuses the backend test helpers, so there is one implementation of the fixture world.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +32,10 @@ The server must refuse a \`--port\` it cannot bind instead of crashing at listen
 1. \`parsePort\` has unit tests for the edges (0, 1, 65535, 65536, \`abc\`)
 2. the existing tests still pass
 `;
+
+// The worker's v2: loopback only. Its v3 (after the threads are seeded) drops the "nothing else" line.
+const SPEC_V2 = SPEC.replace('- the default port stays 8080\n', '- the default port stays 8080\n- the server listens on 127.0.0.1 only\n');
+const SPEC_V3 = SPEC_V2.replace('- nothing else in argument parsing changes\n', '');
 
 const PORT_V1 = `export const DEFAULT_PORT = 8080;
 
@@ -142,7 +149,7 @@ async function longWorld(w, mcp) {
 async function reviewRound(w, mcp, id) {
   const files = (await mcp('get_session', { session: id }, worker())).views.round.files;
   const h = (p) => files.find((f) => f.path === p).hunkIds;
-  await mcp('update_spec', { session: id, spec: SPEC.replace('- the default port stays 8080\n', '- the default port stays 8080\n- the server listens on 127.0.0.1 only\n'), base: 1, note: 'loopback only' }, worker());
+  await mcp('update_spec', { session: id, spec: SPEC_V2, base: 1, note: 'loopback only' }, worker());
   await mcp('propose', {
     session: id,
     proposals: [
@@ -161,6 +168,38 @@ async function reviewRound(w, mcp, id) {
   w.wt.write('src/serve.js', SERVE(...SERVE_DRAFT, "if (req.url === '/health' || req.url === '/healthz') {"));
   w.wt.write('test/port.test.js', TEST_MINE);
   w.wt.write('README.md', '# app\n\nRun `node src/main.js --port 8080`; the port must be in 1..65535.\n\nThe server listens on 127.0.0.1.\n');
+}
+
+/** The pair session's threads: every anchor kind, open, replied, resolved, re-anchored and outdated. Returns their ids by name. */
+async function pairThreads(w, call, mcp, id) {
+  const start = async (anchor, body) => (await call('POST', `sessions/${id}/threads`, { anchor, body })).thread.id;
+  const proposals = (await call('GET', `sessions/${id}`)).proposals;
+  const pid = (title) => proposals.find((p) => p.title === title).id;
+  const replied = await start({ kind: 'lines', file: 'src/port.js', startLine: 8, endLine: 8 }, 'Should the message say **whole number** or *integer*? The spec says integer.');
+  await mcp('reply', { session: id, thread: replied, body: 'The spec wins: I will say `integer` and quote the range.' }, worker());
+  const drifted = await start({ kind: 'lines', file: 'src/serve.js', startLine: 15, endLine: 15 }, 'Should an unknown route log anything?');
+  const outdated = await start({ kind: 'lines', file: 'README.md', startLine: 5, endLine: 5 }, 'Say why loopback only.');
+  const spec = await start({ kind: 'spec', version: 2, startLine: 9, endLine: 9 }, 'Is IPv6 loopback in scope too?');
+  const specOutdated = await start({ kind: 'spec', version: 2, startLine: 10, endLine: 10 }, 'Does the help text count as argument parsing?');
+  const proposal = await start({ kind: 'proposal', proposalId: pid('Exit 2 on a bad port') }, 'Exit code 2 matches the spec; can the message go to stderr?');
+  await mcp('reply', { session: id, thread: proposal, body: 'It already does: `console.error`.' }, worker());
+  const session = await start({ kind: 'session' }, 'Thanks for keeping the round small.');
+  await call('PATCH', `sessions/${id}/threads/${session}`, { status: 'resolved' });
+  // The user's later edits: one rewrites the commented line in place (its neighbours hold, so it re-anchors), the
+  // other rewrites the README around its thread's line (it goes outdated on the next read).
+  w.wt.write('src/serve.js', SERVE(...SERVE_DRAFT, "if (req.url === '/health' || req.url === '/healthz') {").replace('res.statusCode = 404;', 'res.statusCode = 404; // no such route'));
+  w.wt.write('README.md', '# app\n\nUsage: `node src/main.js --port <1..65535>`.\n');
+  // The worker trims the spec: the line under specOutdated goes, so that thread goes outdated (spec stays on its line, now v3).
+  await mcp('update_spec', { session: id, spec: SPEC_V3, base: 2, note: 'scope trimmed' }, worker());
+  return { replied, drifted, outdated, spec, specOutdated, proposal, session };
+}
+
+/** The long session's threads: max-length unbroken bodies on its deep path and on the session. */
+async function longThreads(call, id) {
+  const deep = `src/${'deeply/nested/'.repeat(6)}port.js`;
+  const unbroken = `A token that never breaks: ${'z'.repeat(220)}`;
+  await call('POST', `sessions/${id}/threads`, { anchor: { kind: 'lines', file: deep, startLine: 4, endLine: 6 }, body: unbroken });
+  await call('POST', `sessions/${id}/threads`, { anchor: { kind: 'session' }, body: unbroken });
 }
 
 /** A second worktree `draft` whose worker is still drafting: one change proposed, one not yet. */
@@ -208,11 +247,13 @@ try {
     const mcp = async (tool, args, caller) => (await call('POST', 'mcp', { tool, arguments: args, caller, format: 'json' })).structured;
     const { session } = await mcp('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor());
     await reviewRound(w, mcp, session.id);
+    const threads = await pairThreads(w, call, mcp, session.id);
     const commits = (await call('GET', `sessions/${session.id}`)).views.whole.commits;
     const drafting = await draftingSession(w, mcp);
     const long = await longWorld(w, mcp);
+    await longThreads(call, long.id);
     return {
-      url: srv.url, call, session, commits, drafting, long,
+      url: srv.url, call, session, commits, drafting, long, threads,
       async cleanup() {
         await srv.close();
         w.cleanup();

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -7,10 +7,15 @@ import { Loading } from '@/core/common/States';
 import { ApiError } from '@/core/lib/api';
 import { errorText } from '@/core/lib/refusals';
 import { Markdown } from '@/core/threads/Markdown';
+import { ThreadCard } from '@/core/threads/ThreadCard';
+import { onLines } from '@/core/lib/ranges';
+import { useRoute } from '@/lib/route';
+import { useThreads } from '@/state/threads';
 import * as ep from '@/lib/endpoints';
 import type { Author, SpecVersion } from '@/lib/types';
 import { RowDiff } from '@/features/round/Hunks';
 import { useSpecVersion } from '@/state/session';
+import { SpecSource } from './SpecSource';
 
 const byLabel = (a: Author) => (a.kind === 'human' ? 'you' : a.role);
 
@@ -22,12 +27,27 @@ export interface SpecDraft { text: string; base: number; conflict: boolean }
  * (`editable`). The unsaved edit (`draft`) is the caller's, so it outlives this panel being unmounted. A save goes against
  * the version the edit started from: a newer version arriving meanwhile is shown, and the save is refused
  * (SPEC_CONFLICT), keeping the draft; saving after that refusal writes it over the version then current.
+ * Source shows a version's numbered lines; on the current one, its spec threads sit under their lines and selected lines
+ * start a new one. The current version lists the spec threads that have no line to sit on (all of them, Rendered).
  */
 export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onChanged }: {
   sessionId: string; spec: SpecVersion; editable: boolean; draft: SpecDraft | null; onDraft: (d: SpecDraft | null) => void; onChanged: () => void;
 }) {
   const [picked, setPicked] = useState<number | null>(null);
   const [changes, setChanges] = useState(false);
+  const [source, setSource] = useState(false);
+  const { threads, writable } = useThreads();
+  const specThreads = threads.filter((t) => t.anchor.kind === 'spec');
+  // A routed spec thread opens the current version: its source, where a live one sits; an outdated one is listed.
+  const routed = useRoute().thread;
+  const routedSpec = specThreads.find((t) => t.id === routed);
+  const routedLive = !!routedSpec && onLines(routedSpec);
+  useEffect(() => {
+    if (!routedSpec) return;
+    setPicked(null);
+    setChanges(false);
+    if (routedLive) setSource(true);
+  }, [routed, !!routedSpec, routedLive]);
   const [saving, setSaving] = useState(false);
   const draft = edit?.text ?? null;
   const conflict = edit?.conflict ?? false;
@@ -55,6 +75,9 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
     }
   };
   const editing = draft !== null;
+  const current = v === spec.version;
+  // Source places the live threads on their lines; the rest (outdated ones) list below it. Rendered lists them all.
+  const listed = source && !changes ? specThreads.filter((t) => !onLines(t)) : specThreads;
   return (
     <section aria-label="Spec" className="flex flex-col gap-2 p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -74,8 +97,9 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
       {shown && !editing && (
         <div className="flex flex-wrap items-center gap-x-2">
           <p className="min-w-0 flex-1 text-xs text-muted-foreground wrap-anywhere">by {byLabel(shown.by)}{shown.note ? ` · ${shown.note}` : ''}</p>
+          <Button size="sm" variant={source ? 'secondary' : 'ghost'} aria-pressed={source} onClick={() => { setSource(!source); setChanges(false); }}>Source</Button>
           {v > 1 && (
-            <Button size="sm" variant={changes ? 'secondary' : 'ghost'} aria-pressed={changes} onClick={() => setChanges(!changes)}>Changes since v{v - 1}</Button>
+            <Button size="sm" variant={changes ? 'secondary' : 'ghost'} aria-pressed={changes} onClick={() => { setChanges(!changes); setSource(false); }}>Changes since v{v - 1}</Button>
           )}
         </div>
       )}
@@ -98,7 +122,15 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, onC
         </div>
       ) : !shown ? <Loading label="Loading spec version" rows={3} />
         : changes && shown.diff ? <RowDiff rows={shown.diff} label={`Changes from v${shown.version - 1} to v${shown.version}`} wrap />
-          : <div className="text-sm wrap-anywhere"><Markdown body={shown.text} /></div>}
+          : source ? <SpecSource key={shown.version} spec={shown} threads={current ? specThreads : []} commentable={current && writable} />
+            : <div className="text-sm wrap-anywhere"><Markdown body={shown.text} /></div>}
+      {current && !editing && listed.length > 0 && (
+        <section aria-label="Spec threads" className="flex flex-col gap-2">
+          <h4 className="text-xs font-medium text-muted-foreground">{source ? 'Spec threads without a line' : 'Spec threads'}</h4>
+          {/* A live thread routed here lands on its line in Source, so its copy in this list leaves the focus to that one. */}
+          {listed.map((t) => <ThreadCard key={t.id} thread={t} showLocation takesFocus={!onLines(t)} />)}
+        </section>
+      )}
     </section>
   );
 }

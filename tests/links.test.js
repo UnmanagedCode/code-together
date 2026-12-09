@@ -15,6 +15,7 @@ test('a session link opens that session; a view link names its view and file', (
   // Invariant: the backend's links parse to the route the UI reads (`parseRoute`).
   assert.deepEqual(route(sessionLink('s-0123456789')), { session: 's-0123456789' });
   assert.deepEqual(route(sessionLink('s-0123456789', { view: 'whole', file: 'src/a b+c.js' })), { session: 's-0123456789', view: 'whole', file: 'src/a b+c.js' });
+  assert.deepEqual(route(sessionLink('s-0123456789', { view: 'threads', thread: 't12' })), { session: 's-0123456789', view: 'threads', thread: 't12' });
 });
 
 test('a link is an absolute http://cc.internal URL whose fragment is the plugin route', () => {
@@ -24,6 +25,6 @@ test('a link is an absolute http://cc.internal URL whose fragment is the plugin 
 });
 
 test('the backend writes the keys in the UI\'s order, so a link is the UI\'s own spelling of the route', () => {
-  const r = { session: 's-0123456789', view: 'whole', file: 'a.js' };
+  const r = { session: 's-0123456789', view: 'whole', file: 'a.js', thread: 't3' };
   assert.equal(sessionLink(r.session, r), `${PREFIX}${toSearch(r)}`);
 });
