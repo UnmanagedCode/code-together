@@ -357,8 +357,9 @@ test('a routed card scrolls into view again when the layout around it changes af
 });
 
 test('during a jump only the card it lands on scrolls: the Threads-tab copy it left from stays put', async () => {
-  // Invariant: on a desktop spec jump the Threads tab stays beside the spec panel; the page must scroll to the focused
-  // spec card, not to the copy the user just left (it still rings). A cold link scrolls every copy (tested above).
+  // Invariant: on a desktop a live spec thread's jump turns Source on, so the spec takes the full window and the Threads
+  // tab stays mounted behind it, hidden; the page must scroll to the focused spec card, not to the copy the user just
+  // left (it still rings). A cold link scrolls every copy (tested above).
   const spec: Thread = { ...linesThread('t4', 1, 1), anchor: { kind: 'spec', version: 2, startLine: 1, endLine: 1, linesHash: 'h', drifted: false }, quote: ['# Port'] };
   const spies = layoutSpies();
   backend(() => detail({ threads: [spec] }));
@@ -369,6 +370,8 @@ test('during a jump only the card it lands on scrolls: the Threads-tab copy it l
   await user.keyboard('{Enter}');
   const specCard = await within(screen.getByRole('grid', { name: 'Spec v2 source' })).findByRole('article', { name: 'Thread t4' });
   await waitFor(() => expect(document.activeElement).toBe(specCard));
+  expect(screen.queryByRole('tablist')).toBeNull();
+  expect(paneCard.isConnected).toBe(true);
   spies.resize();
   expect([spies.scrolled.includes(specCard), spies.scrolled.includes(paneCard)]).toEqual([true, false]);
   expect(paneCard.className).toContain('ring-2');

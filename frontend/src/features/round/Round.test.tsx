@@ -8,6 +8,7 @@ import type { FileEntry } from '@/core/lib/types';
 import { json, stubFetch } from '@/core/test/stubFetch';
 import type { DiffRow, FileHunk, Proposal, SessionDetail, SessionSummary } from '@/lib/types';
 import { IDLE_POLL_MS, REVIEW_POLL_MS } from '@/state/session';
+import { viewport } from '@/test/session';
 
 const ID = 's-0123456789';
 const summary = (state: SessionSummary['round']['state']): SessionSummary => ({
@@ -200,16 +201,6 @@ test('the spec: an older version and the changes since the one before; a save th
   expect((within(spec).getByRole('textbox', { name: 'Spec text' }) as HTMLTextAreaElement).value).toBe('my version');
   expect(api.calls.find((c) => c.method === 'PUT')?.body).toEqual({ text: 'my version', base: 2 });
 });
-
-/** A viewport whose `min-width` media queries match while `wide`; `set` changes it and tells the listeners. */
-function viewport(wide: boolean) {
-  const listeners = new Set<() => void>();
-  vi.stubGlobal('matchMedia', (q: string) => ({
-    media: q, get matches() { return q.includes('min-width') ? wide : false; },
-    addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f),
-  }));
-  return { set: (v: boolean) => act(() => { wide = v; listeners.forEach((f) => f()); }) };
-}
 
 test('an unsaved spec draft survives switching tabs and the window crossing the desktop breakpoint', async () => {
   // Invariant: what the user typed into the spec is kept until they save or cancel, wherever the spec panel is shown.

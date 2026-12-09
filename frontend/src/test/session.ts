@@ -1,5 +1,6 @@
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { createElement } from 'react';
+import { vi } from 'vitest';
 import { App } from '@/App';
 import { installFakeEventSource } from '@/core/test/fakeEventSource';
 import { stubFetch } from '@/core/test/stubFetch';
@@ -63,4 +64,14 @@ export function backend(d: () => SessionDetail, extra: [RegExp, unknown][] = [])
 export function openSession(search = '') {
   history.replaceState(null, '', `?session=${ID}${search ? `&${search}` : ''}`);
   return render(createElement(App));
+}
+
+/** A viewport whose `min-width` media queries match while `wide`; `set` changes it and tells the listeners. */
+export function viewport(wide: boolean) {
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    media: q, get matches() { return q.includes('min-width') ? wide : false; },
+    addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f),
+  }));
+  return { set: (v: boolean) => act(() => { wide = v; listeners.forEach((f) => f()); }) };
 }
