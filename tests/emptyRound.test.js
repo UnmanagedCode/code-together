@@ -107,3 +107,14 @@ test('an empty round still attributes the user\'s review-time edits and hands th
   const sub = await deliver(id, CONTINUE);
   assert.match(sub.text, /user's own changes/);
 });
+
+test('a Continue round that owns no committed proposal is never stamped with a commit', async () => {
+  // Invariant: mark_committed records the commit on the last submitted round only when it chose Commit; an empty Continue round stays uncommitted.
+  const id = await emptyRound(CONTINUE);
+  await readyEmpty(id);
+  await deliver(id, CONTINUE);
+  w.wt.git('commit', '-q', '-m', 'All of it');
+  const sha = w.wt.git('rev-parse', 'HEAD');
+  await ok('mark_committed', { session: id, sha }, worker());
+  assert.deepEqual(store.read(id).rounds.slice(0, 2).map((r) => [r.n, r.commit?.sha ?? null]), [[1, sha], [2, null]]);
+});
