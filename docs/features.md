@@ -131,7 +131,7 @@ The manifest (`conductor.plugin.json`) owns each tool's input and output schema;
 | `ready_round` | the session's worker | Ends the worker's turn: the round goes to review and each proposal's regions are recorded; with nothing proposed and nothing live in Round it readies an empty round. Refuses while a live hunk is unproposed or a proposed one is gone. Answers the session link. |
 | `get_round` | any | A round (default: the last submitted one while the worker drafts the next, else the current one): each proposal's state and flags (`edited`, `lost`, `entangledWith`, `commented`), its threads' ids, where its regions are with proposed → yours rows (a submitted round's as its record froze them), its `patch` (below), the user's changes outside them, (drafting) the unproposed hunks, and the round's threads (each one still open or written in that round) with their messages. |
 | `reply` | the session's worker, or the conductor | Adds a message to a thread. Agents never open, resolve or reopen threads. |
-| `mark_staged` | the session's worker | Reports approved proposals of the last submitted round staged; each must have nothing left in the Round view. |
+| `mark_staged` | the session's worker | Reports approved proposals of the last submitted round staged; each must read in the working tree as you approved it, your edits included, with nothing of it left in the Round view. |
 | `mark_committed` | the session's worker | Reports the commit holding the staged set: every staged proposal becomes committed in it, and each submitted round owning one of them, or the last submitted round when it chose Commit, records the commit. |
 | `close_session` | conductor | Closes the session with `outcome` `landed` or `abandoned`. |
 
