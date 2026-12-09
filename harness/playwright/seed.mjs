@@ -9,7 +9,7 @@
 // fifth, on worktree `tangle`, is in review with two proposals the user's edit joined into one change. A sixth, on
 // worktree `empty`, has round 1's one proposal approved, submitted with Continue and staged by its worker, and round 2
 // readied empty. A seventh, on worktree `landed`, is `empty`'s world with round 2 then submitted with Commit and committed by its worker.
-// readied empty. An eighth, on worktree `held`, is in review with a comment on the spec, submitted: its notice reached
+// An eighth, on worktree `held`, is in review with a comment on the spec, submitted: its notice reached
 // the conductor, so the round is held for it. (`hist` was held too, by its note; the conductor released it.)
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
 // user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
