@@ -54,6 +54,8 @@ test('normal mode: the recap, Commit with a message, a note, and the round sent 
   await user.click(await button('Submit round'));
   const dlg = await dialog();
   expect(within(dlg).getByRole('heading', { name: 'Submit round 1' })).toBeTruthy();
+  // Focus is on the dialog itself, not a field (a focused textarea opens a phone's keyboard over the recap).
+  await waitFor(() => expect(document.activeElement).toBe(dlg));
   expect((await recapReady()).textContent).toBe(
     '2 approved (1 with your edit) · 1 rejected · 1 without a verdict · 2 of your changes outside proposals3 threads with new comments · spec changed v1 → v2');
   expect(within(dlg).getByRole('radio', { name: 'Continue — keep it staged' }).getAttribute('aria-checked')).toBe('true');

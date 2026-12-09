@@ -80,8 +80,10 @@ export function SubmitDialog({ sub, sessionId, round, finish, version, onClose }
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl [&>*]:min-w-0">
-        <DialogHeader>
+      {/* Focus lands on the dialog, not its first field: a focused textarea would open a phone's keyboard over the recap. */}
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl [&>*]:min-w-0" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}>
+        {/* Clear of the close button in the corner. */}
+        <DialogHeader className="pr-6">
           <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription>{finish ? 'The worker finishes this round, then the conductor lands the worktree.' : 'The conductor relays this round to the worker.'}</DialogDescription>
         </DialogHeader>
