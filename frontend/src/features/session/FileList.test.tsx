@@ -9,11 +9,14 @@ import { FileList } from './FileList';
 const entry = (p: string, over: Partial<FileEntry> = {}): FileEntry => ({ path: p, oldPath: null, status: 'modified', binary: false, tooLarge: false, additions: 2, deletions: 1, hunkIds: [], sig: p, ...over });
 const FILES = [entry('z.md', { status: 'added', additions: 4, deletions: 0 }), entry('src/a.js'), entry('src/lib/x.js', { status: 'deleted', additions: 0, deletions: 7 }), entry('test/t.js')];
 
-/** FileList as the session page holds it: collapse in state, the selected file from the route. */
-function Page({ files = FILES, initial = new Set<string>() }: { files?: FileEntry[]; initial?: ReadonlySet<string> }) {
+/**
+ * FileList as the session page holds it: collapse in state; the selected file is the route's, else a default (the wide
+ * screen's tree-first file); only the route's file reveals.
+ */
+function Page({ files = FILES, initial = new Set<string>(), fallback }: { files?: FileEntry[]; initial?: ReadonlySet<string>; fallback?: string }) {
   const route = useRoute();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(initial);
-  return <FileList files={files} selected={route.file} label="Whole worktree files" collapsed={collapsed} onCollapsedChange={setCollapsed} />;
+  return <FileList files={files} selected={route.file ?? fallback} reveal={route.file} label="Whole worktree files" collapsed={collapsed} onCollapsedChange={setCollapsed} />;
 }
 const tree = () => screen.getByRole('tree', { name: 'Whole worktree files' });
 const item = (name: string | RegExp) => within(tree()).getByRole('treeitem', { name });
@@ -116,4 +119,65 @@ test('names that look like markup render as text', () => {
   expect(tree().querySelector('img, b')).toBeNull();
   expect(tree().textContent).toContain('<img src=x onerror=alert(1)>');
   expect(within(tree()).getByTitle(evil)).toBeTruthy();
+});
+
+test('a selected default the route does not name never opens its folders', () => {
+  // Invariant: the reveal follows the route's file only; a default file (no `file=`) leaves the user's collapse alone.
+  render(<Page initial={new Set(['src'])} fallback="src/a.js" />);
+  expect(item('src').getAttribute('aria-expanded')).toBe('false');
+  expect(within(tree()).queryByRole('treeitem', { name: /a\.js/ })).toBeNull();
+});
+
+test('Space on a file row opens it', async () => {
+  // Invariant: Space acts like Enter and a click on a file: it routes to `file=`.
+  render(<Page />);
+  const user = userEvent.setup();
+  await user.tab();
+  await user.keyboard('{End}');
+  await user.keyboard(' ');
+  expect(parseRoute(location.search)).toEqual({ file: 'z.md' });
+});
+
+test('when the focused row disappears, focus moves to the selected file\'s row, else the first row', async () => {
+  // Invariant: keyboard focus inside the tree never falls to the page when its row leaves the listing.
+  const user = userEvent.setup();
+  history.replaceState(null, '', '?file=test/t.js');
+  const { rerender } = render(<Page />);
+  await user.tab();
+  await user.keyboard('{End}');
+  expect(focused()).toContain('z.md');
+  rerender(<Page files={FILES.filter((f) => f.path !== 'z.md')} />);
+  expect(document.activeElement).toBe(item(/t\.js/));
+  // With no selected file in sight, the first row takes it.
+  rerender(<Page files={FILES.filter((f) => f.path !== 'z.md' && f.path !== 'test/t.js')} />);
+  expect(document.activeElement).toBe(item('src'));
+});
+
+test('a row disappearing while focus is outside the tree leaves focus where it is', async () => {
+  // Invariant: the tree takes focus back only from itself, never from the rest of the page.
+  const user = userEvent.setup();
+  const { rerender } = render(<><Page /><button type="button">outside</button></>);
+  await user.tab();
+  await user.keyboard('{End}');
+  await user.tab();
+  const outside = screen.getByRole('button', { name: 'outside' });
+  expect(document.activeElement).toBe(outside);
+  rerender(<><Page files={FILES.filter((f) => f.path !== 'z.md')} /><button type="button">outside</button></>);
+  expect(document.activeElement).toBe(outside);
+  // A click away onto nothing focusable, then the row going: focus stays off the tree.
+  await user.click(item(/t\.js/));
+  await act(async () => { (document.activeElement as HTMLElement).blur(); });
+  rerender(<><Page files={FILES.filter((f) => f.path !== 'z.md' && f.path !== 'test/t.js')} /><button type="button">outside</button></>);
+  expect(within(tree()).queryAllByRole('treeitem').includes(document.activeElement as HTMLElement)).toBe(false);
+});
+
+test('bidi control characters in a name show as visible codes; the tooltip keeps the raw path', () => {
+  // Invariant: a displayed name cannot be reordered by bidi controls into a different-looking name.
+  const spoof = 'evil\u2066/\u202Egnp.js';
+  render(<Page files={[entry(spoof)]} />);
+  const file = item(/gnp\.js/);
+  expect(file.textContent).toContain('⟨U+202E⟩gnp.js');
+  expect(item(/evil/).textContent).toBe('evil⟨U+2066⟩');
+  expect(tree().textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
+  expect(within(file).getByTitle(spoof)).toBeTruthy();
 });

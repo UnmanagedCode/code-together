@@ -68,7 +68,7 @@ export function ViewPane({ detail, view, route, collapsed, onCollapsedChange }: 
       {commits && commits.length > 0 && <CommitList commits={commits} selected={commit} />}
       {commit && commitFiles.error ? <ErrorState error={commitFiles.error} onRetry={() => commitFiles.reload()} />
         : !files ? <Loading label="Loading files" />
-          : files.length ? <FileList files={files} selected={chosen} label={LIST_LABEL[view]} collapsed={collapsed} onCollapsedChange={onCollapsedChange} />
+          : files.length ? <FileList files={files} selected={chosen} reveal={route.file} label={LIST_LABEL[view]} collapsed={collapsed} onCollapsedChange={onCollapsedChange} />
             : <Empty title={commit ? 'This commit changes no files' : EMPTY[view]} />}
     </>
   );

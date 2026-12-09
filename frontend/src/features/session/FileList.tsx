@@ -1,24 +1,29 @@
 import { ChevronRightIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import type { FileEntry } from '@/core/lib/types';
 import { cn } from '@/core/lib/utils';
 import { navigate } from '@/lib/route';
 import { buildTree, folderPrefixes, visibleRows, type Row } from './fileTree';
 
 const LETTER: Record<FileEntry['status'], string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
+/** Indent steps stop here, so a deep tree (compaction merges only fileless folders) keeps room for its names in the pane. */
+const INDENT_CAP = 8;
+// Bidi embedding, override and isolate controls: in a label they could make one name read as another.
+const BIDI = /[\u202A-\u202E\u2066-\u2069]/g;
+const showBidi = (s: string) => s.replace(BIDI, (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase()}⟩`);
 
-/** Truncates from the left, so a long path or compacted chain keeps its end in sight. */
+/** Truncates from the left, so a long path or compacted chain keeps its end in sight; bidi controls show as codes (the tooltip keeps the raw path). */
 function Name({ text, title }: { text: string; title: string }) {
-  return <span className="min-w-0 flex-1 truncate font-mono text-xs" dir="rtl" title={title}><bdi dir="ltr">{text}</bdi></span>;
+  return <span className="min-w-0 flex-1 truncate font-mono text-xs" dir="rtl" title={title}><bdi dir="ltr">{showBidi(text)}</bdi></span>;
 }
 
 /**
  * A view's files as a collapsible folder tree (the WAI-ARIA tree pattern, one roving tab stop); choosing a file opens it
- * (`file` in the route). The collapsed folders are the caller's, so they outlive this list; a change of `selected` opens
- * the folders above it.
+ * (`file` in the route). The collapsed folders are the caller's, so they outlive this list. `selected` is the highlighted
+ * file; `reveal` (the route's file, so a jump or a link) opens the folders above it when it changes or on mount.
  */
-export function FileList({ files, selected, label, collapsed, onCollapsedChange }: {
-  files: FileEntry[]; selected: string | undefined; label: string;
+export function FileList({ files, selected, reveal, label, collapsed, onCollapsedChange }: {
+  files: FileEntry[]; selected: string | undefined; reveal: string | undefined; label: string;
   collapsed: ReadonlySet<string>; onCollapsedChange: (next: ReadonlySet<string>) => void;
 }) {
   const tree = useMemo(() => buildTree(files), [files]);
@@ -26,20 +31,38 @@ export function FileList({ files, selected, label, collapsed, onCollapsedChange 
   // The row holding the tab stop, by key so it survives a refresh; paths are untrusted, so rows are found by ref, never by selector.
   const [active, setActive] = useState<string | null>(null);
   const els = useRef(new Map<string, HTMLElement>());
+  const treeEl = useRef<HTMLDivElement>(null);
+  // Whether keyboard focus is in the tree: a focused row that unmounts takes focus to the page without a usable blur.
+  const focusIn = useRef(false);
 
-  // Reveal on a change of file (and on mount): a jump or a link lands on a visible row, and the user may collapse it again.
+  // Keyed on the route's file only: a later collapse, a refresh or the default file must not reopen folders.
   useEffect(() => {
-    if (selected === undefined) return;
-    const hidden = folderPrefixes(selected).filter((p) => collapsed.has(p));
+    if (reveal === undefined) return;
+    const hidden = folderPrefixes(reveal).filter((p) => collapsed.has(p));
     if (!hidden.length) return;
     const next = new Set(collapsed);
     hidden.forEach((p) => next.delete(p));
     onCollapsedChange(next);
-  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reveal]);
 
   const has = (key: string | null | undefined) => key != null && rows.some((r) => r.node.key === key);
   const selectedKey = selected === undefined ? undefined : `f:${selected}`;
   const stop = has(active) ? active : has(selectedKey) ? selectedKey : rows[0]?.node.key;
+
+  // The focused row left (the listing dropped it, or it was hidden): focus goes to the tab stop's fallback, not the page.
+  useLayoutEffect(() => {
+    if (!focusIn.current) return;
+    const at = document.activeElement;
+    if (at && at !== document.body) { if (!treeEl.current?.contains(at)) focusIn.current = false; return; }
+    if (stop) els.current.get(stop)?.focus();
+  }, [rows]);
+  const onTreeBlur = (e: FocusEvent) => {
+    const to = e.relatedTarget as Node | null;
+    if (to) { focusIn.current = !!treeEl.current?.contains(to); return; }
+    // Focus went nowhere: a click away if the row is still here, else the row unmounting (the layout effect handles that).
+    const from = e.target;
+    queueMicrotask(() => { if (from.isConnected) focusIn.current = false; });
+  };
 
   const focus = (row: Row | undefined) => {
     if (!row) return;
@@ -78,7 +101,7 @@ export function FileList({ files, selected, label, collapsed, onCollapsedChange 
   };
 
   return (
-    <div role="tree" aria-label={label} className="flex flex-col py-1">
+    <div ref={treeEl} role="tree" aria-label={label} className="flex flex-col py-1" onFocus={() => { focusIn.current = true; }} onBlur={onTreeBlur}>
       {rows.map((row, i) => {
         const { node } = row;
         const isSelected = node.kind === 'file' && node.path === selected;
@@ -88,7 +111,7 @@ export function FileList({ files, selected, label, collapsed, onCollapsedChange 
             aria-expanded={row.expanded} aria-selected={isSelected || undefined} tabIndex={node.key === stop ? 0 : -1}
             ref={(el) => { if (el) els.current.set(node.key, el); else els.current.delete(node.key); }}
             onClick={() => { setActive(node.key); act(row); }} onFocus={() => setActive(node.key)} onKeyDown={(e) => onKeyDown(e, i)}
-            style={{ paddingLeft: `${0.75 * row.level}rem` }}
+            style={{ paddingLeft: `${0.75 * Math.min(row.level, INDENT_CAP)}rem` }}
             className={cn('flex w-full cursor-pointer items-center gap-2 py-1 pr-3 text-left text-sm select-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none', isSelected && 'bg-accent')}
           >
             {node.kind === 'dir' ? (

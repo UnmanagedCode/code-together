@@ -570,18 +570,21 @@ try {
       const m = await page.evaluate(layout);
       check('session', m);
       if (height < 480 && m.scrollable <= 0) errors.push(`layout session ${size}: a short viewport must scroll the page to reach the views`);
-      // The file tree: every row (the compacted deep folder chain included) truncates inside its list pane and the viewport.
-      const ft = await page.evaluate(() => {
+      // The file tree: every row (the compacted deep folder chain and the uncompactable deep tree included) truncates inside
+      // its list pane and the viewport, and the deepest file row keeps a visible name.
+      const ft = await page.evaluate((depth) => {
         const tree = document.querySelector('[role="tree"]');
         if (!tree) return { missing: true };
         const pane = tree.parentElement;
         const right = Math.min(document.documentElement.clientWidth, pane.getBoundingClientRect().right);
+        const deepest = tree.querySelector(`[role="treeitem"][aria-level="${depth + 1}"]`);
         return {
           paneScrolls: pane.scrollWidth - pane.clientWidth,
           rowsPastEdge: [...tree.querySelectorAll('[role="treeitem"]')].filter((el) => el.getBoundingClientRect().right > right + 0.5).map((el) => el.textContent),
+          deepestName: deepest ? deepest.querySelector('span[dir="rtl"]').getBoundingClientRect().width : null,
         };
-      });
-      if (ft.missing || ft.paneScrolls > 0 || ft.rowsPastEdge.length) errors.push(`layout file tree ${size}: ${JSON.stringify(ft)}`);
+      }, LONG.treeDepth);
+      if (ft.missing || ft.paneScrolls !== 0 || ft.rowsPastEdge.length || !(ft.deepestName > 0)) errors.push(`layout file tree ${size}: ${JSON.stringify(ft)}`);
       await page.screenshot({ path: path.join(outDir, `long-session-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       // The Round tab: a card with a max-length title, an unbroken why and a deep path stays inside the page.
       await page.goto(q({ session: world.long.id }));

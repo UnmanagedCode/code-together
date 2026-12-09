@@ -77,3 +77,13 @@ test('folderPrefixes names every folder above a path, so it covers every compact
   folderPrefixes('a/b/c/d.js').forEach((p) => collapsed.delete(p));
   expect(visibleRows(tree, collapsed).map((r) => r.node.key)).toContain('f:a/b/c/d.js');
 });
+
+test('an empty listing is an empty tree; a single file is one root row', () => {
+  // Invariant: the edges of the listing build without folders or rows that are not there.
+  expect(buildTree([])).toEqual([]);
+  expect(visibleRows([], new Set())).toEqual([]);
+  const one = buildTree(files('only.js'));
+  expect(visibleRows(one, new Set()).map((r) => [r.node.key, r.level, r.setSize, r.posInSet, r.parentKey])).toEqual([['f:only.js', 1, 1, 1, null]]);
+  const nested = buildTree(files('a/b/c.js'));
+  expect(visibleRows(nested, new Set()).map((r) => [r.node.key, r.node.label, r.level])).toEqual([['d:a/b', 'a/b', 1], ['f:a/b/c.js', 'c.js', 2]]);
+});
