@@ -539,6 +539,16 @@ try {
         buttonsPastEdge: [...document.querySelectorAll('header button')].filter((b) => b.offsetParent && box(b).right > vw + 0.5).map((b) => b.textContent),
       };
     };
+    // A path's base name stays whole: it never starts left of its own box (the directory gives way first).
+    const clippedNames = () => [...document.querySelectorAll('[data-path-base]')].filter((b) => b.offsetParent && b.getBoundingClientRect().left < b.closest('p').getBoundingClientRect().left - 0.5).map((b) => b.textContent);
+    // The pair world's Round tab has the card states (a lost region reads "lines not found") beside each file name.
+    for (const [width, height] of [[360, 740], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(q({ session: id }));
+      await page.getByRole('article', { name: 'Test port 0' }).waitFor();
+      const clipped = await page.evaluate(clippedNames);
+      if (clipped.length) errors.push(`layout pair round ${width}x${height}: file names clipped: ${JSON.stringify(clipped)}`);
+    }
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       const size = `${width}x${height}`;
@@ -589,8 +599,7 @@ try {
       await page.goto(q({ session: world.long.id }));
       await page.getByRole('article').first().waitFor();
       check('round', await page.evaluate(layout));
-      // A path's base name stays whole: it never starts left of its own box (the directory gives way first).
-      const clipped = await page.evaluate(() => [...document.querySelectorAll('[data-path-base]')].filter((b) => b.offsetParent && b.getBoundingClientRect().left < b.closest('p').getBoundingClientRect().left - 0.5).map((b) => b.textContent));
+      const clipped = await page.evaluate(clippedNames);
       if (clipped.length) errors.push(`layout round ${size}: file names clipped: ${JSON.stringify(clipped)}`);
       await page.screenshot({ path: path.join(outDir, `long-round-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       // The reject confirm fits the viewport whole (no clipped or scrolled-away control, focus on a visible one), and
