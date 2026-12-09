@@ -1,4 +1,5 @@
-import { Fragment, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useMemo, type CSSProperties } from 'react';
+import { FilePath } from '@/core/diff/FileDiff';
 import { HunkHeader } from '@/core/diff/HunkHeader';
 import { InlineRow } from '@/core/diff/InlineRow';
 import { useTokenizer } from '@/core/diff/useTokenizer';
@@ -11,6 +12,7 @@ import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
 import { cn } from '@/core/lib/utils';
 import type { DiffRow, FileHunk, Thread } from '@/lib/types';
 import { useLineThreads } from '@/features/threads/LineThreads';
+import { HunkLink, type Editor } from './HunkLink';
 
 /** Hunks grouped by file, in the order they come. */
 export function byFile(hunks: FileHunk[]): { file: string; fileStatus: FileHunk['fileStatus']; hunks: FileHunk[] }[] {
@@ -22,23 +24,15 @@ export function byFile(hunks: FileHunk[]): { file: string; fileStatus: FileHunk[
   return out;
 }
 
-/** The first and last new-side lines a text hunk changes (or covers, for a pure deletion), for an Open in editor link. */
-export function changedSpan(h: FileHunk): { line: number; endLine: number } | null {
-  if (h.kind !== 'text') return null;
-  const at = h.lines.filter((l) => l.t === 'add').map((l) => l.new!);
-  if (at.length) return { line: Math.min(...at), endLine: Math.max(...at) };
-  const line = Math.max(1, h.newStart);
-  return { line, endLine: line };
-}
-
 const NO_THREADS: Thread[] = [];
 
 /**
- * One file's hunks without the unchanged lines between them: a proposal's, or the user's own changes. `threads`: the
- * file's line threads, each under its last line when that line shows here (only where the rows are working-tree lines);
- * `commentable`: their working-tree lines can be selected to start one.
+ * One file's hunks without the unchanged lines between them: a proposal's, or the user's own changes, under a label with
+ * the file's path and status. `editor`: the rows are working-tree lines, so each hunk gets an Open link to its lines;
+ * `threads`: the file's line threads, each under its last line when that line shows here (only where the rows are
+ * working-tree lines); `commentable`: their working-tree lines can be selected to start one.
  */
-export function Hunks({ file, hunks, header, threads = NO_THREADS, commentable = false }: { file: string; hunks: FileHunk[]; header?: ReactNode; threads?: Thread[]; commentable?: boolean }) {
+export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable = false }: { file: string; hunks: FileHunk[]; editor?: Editor; threads?: Thread[]; commentable?: boolean }) {
   const tokenize = useTokenizer(true);
   const wrap = !useMediaQuery(WIDE_QUERY);
   const rows = useMemo(() => buildRows({ hunks, expansions: {}, texts: {}, total: null }).filter((r) => r.kind !== 'gap'), [hunks]);
@@ -55,14 +49,24 @@ export function Hunks({ file, hunks, header, threads = NO_THREADS, commentable =
   for (const r of rows) if (r.kind === 'hunk' || !blocks.length) blocks.push([r]); else blocks[blocks.length - 1].push(r);
   return (
     <div className="overflow-hidden rounded-md border">
-      {header}
+      <div data-file-label={file} className="flex min-w-0 items-center gap-2 border-b bg-muted/30 px-3 py-1">
+        <div className="min-w-0 flex-1"><FilePath path={file} className="text-xs" /></div>
+        <span className="shrink-0 text-xs text-muted-foreground">{hunks[0].fileStatus}</span>
+      </div>
       <div ref={lt.grid} role="grid" aria-label={`Changes in ${file}`} aria-multiselectable={enabled || undefined} style={gutterW ? { '--gutter-w': gutterW } as CSSProperties : undefined} className="font-mono text-xs leading-5 pointer-coarse:leading-7">
         {blocks.map((block) => (
           <div key={block[0].key} role="rowgroup" className={cn(!wrap && 'overflow-x-auto')}>
             {block.map((r) => {
               if (r.kind === 'hunk') {
-                return r.hunk.kind === 'text' ? <HunkHeader key={r.key} row={r} />
-                  : <p key={r.key} className="px-3 py-1 font-sans text-muted-foreground">{(r.hunk as FileHunk).fileStatus} file · no lines to show (binary, too large, or a mode or name change)</p>;
+                const h = r.hunk as FileHunk;
+                const link = editor && <HunkLink editor={editor} file={file} status={h.fileStatus} hunk={h} />;
+                return h.kind === 'text' ? <HunkHeader key={r.key} row={r} extra={link} />
+                  : (
+                    <div key={r.key} className="flex items-center gap-2 px-3 py-1 font-sans text-muted-foreground">
+                      <p className="min-w-0 flex-1">{h.fileStatus} file · no lines to show (binary, too large, or a mode or name change)</p>
+                      {link}
+                    </div>
+                  );
               }
               if (r.kind !== 'line') return null;
               return (

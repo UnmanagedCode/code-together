@@ -164,11 +164,10 @@ async function reviewRound(w, mcp, id) {
     session: id,
     proposals: [
       { title: 'Say which ports are valid', why: 'A bare `invalid port` leaves the user guessing; the message now names the **range**.', hunks: h('src/port.js'), spec: 'Scope: one-line message' },
-      { title: 'Exit 2 on a bad port', why: '`parsePort` throws; `main` turns that into exit code 2 and the message, as the spec asks.', hunks: h('src/main.js'), spec: 'Scope: exits with code 2' },
+      { title: 'Exit 2 on a bad port', why: '`parsePort` throws; `main` turns that into exit code 2 and the message, as the spec asks.', hunks: [...h('src/main.js'), ...h('test/main.test.js')], spec: 'Scope: exits with code 2' },
       { title: 'Listen on loopback only', why: 'Binding every interface was never intended; the spec now says so.', hunks: [h('src/serve.js')[0]], spec: 'Scope: 127.0.0.1 only' },
       { title: 'Name the unknown route', why: 'A 404 that names the route is easier to debug.', hunks: [h('src/serve.js')[1]] },
       { title: 'Test port 0', why: 'Port 0 is the lower edge the spec lists.', hunks: h('test/port.test.js'), spec: 'Done when: unit tests for the edges' },
-      { title: 'Test the exit code', why: 'A placeholder until `main` can be run in-process.', hunks: h('test/main.test.js') },
     ],
   }, worker());
   await mcp('ready_round', { session: id }, worker());

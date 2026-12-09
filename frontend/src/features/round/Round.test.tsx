@@ -114,15 +114,58 @@ test('a lost proposal says so and cannot be approved; entangled ones name each o
   expect((await card('p4')).textContent).toContain('Your edit joined this with p3');
 });
 
-test('in review the user\'s changes outside any proposal get their own section, with Open in editor inside cc', async () => {
+test('in review the user\'s changes outside any proposal get their own section, with an Open link per hunk inside cc', async () => {
+  // Invariant: the user's changes are labelled by file and each hunk opens its own file at its own lines; the card's Where row keeps its region link.
   installBridge();
   backend(() => detail('review', { proposals: [proposal('p1')], userChanges: [hunk('c.js', 'u1', 'mine', 20)] }));
   open();
   const section = await screen.findByRole('region', { name: 'Your changes outside any proposal' });
   expect(section.textContent).toContain('The worker keeps these and proposes them next round.');
-  expect(within(section).getByRole('link', { name: 'Open in editor' }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=c.js&line=20');
+  expect(within(section).getByRole('link', { name: /^Open L20 / }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=c.js&line=20');
   expect(within(await card('p1')).getByRole('link', { name: 'Open in editor' }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js&line=7&endLine=13');
   expect(screen.getByText('Edit the files in your own editor; changes show here within seconds.')).toBeTruthy();
+});
+
+const multi = () => proposal('m1', {
+  hunks: [hunk('a.js', 'm-a1', 'one', 4), hunk('a.js', 'm-a2', 'two', 30), hunk('b.js', 'm-b1', 'three', 8)],
+  attribution: { live: 'unchanged', regions: [], liveHunks: [hunk('a.js', 'm-a1', 'one', 4), hunk('a.js', 'm-a2', 'two', 30), hunk('b.js', 'm-b1', 'three', 8), hunk('gone.js', 'm-g1', 'bye', 2)], entangledWith: [] },
+});
+
+test('a card with hunks in several files labels each file once, before its hunks', async () => {
+  // Invariant: every hunk grid follows its own file's label, and consecutive hunks of one file share a single label.
+  backend(() => detail('review', { proposals: [multi()] }));
+  open();
+  const c = await card('m1');
+  const order = [...c.querySelectorAll('[data-file-label],[role="grid"]')].map((el) => (el.hasAttribute('data-file-label') ? `label:${el.getAttribute('data-file-label')}` : `grid:${el.getAttribute('aria-label')}`));
+  expect(order).toEqual(['label:a.js', 'grid:Changes in a.js', 'label:b.js', 'grid:Changes in b.js', 'label:gone.js', 'grid:Changes in gone.js']);
+});
+
+test('in review inside cc each hunk opens its own file at its own lines; a deleted file has no link', async () => {
+  // Invariant: the href names the hunk's own file and its new-side span; a file the working tree no longer has offers none.
+  installBridge();
+  const m = multi();
+  const gone = { ...m.attribution!.liveHunks[3], fileStatus: 'deleted' as const };
+  m.attribution!.liveHunks[3] = gone;
+  backend(() => detail('review', { proposals: [m] }));
+  open();
+  const c = await card('m1');
+  const links = within(c).getAllByRole('link', { name: /^Open L/ });
+  expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Open L4', 'http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js&line=4'],
+    ['Open L30', 'http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js&line=30'],
+    ['Open L8', 'http://cc.internal/#open/file/?project=app&worktree=pair&path=b.js&line=8'],
+  ]);
+  expect(links.map((a) => a.getAttribute('aria-label'))).toEqual(['Open L4 of a.js in editor', 'Open L30 of a.js in editor', 'Open L8 of b.js in editor']);
+});
+
+test('a hunk with no lines to show offers the file itself', async () => {
+  // Invariant: a non-text hunk has no span, so its row links the file with no line.
+  installBridge();
+  const bin: FileHunk = { id: 'bin', kind: 'file', lines: [], file: 'img.png', fileStatus: 'modified' };
+  backend(() => detail('review', { userChanges: [bin] }));
+  open();
+  const section = await screen.findByRole('region', { name: 'Your changes outside any proposal' });
+  expect(within(section).getByRole('link', { name: 'Open img.png in editor' }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=img.png');
 });
 
 const STAGED_FILE: FileEntry = { path: 'a.js', oldPath: null, status: 'modified', additions: 1, deletions: 1, binary: false, tooLarge: false, sig: 'x', hunkIds: ['s1'] };
@@ -158,6 +201,9 @@ test('while the worker drafts: the banner, read-only cards, and what is not prop
   const loose = screen.getByRole('region', { name: 'Not proposed' });
   expect(within(loose).getByRole('grid', { name: 'Changes in b.js' }).textContent).toContain('wip');
   expect(within(loose).queryByRole('link')).toBeNull();
+  // The worker owns the files meanwhile: no hunk link on a card either.
+  expect(within(c).queryByRole('link', { name: /^Open L/ })).toBeNull();
+  expect(within(loose).getByText('b.js')).toBeTruthy();
 });
 
 test('the session detail is polled every REVIEW_POLL_MS while the round is in review, every IDLE_POLL_MS otherwise', async () => {

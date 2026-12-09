@@ -4,6 +4,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FilePath } from '@/core/diff/FileDiff';
 import { Composer } from '@/core/threads/Composer';
 import { Markdown } from '@/core/threads/Markdown';
 import { ThreadCard } from '@/core/threads/ThreadCard';
@@ -93,8 +94,8 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
         <dt className="text-muted-foreground">Where</dt>
         <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
           {places(p, session, !!past).map((pl) => (
-            <span key={pl.key} className="flex min-w-0 items-center gap-1">
-              <span className="min-w-0 truncate font-mono text-xs" title={pl.file}>{pl.file}</span>
+            <span key={pl.key} className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1">
+              <FilePath path={pl.file} className="text-xs" />
               <span className="shrink-0 text-xs text-muted-foreground">{pl.text}</span>
               {pl.link && <a href={pl.link} className="shrink-0 text-xs text-primary underline-offset-2 hover:underline">Open in editor</a>}
             </span>
@@ -111,7 +112,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
       {p.entangled && p.attribution && (
         <Alert><AlertDescription>Your edit joined this with {p.attribution.entangledWith.join(', ')}{past ? '.' : ': give them the same verdict.'}</AlertDescription></Alert>
       )}
-      {shown.length ? byFile(shown).map((g) => <Hunks key={g.file} file={g.file} hunks={g.hunks} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />)
+      {shown.length ? byFile(shown).map((g) => <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={review ? { project: session.project, worktree: session.worktree } : undefined} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />)
         : <p className="text-sm text-muted-foreground">{past ? 'No changes were left here when the round was submitted.' : 'No changes left here in the working tree.'}</p>}
       {edits.map((r) => (
         <section key={r.hunkId} aria-label={`Your edit in ${r.file}`} className="flex flex-col gap-1">
