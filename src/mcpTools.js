@@ -48,7 +48,7 @@ const views = {
   get_round: { json: ({ ok, ...rest }) => rest, text: renderRound },
   reply: { json: (res) => ({ thread: res.thread }), text: renderReply },
   mark_staged: { json: ({ ok, ...rest }) => rest, text: renderStaged },
-  mark_committed: { json: ({ ok, ...rest }) => rest, text: renderCommitted, renderRelease },
+  mark_committed: { json: ({ ok, ...rest }) => rest, text: renderCommitted },
   release_round: { json: ({ round, worker, prompt }) => ({ round, worker, prompt }), text: renderRelease },
   close_session: { json: (res) => ({ session: res.session }), text: (res) => renderSessionAck('closed', res.session) },
 };

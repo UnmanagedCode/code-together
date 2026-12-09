@@ -351,3 +351,12 @@ test('Re-send of a finish the round has moved under reopens the recap in finish 
   expect(parseRoute(location.search).finish).toBe('1');
   expect(bridge.sendPrompt).not.toHaveBeenCalled();
 });
+
+test('a closed session shows no held banner: nothing is left to submit again', async () => {
+  installBridge();
+  const held = { ...HELD, status: 'held' as const, gate: { spec: null, note: { id: 't1', body: 'x' }, threads: [] } };
+  net({}, () => detail({ submissions: [held] }, { status: 'closed', outcome: 'abandoned', turn: 'done', lastSubmission: { id: 's1', round: 1, status: 'held', code: null } }));
+  openSession();
+  await screen.findByRole('heading', { name: 'Validate the port' });
+  expect(screen.queryByLabelText('Held for the conductor')).toBeNull();
+});

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { world, conductor, worker } from './_world.js';
 import { ok, mcp, openPair, reviewRound, world40 } from './_pair.js';
 import * as store from '../src/core/store.js';
+import { setVerdict } from '../src/proposals.js';
 import { startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
 import { composeSubmission, recordResult } from '../src/submit.js';
@@ -136,4 +137,27 @@ test('re-composing while a round is held supersedes it; release then acts on the
   await ok('release_round', { session: id }, conductor());
   assert.deepEqual(store.read(id).submissions.map((s) => s.status), ['superseded', 'delivered']);
   assert.match(w.cc.state.sends[0].text, /^Note from the user .*: again$/m);
+});
+
+test('a verdict changed while the round is held refuses ROUND_MOVED, keeping the new verdict; an unchanged verdict set releases', async () => {
+  // Invariant: the worker is never told a verdict the user has since changed, and the change is never overwritten at release.
+  const id = await inReview();
+  await setVerdict(id, 'p2', 'rejected');
+  await held(id);
+  await setVerdict(id, 'p1', 'approved');
+  const out = await release(id);
+  assert.equal(out.code, 'ROUND_MOVED');
+  assert.deepEqual(w.cc.state.sends, []);
+  const s = store.read(id);
+  assert.deepEqual([s.submissions[0].status, s.proposals.find((p) => p.id === 'p1').verdict?.value], ['held', 'approved']);
+  await setVerdict(id, 'p1', null);
+  const done = await ok('release_round', { session: id }, conductor());
+  assert.match(done.prompt, /^- Revert \(rejected.*p2/m);
+  assert.deepEqual(store.read(id).proposals.map((p) => p.verdict?.value ?? null), [null, 'rejected', null, null]);
+});
+
+test('the role check comes first: a worker on an unknown session is NOT_CONDUCTOR', async () => {
+  w = await world();
+  assert.equal((await release('s-0000000000', worker())).code, 'NOT_CONDUCTOR');
+  assert.equal((await release('s-0000000000', conductor())).code, 'SESSION_UNKNOWN');
 });
