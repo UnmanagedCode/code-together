@@ -28,7 +28,7 @@
 - **Files (Staged, Whole worktree):** a list (status letter, path, +/−) beside the open file's diff; on a phone, the list, then the file with a back button. Wide screens open the first file when none is chosen.
 - **Diff:** the core diff renderer, read-only: syntax highlighting, word emphasis, Inline / Split (Split when the pane is wide enough), Diff options (Ignore whitespace, Context lines), and expandable unchanged context.
 - **Commits (Whole worktree):** "All changes · base → working tree", then each commit of merge-base..HEAD, newest first. Choosing a commit lists that commit's files; its diffs carry the badge "commit <short> · read-only".
-- **Open in editor:** only inside cc; it opens the file in the user's editor plugin through cc. On Whole worktree file headers (not in a commit, not for a deleted file), on each proposal region in review (at its lines), and on each file of "Your changes outside any proposal" (at the changed lines).
+- **Open in editor:** only inside cc; it opens the file in the user's editor plugin through cc. On Whole worktree file headers (not in a commit, not for a deleted file), on each proposal region in review (at its lines), and per hunk as **Open L6–16** (at the right of its `@@` line) on a proposal card's changes and on "Your changes outside any proposal" in review, and on each hunk of a Whole worktree file (not in a commit, not for a deleted file). A hunk's lines are always working-tree (new-side) lines: its added lines, or for a hunk that only deletes the unchanged lines either side of the removal; a hunk with no lines to show offers the file itself. No hunk links while the worker drafts, in History, in Staged or in a commit.
 - **Unreadable worktree:** when the checkout cannot be read (removed, base branch unknown, system unreachable, diff too large), the views give way to "Can’t read the worktree" and the reason; the spec stays.
 - **Freshness:** a session event (any write to the session) refetches it at once. An open session is also refetched while the page is visible: every `REVIEW_POLL_MS` while its round is in review (edits in your own editor emit no event), every `IDLE_POLL_MS` otherwise (both `frontend/src/state/session.ts`), and on focus or when the page shows again. An open file refetches when its `sig` in the view's listing moves.
 
@@ -48,7 +48,7 @@ Proposals are in file → line order of their first hunk.
 - **Header:** id (`p<n>`), title, and the state chip: **No verdict**, **Approved**, **Rejected**, then **Staged** once the worker reports it staged (`mark_staged`) and **Committed `<short sha>`** once it reports the commit (`mark_committed`), with "· your edit" when you edited it; **commented** while a thread on the proposal is open.
 - **Where:** each hunk's region (its new-side lines, context included): in review where it is now (`L40–48`, "emptied", or "lines not found"), with **Open in editor**; while drafting the proposed lines.
 - **Spec:** the spec item the worker tied it to, if any. **Why:** markdown.
-- **Changes:** while drafting the proposed hunks; in review the live hunks attributed to it, so your edits inside it show here. In review they show their line threads under the threads' last lines and take new ones; while drafting they take none.
+- **Changes:** each file's hunks under a label with its path (cut from the left, so the file name stays) and status, one label for consecutive hunks of a file; while drafting the proposed hunks; in review the live hunks attributed to it, so your edits inside it show here. In review they show their line threads under the threads' last lines and take new ones; while drafting they take none.
 - **Your edit in `<file>` (proposed → yours):** for each region you edited, the line diff from the worker's lines (as readied) to yours (as now), numbered as file lines.
 - **Lost:** "Can’t find this proposal’s lines after your edits…": neither the region nor its surrounding lines can be found. **Approve** is disabled; reject it, or leave it without a verdict for the worker to look again. Its hunks show under your changes.
 - **Entangled:** "Your edit joined this with p4: give them the same verdict." One of your edits changed lines in both proposals' regions, so one live hunk belongs to both.
@@ -60,7 +60,7 @@ Proposals are in file → line order of their first hunk.
 
 ### Your changes outside any proposal
 
-Live Round hunks in no proposal's region while the round is in review (new untracked files included), grouped by file, each file with **Open in editor**, and the note "The worker keeps these and proposes them next round." Like a card's changes, they show and take line threads.
+Live Round hunks in no proposal's region while the round is in review (new untracked files included), grouped by file under a label with its path and status, each hunk with its **Open L…** link, and the note "The worker keeps these and proposes them next round." Like a card's changes, they show and take line threads.
 
 ### How your edits are attributed
 
@@ -95,7 +95,7 @@ The exact rules and their limits are in [architecture.md](architecture.md#attrib
 
 Every round, newest first: its number, state, choice ("Continue", "Commit: “message”", "Finish · Commit"), commit (short sha and subject, once the worker reports it; a round that didn't choose Commit, whose staged work a later Commit landed, reads "committed in round n · " before it, or "committed later · " when no later Commit round carries that commit), spec version and tally ("No proposals" for an empty round). A submitted round expands (`round` in the route) into what was frozen when it was submitted — nothing is re-read from git:
 
-- its proposal cards with their verdicts, the worker's outcome as the state chip (**Staged**, **Committed `<sha>`**), their changes and "proposed → yours" edit rows as they were, and their threads among the round's; no verdict, comment or Open in editor;
+- its proposal cards with their verdicts, the worker's outcome as the state chip (**Staged**, **Committed `<sha>`**), their changes and "proposed → yours" edit rows as they were, and their threads among the round's; no verdict, comment, Open in editor or Open L… (the lines are frozen);
 - **Your changes outside any proposal** as they were;
 - **Threads**: the round's other threads (its session, line and spec threads, the note included);
 - **When submitted**: HEAD and base, and each view's files and +/− at the time;
