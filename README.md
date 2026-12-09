@@ -42,6 +42,8 @@ npm test             # typecheck + backend tests (node --test) + UI tests (vites
 node harness/playwright/snap.mjs   # screenshots into harness/playwright/out/ (needs CC_PROJECTS_ROOT and a built UI)
 ```
 
+Merging a worktree into the main checkout runs `.code-conductor/post-worktree-merge.sh`, which runs `npm install` there (also builds `frontend/dist`); it does not restart the plugin, so restart it afterwards to go live.
+
 cc starts the backend with `npm start` and sets `CONDUCTOR_PLUGIN_DATA_DIR` and `CONDUCTOR_URL`. Standalone, the backend listens on `127.0.0.1` at `PORT` or `DEFAULT_PORT` (`server.js`); `npm run dev` serves the UI with Vite and proxies `/api` to it.
 
 ## Stack
