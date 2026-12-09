@@ -124,8 +124,8 @@ function draft(session, snap, choice) {
   }
   const threads = roundThreads(session, round.n).filter((t) => t.messages.at(-1).author.kind === 'human')
     .map((t) => ({ id: t.id, place: threadPlace(t.anchor), outdated: !!t.outdated, status: t.status, line: firstLine(t.messages.at(-1).body) }));
-  const mine = session.spec.filter((v) => v.round === round.n && v.by.kind === 'human');
-  const spec = mine.length ? { from: mine[0].v - 1, to: currentSpec(session).v } : null;
+  const changed = session.spec.filter((v) => v.round === round.n && v.v > 1);
+  const spec = changed.length ? { from: changed[0].v - 1, to: currentSpec(session).v } : null;
   const record = {
     proposals: Object.fromEntries(proposals.map((x) => [x.id, {
       verdict: x.verdict, live: x.att.live, edited: x.edited, entangledWith: x.att.entangledWith, regions: x.att.regions, liveHunks: x.att.liveHunks,

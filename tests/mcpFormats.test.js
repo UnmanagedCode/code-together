@@ -70,8 +70,8 @@ test('the round tools\' json replies validate while drafting and in review with 
   world40(w);
   const open = async () => (await typed('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
   const id = await open();
-  await typed('update_spec', { session: id, spec: `${SPEC}more\n`, base: 1, note: 'more' }, worker());
-  assert.equal((await typed('update_spec', { session: id, spec: `${SPEC}more\n`, base: 2 }, worker())).spec.unchanged, true);
+  await typed('update_spec', { session: id, spec: `${SPEC}more\n`, base: 1, note: 'more' }, conductor());
+  assert.equal((await typed('update_spec', { session: id, spec: `${SPEC}more\n`, base: 2 }, conductor())).spec.unchanged, true);
   draft(w.wt);
   const h = await roundHunks(id);
   await typed('propose', { session: id, proposals: [{ title: 'Ten', why: 'w', hunks: [h['a.js'][0]] }] }, worker());
@@ -113,7 +113,7 @@ test('the round tools\' text replies name the proposals, the regions and what is
   assert.match(await text('propose', { session: id, proposals: [{ title: 'Ten', why: 'w', hunks: [h['a.js'][0]] }] }, worker()),
     /^round 1 drafting: 1 proposals\n {2}p1 "Ten" · hunks [0-9a-f]{12}\nunproposed hunks \(propose or revert them before ready_round\): /);
   assert.match(await text('get_round', { session: id }, worker()), /^unproposed hunks: 3$/m);
-  assert.match(await text('update_spec', { session: id, spec: `${SPEC}x\n`, base: 1 }, worker()), /^spec v2 written$/);
+  assert.match(await text('update_spec', { session: id, spec: `${SPEC}x\n`, base: 1 }, conductor()), /^spec v2 written$/);
   w.wt.write('a.js', a40());
   w.wt.write('b.js', 'b1\nb2\nb3\nb4\nb5\nb6\nb7\nb8\nb9\nb10\n');
   w.wt.remove('n.txt');
@@ -139,7 +139,7 @@ test('reply and get_round validate with a thread of every anchor kind, resolved 
   await setThreadStatus(id, tids[3], { status: 'resolved' });
   for (const tid of tids) await typed('reply', { session: id, thread: tid, body: 'ok' }, worker());
   await typed('reply', { session: id, thread: tids[0], body: 'also' }, conductor());
-  await typed('update_spec', { session: id, spec: '# Other\n', base: 1 }, worker()); // the spec thread goes outdated
+  await typed('update_spec', { session: id, spec: '# Other\n', base: 1 }, conductor()); // the spec thread goes outdated
   w.wt.write('a.js', a40({ 7: 'x', 8: 'x', 9: 'x', 10: 'x', 11: 'x', 12: 'x', 13: 'x', 30: 'thirty' })); // so does the lines thread
   const round = await typed('get_round', { session: id }, worker());
   assert.deepEqual(round.threads.map((t) => [t.anchor.kind, t.status, Boolean(t.outdated)]), [['lines', 'open', true], ['spec', 'open', true], ['proposal', 'open', false], ['session', 'resolved', false]]);

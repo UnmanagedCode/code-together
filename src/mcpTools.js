@@ -1,7 +1,7 @@
 import { createHandle } from './core/mcp.js';
 import { openSession, closeSession } from './sessions.js';
 import { getSession, getRound } from './detail.js';
-import { needAgent } from './actors.js';
+import { needAgent, needConductor } from './actors.js';
 import { updateSpec } from './spec.js';
 import { propose } from './proposals.js';
 import { readyRound } from './rounds.js';
@@ -14,7 +14,7 @@ import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderRe
 const handlers = {
   open_session: (a, caller) => openSession(a, caller),
   get_session: (a) => getSession(a.session),
-  update_spec: (a, caller) => updateSpec(a.session, { text: a.spec, base: a.base, note: a.note }, (s) => needAgent(s, caller)),
+  update_spec: (a, caller) => updateSpec(a.session, { text: a.spec, base: a.base, note: a.note }, () => needConductor(caller)),
   propose: (a, caller) => propose(a.session, a.proposals, caller),
   ready_round: (a, caller) => readyRound(a.session, caller),
   get_round: (a) => getRound(a.session, { round: a.round }),

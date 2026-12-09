@@ -178,7 +178,7 @@ test('spec threads follow every new spec version, by the human or an agent, and 
   w.wt.write('b.js', 'x\n');
   const id = await openPair();
   const t = await start(id, { kind: 'spec', version: 1, startLine: 4 }); // "- everything else stays"
-  await ok('update_spec', { session: id, spec: `# Validate the port\n\nWhy: users pass junk.\n\n${SPEC.split('\n').slice(2).join('\n')}`, base: 1 }, worker());
+  await ok('update_spec', { session: id, spec: `# Validate the port\n\nWhy: users pass junk.\n\n${SPEC.split('\n').slice(2).join('\n')}`, base: 1 }, conductor());
   const moved = await threadOf(id, t.id);
   assert.deepEqual([moved.anchor.version, moved.anchor.startLine, moved.quote], [2, 6, ['- everything else stays']]);
   await updateSpec(id, { text: '# Something else entirely\n', base: 2 }, human);

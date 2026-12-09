@@ -63,6 +63,16 @@ test('preview writes nothing and recaps the round: counts, the user\'s changes, 
   assert.deepEqual([s.rev, s.submissions.length, s.threads.length], [rev, 0, 1]);
 });
 
+test('a spec version the conductor writes in the round is its recap\'s spec change and the prompt\'s Spec line; v1 alone is none', async () => {
+  // Invariant: a submission's spec change is every version written in its round after v1, whoever wrote it.
+  const id = await inReview();
+  assert.equal((await previewSubmission(id, { choice: CONTINUE })).recap.spec, null);
+  await ok('update_spec', { session: id, spec: 'spec v2\n', base: 1 }, conductor());
+  const { recap } = await previewSubmission(id, { choice: CONTINUE });
+  assert.deepEqual(recap.spec, { from: 1, to: 2 });
+  assert.match(renderPrompt({ ...recap.prompt, choice: CONTINUE, note: null }), /^Spec: changed v1 → v2 \(agreed with the user\); get_round shows the diff\.$/m);
+});
+
 test('compose freezes the record, stores the submission pending to the conductor, and a note becomes a session thread', async () => {
   // Invariant: what the prompt says (verdicts, attribution, the user's changes, the round's threads, choice, spec
   // version, view listings) is frozen at compose; the round stays in review until the result is recorded.

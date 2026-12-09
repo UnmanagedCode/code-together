@@ -157,7 +157,7 @@ async function longWorld(w, mcp) {
 async function reviewRound(w, mcp, id) {
   const files = (await mcp('get_session', { session: id }, worker())).views.round.files;
   const h = (p) => files.find((f) => f.path === p).hunkIds;
-  await mcp('update_spec', { session: id, spec: SPEC_V2, base: 1, note: 'loopback only' }, worker());
+  await mcp('update_spec', { session: id, spec: SPEC_V2, base: 1, note: 'loopback only' }, conductor());
   await mcp('propose', {
     session: id,
     proposals: [
@@ -198,7 +198,7 @@ async function pairThreads(w, call, mcp, id) {
   w.wt.write('src/serve.js', SERVE(...SERVE_DRAFT, "if (req.url === '/health' || req.url === '/healthz') {").replace('res.statusCode = 404;', 'res.statusCode = 404; // no such route'));
   w.wt.write('README.md', '# app\n\nUsage: `node src/main.js --port <1..65535>`.\n');
   // The worker trims the spec: the line under specOutdated goes, so that thread goes outdated (spec stays on its line, now v3).
-  await mcp('update_spec', { session: id, spec: SPEC_V3, base: 2, note: 'scope trimmed' }, worker());
+  await mcp('update_spec', { session: id, spec: SPEC_V3, base: 2, note: 'scope trimmed' }, conductor());
   return { replied, drifted, outdated, spec, specOutdated, proposal, session };
 }
 

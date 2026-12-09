@@ -243,7 +243,7 @@ async function reviewAll(id) {
     await mcp('get_session', { session: id }, worker(), format);
     await mcp('get_round', { session: id }, worker(), format);
     await mcp('get_round', { session: id, round: 1 }, conductor(), format);
-    await mcp('update_spec', { session: id, spec: `${SPEC}\n${format}\n`, base: (await call('GET', `/sessions/${id}`)).spec.version }, worker(), format);
+    await mcp('update_spec', { session: id, spec: `${SPEC}\n${format}\n`, base: (await call('GET', `/sessions/${id}`)).spec.version }, conductor(), format);
   }
   await call('PUT', `/sessions/${id}/spec`, { text: `${SPEC}\nhuman\n`, base: (await call('GET', `/sessions/${id}`)).spec.version, note: 'mine' });
   await call('GET', `/sessions/${id}/spec/1`);

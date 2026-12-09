@@ -872,7 +872,8 @@
       },
       {
         "name": "update_spec",
-        "description": "The session's worker or the conductor. Writes a new version of the spec when what is being built moves away from it. `base` is the version you edited (get_session `spec.version`): SPEC_CONFLICT (details.version) when it has moved since — re-read it and redo the edit. A text identical to the current version writes nothing (`unchanged`).",
+        "audience": "conductor",
+        "description": "Conductor only. Writes a new version of the spec once the user has agreed the change. `base` is the version you edited (get_session `spec.version`): SPEC_CONFLICT (details.version) when it has moved since — re-read it and redo the edit. A text identical to the current version writes nothing (`unchanged`).",
         "inputSchema": {
           "type": "object",
           "properties": {
