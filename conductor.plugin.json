@@ -18,7 +18,7 @@
     {
       "slug": "pair-in-code-together",
       "name": "Pair in code-together (opt-in)",
-      "description": "Only when the user asks to pair on a small change: shape a spec in chat, start a code-together session in a fresh worktree, relay each submitted round to its worker, and land it when the user finishes.",
+      "description": "Only when the user asks to pair on a small change: shape a spec in chat, start a code-together session in a fresh worktree, settle the rounds the plugin holds for you, and land it when the user finishes.",
       "scope": "conductor",
       "file": "conventions/conductor-together.md"
     }
@@ -149,9 +149,10 @@
                     "worker",
                     "human",
                     "sending",
+                    "conductor",
                     "done"
                   ],
-                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
+                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, the conductor holds a submitted round, or the session is over."
                 },
                 "counts": {
                   "type": "object",
@@ -199,6 +200,7 @@
                           "type": "string",
                           "enum": [
                             "pending",
+                            "held",
                             "delivered",
                             "failed",
                             "superseded"
@@ -364,9 +366,10 @@
                     "worker",
                     "human",
                     "sending",
+                    "conductor",
                     "done"
                   ],
-                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
+                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, the conductor holds a submitted round, or the session is over."
                 },
                 "counts": {
                   "type": "object",
@@ -414,6 +417,7 @@
                           "type": "string",
                           "enum": [
                             "pending",
+                            "held",
                             "delivered",
                             "failed",
                             "superseded"
@@ -931,6 +935,45 @@
             "spec"
           ],
           "additionalProperties": false
+        }
+      },
+      {
+        "name": "release_round",
+        "audience": "conductor",
+        "description": "Conductor only. Sends a round held for you to its worker: the user submitted it with a spec change, a note or new comments on the spec, a proposal or the session, and the plugin held it until you settled those with the user. The worker gets the round with the spec and threads as they are now; the answer quotes what it received. Refuses ROUND_NOT_HELD (no round is held), ROUND_MOVED (the user changed the round since submitting: they submit it again) and DELIVERY_FAILED (details.cause: cc's code; the round stays held, so call again once the worker can take it).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            }
+          },
+          "required": [
+            "session"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "round",
+            "worker",
+            "prompt"
+          ],
+          "properties": {
+            "round": {
+              "type": "integer"
+            },
+            "worker": {
+              "type": "string"
+            },
+            "prompt": {
+              "type": "string",
+              "description": "The text the worker received."
+            }
+          }
         }
       },
       {
@@ -2374,9 +2417,10 @@
                     "worker",
                     "human",
                     "sending",
+                    "conductor",
                     "done"
                   ],
-                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, or the session is over."
+                  "description": "Whose move it is: the worker drafts, the human reviews, a submitted round is on its way, the conductor holds a submitted round, or the session is over."
                 },
                 "counts": {
                   "type": "object",
@@ -2424,6 +2468,7 @@
                           "type": "string",
                           "enum": [
                             "pending",
+                            "held",
                             "delivered",
                             "failed",
                             "superseded"

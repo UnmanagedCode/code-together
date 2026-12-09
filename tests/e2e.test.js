@@ -89,14 +89,23 @@ test('two rounds and a Finish: the user edits in their editor, approves, comment
   await rest('PUT', `/sessions/${id}/proposals/p2/verdict`, { verdict: 'approved' });
   const thread = (await rest('POST', `/sessions/${id}/threads`, { anchor: { kind: 'proposal', proposalId: 'p1' }, body: 'Why ten?' })).thread.id;
 
-  // 4. Submit with Continue; the bridge delivers it.
+  // 4. Submit with Continue: the comment on p1 holds the round for the conductor, who settles it and releases it to the worker.
   const continueChoice = { mode: 'continue', message: null, finish: false };
   const sub = (await rest('POST', `/sessions/${id}/submissions`, { choice: continueChoice })).submission;
-  assert.match(sub.text, /^- Stage \(approved\): p1 "Ten" · a\.js L7-L13; p2 "Five" · b\.js L2-L8 \(with the user's edit\)$/m);
-  assert.match(sub.text, /^- The user's own changes outside every proposal: keep them, never revert them, and propose them next round: a\.js L35$/m);
+  assert.equal(sub.recipient, 'c1');
+  assert.match(sub.text, new RegExp(`^Code Together ${id} · round 1 held for you`));
   assert.match(sub.text, new RegExp(`^- \\[${thread}\\] on p1: Why ten\\?$`, 'm'));
-  assert.match(sub.text, /^Continue: do not commit\.$/m);
+  assert.match(sub.prompt, /^- Stage \(approved\): p1 "Ten" · a\.js L7-L13; p2 "Five" · b\.js L2-L8 \(with the user's edit\)$/m);
+  assert.match(sub.prompt, /^- The user's own changes outside every proposal: keep them, never revert them, and propose them next round: a\.js L35$/m);
+  assert.match(sub.prompt, /^Continue: do not commit\.$/m);
   await rest('POST', `/sessions/${id}/submissions/${sub.id}/result`, { ok: true });
+  assert.equal((await rest('GET', `/sessions/${id}`)).session.turn, 'conductor');
+  assert.equal(w.cc.state.sends.length, 0, 'nothing reaches the worker before the release');
+  await tool('release_round', { session: id }, C);
+  assert.equal(w.cc.state.sends.length, 1);
+  assert.equal(w.cc.state.sends[0].sessionId, 'w1');
+  assert.match(w.cc.state.sends[0].text, /^- Stage \(approved\): p1 "Ten"/m);
+  assert.match(w.cc.state.sends[0].text, new RegExp(`^- \\[${thread}\\] on p1: Why ten\\?$`, 'm'));
   const history1 = await rest('GET', `/sessions/${id}/rounds/1`);
   assert.ok(history1.proposals.find((p) => p.id === 'p2').attribution.regions[0].edit.some((r) => r.kind === 'add' && r.text === 'SIX'));
 
@@ -138,6 +147,7 @@ test('two rounds and a Finish: the user edits in their editor, approves, comment
   const recap = (await rest('POST', `/sessions/${id}/submissions/preview`, { choice: { ...finish, mode: 'continue', message: null } })).recap;
   assert.deepEqual([recap.canCommit, recap.blockers.map((b) => b.code)], [true, ['FINISH_NEEDS_COMMIT']]);
   const last = (await rest('POST', `/sessions/${id}/submissions`, { choice: finish })).submission;
+  assert.equal(last.recipient, 'w1');
   assert.match(last.text, /^Commit: commit the staged set with this message: "Validate the port and log"\. Then mark_committed with the sha\.$/m);
   assert.match(last.text, /\nFinish: draft nothing more\./);
   await rest('POST', `/sessions/${id}/submissions/${last.id}/result`, { ok: true });

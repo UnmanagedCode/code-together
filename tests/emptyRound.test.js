@@ -62,8 +62,8 @@ test('an empty round with staged work commits it: Commit is offered, the prompt 
   assert.deepEqual([recap.canCommit, recap.blockers], [true, []]);
   assert.ok(recap.staged > 0);
   const sub = await deliver(id, COMMIT);
-  assert.doesNotMatch(sub.text, /Stage|mark_staged/);
-  assert.match(sub.text, /^Commit:/m);
+  assert.doesNotMatch(sub.prompt, /Stage|mark_staged/);
+  assert.match(sub.prompt, /^Commit:/m);
   w.wt.git('commit', '-q', '-m', 'All of it');
   const sha = w.wt.git('rev-parse', 'HEAD');
   const done = await ok('mark_committed', { session: id, sha }, worker());
@@ -93,7 +93,7 @@ test('after a Commit round approved in full, the empty round can Finish with not
   const finish = { ...CONTINUE, finish: true };
   assert.equal((await previewSubmission(id, { choice: finish })).recap.canCommit, false);
   const sub = await deliver(id, finish);
-  assert.match(sub.text, /^Finish:/m);
+  assert.match(sub.prompt, /^Finish:/m);
   assert.equal(store.read(id).status, 'finishing');
 });
 
@@ -105,7 +105,7 @@ test('an empty round still attributes the user\'s review-time edits and hands th
   const d = await getSession(id);
   assert.deepEqual(d.userChanges.map((u) => u.file), ['mine.txt']);
   const sub = await deliver(id, CONTINUE);
-  assert.match(sub.text, /user's own changes/);
+  assert.match(sub.prompt, /user's own changes/);
 });
 
 test('a Continue round that owns no committed proposal is never stamped with a commit', async () => {

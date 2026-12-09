@@ -178,3 +178,28 @@ test('the submitted round\'s tools validate: get_round with patches and frozen f
   assert.equal((await typed('get_round', { session: id }, worker())).proposals[0].state, 'committed');
   assert.match((await handle({ tool: 'mark_committed', arguments: { session: id, sha }, caller: worker(), format: 'text' })).body.error, /no proposal is marked staged/);
 });
+
+test('release_round validates in json and its text names the round and the worker and quotes the prompt', async () => {
+  // Invariant: the answer is what tells the conductor what the worker received.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  await reviewRound(w, id);
+  const sub = (await composeSubmission(id, { choice: { mode: 'continue', message: null, finish: false }, note: 'n' })).submission;
+  await recordResult(id, sub.id, { ok: true });
+  const text = (await handle({ tool: 'release_round', arguments: { session: id }, caller: conductor(), format: 'text' })).body.text;
+  assert.match(text, /^round 1 released to worker w1; it received:\n\nCode Together s-\S+ · round 1 submitted/);
+  assert.ok(text.endsWith(w.cc.state.sends[0].text));
+});
+
+test('release_round json validates its outputSchema', async () => {
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  await reviewRound(w, id);
+  const sub = (await composeSubmission(id, { choice: { mode: 'continue', message: null, finish: false }, note: 'n' })).submission;
+  await recordResult(id, sub.id, { ok: true });
+  const out = await typed('release_round', { session: id }, conductor());
+  assert.deepEqual([out.round, out.worker], [1, 'w1']);
+  assert.equal(out.prompt, w.cc.state.sends[0].text);
+});

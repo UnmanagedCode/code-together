@@ -161,7 +161,7 @@ test('the submission routes: preview, compose and the bridge result as the human
   assert.deepEqual(await code('POST', '/submissions', { choice: { mode: 'continue', finish: true } }), [409, 'FINISH_NEEDS_COMMIT']);
   assert.deepEqual(await code('POST', '/submissions', { choice: 'x' }), [400, 'INVALID_ARGUMENT']);
   assert.deepEqual(await code('POST', '/submissions', { choice }, 'text/plain'), [415, 'UNSUPPORTED_MEDIA_TYPE']);
-  const [cs, composed] = await send('POST', '/submissions', { choice, note: 'n' });
+  const [cs, composed] = await send('POST', '/submissions', { choice });
   assert.deepEqual([cs, composed.submission.status], [200, 'pending']);
   const sid = composed.submission.id;
   assert.deepEqual(await code('POST', `/submissions/${sid}/check`, {}), [200, undefined]);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderPrompt } from '../src/prompt.js';
+import { gateOf, renderNotice, renderPrompt } from '../src/prompt.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -24,7 +24,7 @@ function toolNames(text) {
   return { prefixed, bare: [...new Set(bare)] };
 }
 
-for (const [what, text] of [['the conductor convention', () => conventionText], ['the worker skill', () => skillText], ['the round prompt', () => renderPrompt({
+for (const [what, text] of [['the conductor convention', () => conventionText], ['the worker skill', () => skillText], ['the held notice', () => notice()], ['the round prompt', () => renderPrompt({
   session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 1,
   proposals: [{ id: 'p1', title: 't', verdict: 'approved', edited: false, lost: false, regions: [] }],
   userChanges: [], choice: { mode: 'commit', message: null, finish: false }, spec: null,
@@ -64,18 +64,28 @@ test('the convention is a conductor convention whose skill part parses: one mark
   assert.ok(skill.trim().length > 0);
 });
 
-test('a submitted round relays itself: its prompt tells the conductor to send_prompt it unchanged, and the convention\'s skill loads on it', () => {
-  // Invariant: the convention carries no relay instruction of its own, so the prompt's second line must, and the
-  // skill (with its landing steps) must still trigger on a message starting "Code Together s-".
-  const text = renderPrompt({
-    session: { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' }, round: 2, proposals: [], userChanges: [],
+const SESSION = { id: 's-0123456789', project: 'p', worktree: 'w', worker: 'w1' };
+const notice = () => renderNotice({
+  session: SESSION, round: 2, choice: { mode: 'commit', message: null, finish: true },
+  gate: gateOf({ spec: { from: 1, to: 2 }, threads: [{ id: 't1', place: 'on the session', line: 'q' }] }, { id: 't2', body: 'n' }),
+});
+
+test('a submitted round is delivered by the plugin: no line asks anyone to relay it, and the held notice names release_round', () => {
+  // Invariant: the convention carries no relay instruction and the worker prompt asks the worker for none; both
+  // messages open "Code Together s-", so the convention's skill loads on the conductor's notice and on a quote of the prompt.
+  const prompt = renderPrompt({
+    session: SESSION, round: 2, proposals: [], userChanges: [],
     choice: { mode: 'commit', message: null, finish: true }, spec: null, threads: [], note: null,
   });
-  const [first, second] = text.split('\n');
-  assert.match(first, /^Code Together s-0123456789 · round 2 submitted/);
-  assert.equal(second, 'Relay this message unchanged to the worker with send_prompt (sessionId w1).');
+  assert.match(prompt, /^Code Together s-0123456789 · round 2 submitted/);
+  assert.doesNotMatch(prompt, /relay|send_prompt/i);
+  assert.match(notice(), /^Code Together s-0123456789 · round 2 held for you/);
+  assert.match(notice(), /code-together__release_round \{session: "s-0123456789"\}/);
   const marker = conventionText.split('\n').find((l) => l.startsWith('<!-- cc:skill'));
-  assert.ok(marker.includes('"Code Together s-"'), marker);
+  assert.ok(marker.includes('starts or quotes "Code Together s-"'), marker);
+  assert.doesNotMatch(conventionText, /relay/i);
+  assert.equal(conventionText.match(/send_prompt/g).length, 1, 'only the worker\'s round 1 is sent by the conductor');
+  assert.match(conventionText, /release_round/);
 });
 
 test('the convention\'s spawn line carries the playbook and stage; the worker is told only its session, not the spec', () => {

@@ -73,7 +73,7 @@ test('a spec version the conductor writes in the round is its recap\'s spec chan
   assert.match(renderPrompt({ ...recap.prompt, choice: CONTINUE, note: null }), /^Spec: changed v1 → v2 \(agreed with the user\); get_round shows the diff\.$/m);
 });
 
-test('compose freezes the record, stores the submission pending to the conductor, and a note becomes a session thread', async () => {
+test('compose freezes the record, stores the submission pending (held for the conductor: it carries a note and a session thread), and a note becomes a session thread', async () => {
   // Invariant: what the prompt says (verdicts, attribution, the user's changes, the round's threads, choice, spec
   // version, view listings) is frozen at compose; the round stays in review until the result is recorded.
   const id = await inReview();
@@ -85,7 +85,8 @@ test('compose freezes the record, stores the submission pending to the conductor
   const res = await composeSubmission(id, { choice: COMMIT('  Ten and thirty  '), note: 'Ship it' });
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual([res.submission.id, res.submission.round, res.submission.recipient, res.submission.status], ['s1', 1, 'c1', 'pending']);
-  assert.match(res.submission.text, /^Commit: commit the staged set with this message: "Ten and thirty"\. Then mark_committed with the sha\.$/m);
+  assert.match(res.submission.text, /^Code Together s-\S+ · round 1 held for you/);
+  assert.match(res.submission.prompt, /^Commit: commit the staged set with this message: "Ten and thirty"\. Then mark_committed with the sha\.$/m);
   const s = store.read(id);
   const sub = s.submissions[0];
   assert.deepEqual(sub.frozen.verdicts, { p1: 'approved', p2: 'rejected', p3: null, p4: null });
@@ -263,7 +264,7 @@ test('the preview\'s prompt input, rendered with the dialog\'s message and note,
   const { recap } = await previewSubmission(id, { choice: { mode: 'commit', message: null, finish: true } });
   const shown = renderPrompt({ ...recap.prompt, choice: { mode: 'commit', message: 'Ship it', finish: true }, note: { id: recap.noteId, body: 'thanks' } });
   const { submission } = await composeSubmission(id, { choice: { mode: 'commit', message: '  Ship it ', finish: true }, note: ' thanks\n' });
-  assert.equal(submission.text, shown);
+  assert.equal(submission.prompt, shown);
 });
 
 test('preview persists no thread follow: a line thread the user\'s edit moved stays stored where it was', async () => {

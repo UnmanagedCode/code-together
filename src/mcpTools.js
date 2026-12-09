@@ -6,8 +6,9 @@ import { updateSpec } from './spec.js';
 import { propose } from './proposals.js';
 import { readyRound } from './rounds.js';
 import { reply } from './threads.js';
+import { releaseRound } from './release.js';
 import { markCommitted, markStaged } from './outcomes.js';
-import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound, renderReply, renderStaged, renderCommitted } from './render.js';
+import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound, renderReply, renderStaged, renderCommitted, renderRelease } from './render.js';
 
 // Every handler returns a service result or a refusal; `views` turns a success into json (validated against the tool's
 // `outputSchema` in conductor.plugin.json) or text. Neither view carries `ok`; json drops the UI-only file `sig`.
@@ -21,6 +22,7 @@ const handlers = {
   reply: (a, caller) => reply(a.session, a.thread, { body: a.body }, (s) => needAgent(s, caller)),
   mark_staged: (a, caller) => markStaged(a.session, a.proposals, caller),
   mark_committed: (a, caller) => markCommitted(a.session, a.sha, caller),
+  release_round: (a, caller) => releaseRound(a.session, caller),
   close_session: (a, caller) => closeSession(a.session, { outcome: a.outcome }, caller),
 };
 
@@ -46,7 +48,8 @@ const views = {
   get_round: { json: ({ ok, ...rest }) => rest, text: renderRound },
   reply: { json: (res) => ({ thread: res.thread }), text: renderReply },
   mark_staged: { json: ({ ok, ...rest }) => rest, text: renderStaged },
-  mark_committed: { json: ({ ok, ...rest }) => rest, text: renderCommitted },
+  mark_committed: { json: ({ ok, ...rest }) => rest, text: renderCommitted, renderRelease },
+  release_round: { json: ({ round, worker, prompt }) => ({ round, worker, prompt }), text: renderRelease },
   close_session: { json: (res) => ({ session: res.session }), text: (res) => renderSessionAck('closed', res.session) },
 };
 

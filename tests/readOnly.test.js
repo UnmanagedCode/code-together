@@ -389,7 +389,7 @@ test('submitting rounds (a failed send, its re-send check, a re-compose, deliver
     await call('PUT', `/sessions/${id}/proposals/${ids['r.txt']}/verdict`, { verdict: 'rejected' });
     const choice = { mode: 'commit', message: 'Twelve', finish: false };
     await call('POST', `/sessions/${id}/submissions/preview`, { choice, note: 'note' });
-    const first = (await call('POST', `/sessions/${id}/submissions`, { choice, note: 'note' })).submission;
+    const first = (await call('POST', `/sessions/${id}/submissions`, { choice })).submission;
     await call('POST', `/sessions/${id}/submissions/${first.id}/result`, { ok: false, code: 'SEND_FAILED' });
     assert.equal((await call('POST', `/sessions/${id}/submissions/${first.id}/check`, {})).submission.id, first.id); // reads the checkout for the fingerprint
     const second = (await call('POST', `/sessions/${id}/submissions`, { choice })).submission;
