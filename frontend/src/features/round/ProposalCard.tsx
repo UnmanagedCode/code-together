@@ -28,9 +28,12 @@ const lineRange = (a: number, b: number) => (b > a ? `L${a}–${b}` : `L${a}`);
 
 interface Place { key: string; file: string; text: string; link: string | null }
 
-/** Where the proposal is: each region now (in review), else each hunk's proposed new-side lines; each with an Open in editor link. */
-function places(p: Proposal, session: SessionSummary): Place[] {
-  const open = (path: string, line?: number, endLine?: number) => openFileLink({ project: session.project, worktree: session.worktree, path, line, endLine });
+/**
+ * Where the proposal is: each region now (in review) or when its round was submitted (`past`), else each hunk's
+ * proposed new-side lines; a live region with an Open in editor link.
+ */
+function places(p: Proposal, session: SessionSummary, past: boolean): Place[] {
+  const open = (path: string, line?: number, endLine?: number) => (past ? null : openFileLink({ project: session.project, worktree: session.worktree, path, line, endLine }));
   if (p.attribution) {
     return p.attribution.regions.map((r) => {
       const deleted = p.hunks.find((h) => h.id === r.hunkId)?.fileStatus === 'deleted' && r.live === 'unchanged';
@@ -50,17 +53,20 @@ function places(p: Proposal, session: SessionSummary): Place[] {
  * review: the worker's draft with the user's edits), the user's edit as proposed → yours, and the verdict buttons (in
  * review; pressing the current verdict again clears it). Rejecting an edited proposal asks first: it reverts the edit too.
  * Its threads follow, with a Comment button for a new one; `linesOf(file)`: the line threads its live changes show (in
- * review, where the lines can also be selected to start one).
+ * review, where the lines can also be selected to start one). `past`: a submitted round's card in History, as its record
+ * froze it — its threads are the record's (`past.threads`), with what the worker did since as the state chip.
  */
-export function ProposalCard({ proposal: p, session, review, busy, onVerdict, linesOf }: {
+export function ProposalCard({ proposal: p, session, review, busy, onVerdict, linesOf, past }: {
   proposal: Proposal; session: SessionSummary; review: boolean; busy: boolean; onVerdict: (v: Verdict) => void; linesOf?: (file: string) => Thread[];
+  past?: { threads: string[] };
 }) {
   const [confirm, setConfirm] = useState(false);
   const [composing, setComposing] = useState(false);
   const { threads, writable } = useThreads();
-  const mine = threads.filter((t) => t.anchor.kind === 'proposal' && t.anchor.proposalId === p.id);
+  const mine = threads.filter((t) => t.anchor.kind === 'proposal' && t.anchor.proposalId === p.id && (!past || past.threads.includes(t.id)));
   // Before review there is nothing to judge yet: a proposal is just that.
-  const chip = p.state === 'proposed' && !review ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
+  const chip = p.state === 'proposed' && !review && !past ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
+  const sha = p.state === 'committed' && p.outcome?.sha ? ` ${p.outcome.sha.slice(0, 7)}` : '';
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
   const edits = (p.attribution?.regions ?? []).filter((r) => r.edit);
   // Edited files attributed as a whole: the card says why there is no proposed → yours comparison.
@@ -79,13 +85,13 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
       <header className="flex flex-wrap items-center gap-2">
         <Badge variant="outline" className="font-mono">{p.id}</Badge>
         <h3 id={titleId} className="min-w-0 flex-1 basis-40 font-semibold wrap-anywhere">{p.title}</h3>
-        <Badge variant={chip.variant}>{chip.text}{p.edited ? ' · your edit' : ''}</Badge>
+        <Badge variant={chip.variant}>{chip.text}{sha}{p.edited ? ' · your edit' : ''}</Badge>
         {p.commented && <Badge variant="warning">commented</Badge>}
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Where</dt>
         <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
-          {places(p, session).map((pl) => (
+          {places(p, session, !!past).map((pl) => (
             <span key={pl.key} className="flex min-w-0 items-center gap-1">
               <span className="min-w-0 truncate font-mono text-xs" title={pl.file}>{pl.file}</span>
               <span className="shrink-0 text-xs text-muted-foreground">{pl.text}</span>
@@ -98,13 +104,14 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
         <dd className="min-w-0 wrap-anywhere"><Markdown body={p.why} /></dd>
       </dl>
       {p.lost && (
-        <Alert variant="destructive"><AlertDescription>Can’t find this proposal’s lines after your edits. You can reject it, or leave it without a verdict for the worker to look again.</AlertDescription></Alert>
+        <Alert variant="destructive"><AlertDescription>{past ? 'Its lines couldn’t be found after your edits when the round was submitted.'
+          : 'Can’t find this proposal’s lines after your edits. You can reject it, or leave it without a verdict for the worker to look again.'}</AlertDescription></Alert>
       )}
       {p.entangled && p.attribution && (
-        <Alert><AlertDescription>Your edit joined this with {p.attribution.entangledWith.join(', ')}: give them the same verdict.</AlertDescription></Alert>
+        <Alert><AlertDescription>Your edit joined this with {p.attribution.entangledWith.join(', ')}{past ? '.' : ': give them the same verdict.'}</AlertDescription></Alert>
       )}
       {shown.length ? byFile(shown).map((g) => <Hunks key={g.file} file={g.file} hunks={g.hunks} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />)
-        : <p className="text-sm text-muted-foreground">No changes left here in the working tree.</p>}
+        : <p className="text-sm text-muted-foreground">{past ? 'No changes were left here when the round was submitted.' : 'No changes left here in the working tree.'}</p>}
       {edits.map((r) => (
         <section key={r.hunkId} aria-label={`Your edit in ${r.file}`} className="flex flex-col gap-1">
           <h4 className="text-xs font-medium text-muted-foreground">Your edit in {r.file} (proposed → yours)</h4>
@@ -132,7 +139,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
           </Button>
         </div>
       )}
-      {writable && !composing && (
+      {writable && !composing && !past && (
         <Button size="sm" variant="ghost" className="ml-auto" aria-label={`Comment on ${p.id}`} onClick={() => setComposing(true)}><MessageSquarePlusIcon />Comment</Button>
       )}
       </div>

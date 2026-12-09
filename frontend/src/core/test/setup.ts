@@ -6,6 +6,7 @@ import { resetSse } from '@/core/lib/sse';
 import { resetDiffPrefs } from '@/core/state/diffPrefs';
 import { resetResources } from '@/core/state/resource';
 import { resetDrafts } from '@/core/state/drafts';
+import { resetInFlight } from '@/core/state/submit';
 
 afterEach(() => {
   cleanup();
@@ -17,6 +18,7 @@ afterEach(() => {
   localStorage.clear();
   resetDiffPrefs();
   resetDrafts();
+  resetInFlight();
   history.replaceState(null, '', '?');
   resetRoute();
 });

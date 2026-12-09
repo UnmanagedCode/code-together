@@ -35,3 +35,8 @@ export function useCommitFiles(id: string, sha: string | undefined) {
   const view: ViewName = 'whole';
   return useResource(sha ? resourceKey('commit', id, sha) : null, { fetch: () => ep.diff(id, { view, commit: sha }), maxAgeMs: Infinity });
 }
+
+/** A submitted round as History shows it (its frozen record); the session's events refetch it, for what the worker did since. `n` null = idle. */
+export function useRoundHistory(id: string, n: number | null) {
+  return useResource(n ? resourceKey('round', id, String(n)) : null, { fetch: () => ep.roundHistory(id, n!), matches: (e) => e.id === id });
+}

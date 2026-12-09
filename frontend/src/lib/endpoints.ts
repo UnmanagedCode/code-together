@@ -1,6 +1,6 @@
 import { api } from '@/core/lib/api';
 import type { Side } from '@/core/lib/types';
-import type { DiffResponse, FileLines, SessionDetail, SessionSummary, SpecVersion, Thread, ThreadAnchorInput, ViewName } from './types';
+import type { Choice, DiffResponse, FileLines, Recap, RoundHistory, SessionDetail, SessionSummary, SpecVersion, Submission, Thread, ThreadAnchorInput, ViewName } from './types';
 
 /** Every backend call the UI makes, one function per route (see docs/protocol.md). */
 const query = (params: Record<string, string | number | undefined>) => {
@@ -29,3 +29,10 @@ const thread = (id: string, tid: string) => `${base(id)}/threads/${encodeURIComp
 export const createThread = (id: string, body: { anchor: ThreadAnchorInput; body: string }) => api<ThreadReply>(`${base(id)}/threads`, json('POST', body));
 export const postMessage = (id: string, tid: string, body: string) => api<ThreadReply>(`${thread(id, tid)}/messages`, json('POST', { body }));
 export const patchThread = (id: string, tid: string, status: Thread['status']) => api<ThreadReply>(thread(id, tid), json('PATCH', { status }));
+
+export interface SubmitInput { choice: Choice; note?: string }
+export const previewSubmission = (id: string, body: SubmitInput) => api<{ ok: true; recap: Recap }>(`${base(id)}/submissions/preview`, json('POST', body));
+export const compose = (id: string, body: SubmitInput) => api<{ ok: true; submission: Submission }>(`${base(id)}/submissions`, json('POST', body));
+export const submissionResult = (id: string, sid: string, body: { ok: boolean; code?: string }) =>
+  api<{ ok: true; submission: Submission }>(`${base(id)}/submissions/${encodeURIComponent(sid)}/result`, json('POST', body));
+export const roundHistory = (id: string, n: number) => api<RoundHistory>(`${base(id)}/rounds/${n}`);

@@ -44,7 +44,58 @@ export interface Proposal {
   state: 'proposed' | 'approved' | 'rejected' | 'staged' | 'committed'; edited: boolean; lost: boolean; entangled: boolean;
   /** A thread on it is open. */
   commented: boolean;
+  /** What the worker reported doing with it (`mark_staged`, `mark_committed`); null until then. */
+  outcome: { value: 'staged' | 'committed'; sha: string | null } | null;
+  /** Live in review; a submitted round's (History) as its record froze it; else null. */
   attribution: { live: Live; regions: Region[]; liveHunks: FileHunk[]; entangledWith: string[] } | null;
+}
+
+/** What the user chose for a submitted round: keep the staged set or commit it (`message` null: the worker writes it), and whether it is the last. */
+export interface Choice { mode: 'continue' | 'commit'; message: string | null; finish: boolean }
+
+/** A composed round prompt to the conductor and how its delivery went. */
+export interface Submission {
+  id: string; round: number; recipient: string; text: string; status: 'pending' | 'delivered' | 'failed' | 'superseded'; code: string | null;
+  composedAt: string; deliveredAt: string | null;
+}
+
+/** A round as the detail lists it; `tally` once it is submitted. */
+export interface RoundSummary {
+  n: number; state: 'drafting' | 'review' | 'submitted'; openedAt: string; readyAt: string | null; submittedAt: string | null;
+  specVersion: number | null; choice: Choice | null; commit: { sha: string; subject: string } | null;
+  tally: { approved: number; rejected: number; noVerdict: number; edited: number; userChanges: number } | null;
+}
+
+/** What blocks a submission (the backend refuses it with this code): `proposals` lost but approved, `groups` of entangled proposals with different verdicts. */
+export interface Blocker { code: 'PROPOSAL_LOST' | 'ENTANGLED_VERDICTS' | 'FINISH_NEEDS_COMMIT'; reason: string; proposals?: string[]; groups?: string[][] }
+
+/** The recap behind Submit round and Finish session (`POST …/submissions/preview`). */
+export interface Recap {
+  round: number;
+  counts: { approved: number; approvedEdited: number; rejected: number; noVerdict: number; lost: number; userChanges: number };
+  /** The user's changes outside every proposal, one per file: its changed lines or what the file is. */
+  userChanges: { file: string; place: string }[];
+  /** Threads whose newest message is the user's: the worker answers them. */
+  threads: number;
+  spec: { from: number; to: number } | null;
+  /** Files in Staged. */
+  staged: number;
+  /** Something is approved or staged: Commit is possible (and finishing must commit). */
+  canCommit: boolean;
+  blockers: Blocker[];
+  text: string;
+}
+
+/** A submitted round as History shows it, from its frozen record. */
+export interface RoundHistory {
+  ok: true;
+  round: RoundSummary;
+  proposals: Proposal[];
+  userChanges: FileHunk[];
+  /** Ids of the round's threads when it was submitted. */
+  threads: string[];
+  snapshot: { headSha: string; mergeBase: string; views: Record<ViewName, { path: string; status: FileEntry['status']; additions: number; deletions: number; hunkIds: string[] }[]> };
+  submission: Submission | null;
 }
 
 export interface SessionDetail {
@@ -60,6 +111,8 @@ export interface SessionDetail {
   unproposed: FileHunk[];
   /** Every thread of the session, line threads where the working tree has their lines now. */
   threads: Thread[];
+  rounds: RoundSummary[];
+  submissions: Submission[];
 }
 
 /** Where a thread sits: working-tree lines of a file, lines of a spec version, a proposal, or the session. */

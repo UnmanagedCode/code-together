@@ -2,7 +2,7 @@ import manifest from '../conductor.plugin.json' with { type: 'json' };
 
 // Mirrors `toSearch` in frontend/src/lib/route.ts; tests/links.test.js round-trips through the real `parseRoute`.
 const PLUGIN_ID = manifest.id;
-// The order of `KEYS` in frontend/src/lib/route.ts.
+// The order of the first `KEYS` in frontend/src/lib/route.ts (the backend links to no History round or finish dialog).
 const ORDER = ['session', 'view', 'file', 'commit', 'thread'];
 // cc's transcript renderer maps this fake host's `#plugin/…` URLs to its in-app view links.
 const CC_ORIGIN = 'http://cc.internal';

@@ -1,5 +1,5 @@
-// Copied from code-review frontend/src/lib/refusals.ts; adapted: BACKEND holds code-together's codes the UI can meet; UNREACHABLE names code-together; no STALE_DIFF or bridge codes (nothing sends prompts)
-/** Wording for backend refusal codes (`HTTP_STATUS` in src/core/refusals.js) the UI can meet: the one place UI copy for them lives. */
+// Copied from code-review frontend/src/lib/refusals.ts; adapted: BACKEND holds code-together's codes the UI can meet; UNREACHABLE names code-together; no STALE_DIFF; BRIDGE_CODES is cc's current sendPrompt set, as the backend's (src/core/submissions.js)
+/** Wording for backend refusal codes (`HTTP_STATUS` in src/core/refusals.js) the UI can meet and cc bridge codes: the one place UI copy for them lives. */
 const BACKEND: Record<string, string> = {
   STORE_UNCONFIGURED: "Session store isn't configured: CONDUCTOR_PLUGIN_DATA_DIR must be an absolute path (cc sets it)",
   CONDUCTOR_UNAVAILABLE: "Can't reach code-conductor, so the session's worktree can't be found",
@@ -21,9 +21,14 @@ const BACKEND: Record<string, string> = {
   SPEC_CONFLICT: 'The spec changed while you were editing',
   BODY_TOO_LARGE: 'The text is too long',
   PROPOSAL_UNKNOWN: 'That proposal is no longer in this round',
-  ROUND_NOT_IN_REVIEW: 'This round is not in review: verdicts wait until the worker readies it',
+  ROUND_NOT_IN_REVIEW: 'This round is not in review: verdicts and submitting wait until the worker readies it',
   PROPOSAL_LOST: 'This proposal’s lines can’t be found after your edits, so it can’t be approved',
   THREAD_UNKNOWN: 'That thread no longer exists',
+  ROUND_UNKNOWN: 'That round has not been submitted',
+  ENTANGLED_VERDICTS: 'Proposals your edits joined need the same verdict',
+  FINISH_NEEDS_COMMIT: 'Finishing lands the worktree: what is approved or staged must be committed',
+  SUBMISSION_UNKNOWN: 'That submission no longer exists',
+  SUBMISSION_NOT_PENDING: 'That submission was already recorded',
   INVALID_ARGUMENT: 'The request was invalid',
   UNSUPPORTED_MEDIA_TYPE: 'Unexpected backend error',
   INTERNAL: 'Unexpected backend error',
@@ -43,3 +48,19 @@ export function errorText(e: unknown): string {
   if (e && typeof e === 'object' && 'code' in e && 'reason' in e) return messageFor((e as { code?: string }).code, (e as { reason: string }).reason);
   return UNREACHABLE;
 }
+
+/** cc bridge codes for a failed `sendPrompt` (cc docs/plugins/runtime.md); the backend records exactly these. */
+export const BRIDGE_CODES = ['INVALID_ARGUMENT', 'SESSION_UNKNOWN', 'SESSION_NOT_LIVE', 'SESSION_NOT_READY', 'VIEW_ONLY', 'SEND_FAILED', 'LOOKUP_FAILED', 'REQUEST_FAILED', 'HOST_ERROR'] as const;
+const BRIDGE: Record<(typeof BRIDGE_CODES)[number], string> = {
+  INVALID_ARGUMENT: 'cc refused the prompt as invalid',
+  SESSION_UNKNOWN: 'That session no longer exists',
+  SESSION_NOT_LIVE: "The session isn't running",
+  SESSION_NOT_READY: 'The session is busy or switching models — retry shortly',
+  VIEW_ONLY: 'cc is read-only here, so it sent nothing',
+  SEND_FAILED: 'cc could not deliver the prompt to the session',
+  LOOKUP_FAILED: "cc couldn't look the session up",
+  REQUEST_FAILED: "cc's request failed",
+  HOST_ERROR: 'cc hit an unexpected error',
+};
+export const isBridgeCode = (c: string): c is (typeof BRIDGE_CODES)[number] => (BRIDGE_CODES as readonly string[]).includes(c);
+export const bridgeMessage = (code: string): string => (isBridgeCode(code) ? BRIDGE[code] : `cc answered with an unrecognised code (${code})`);
