@@ -81,6 +81,60 @@ test('mark_staged takes approved proposals of the last submitted round whose cha
   assert.match((await mcp('mark_staged', { session: id, proposals: ['p1'] }, worker(), 'text')).text, /^marked p1 staged$/);
 });
 
+test('mark_staged refuses approved lines the worker re-typed in the working tree and staged, until the approved lines are back and staged', async () => {
+  // Invariant: a proposal is marked staged only when its working-tree region reads as the record approved it (the user's
+  // edit included, and an unedited region too) and nothing of it is left unstaged. Reverting a rejected neighbour in the
+  // same file is not drift.
+  const { id, patch } = await submitted();
+  apply(patch.p2, '-R');
+  w.wt.write('a.js', a40({ 10: 'Ten again', 11: 'eleven' }));
+  w.wt.write('n.txt', 'new!\n');
+  w.wt.git('add', '--', 'a.js', 'n.txt');
+  assert.equal(w.wt.git('diff', '--name-only'), 'b.js', 'index and working tree agree for p1 and p4 (only p3\'s file differs): STILL_UNSTAGED alone would pass');
+  const { rev } = store.read(id);
+  const drift = await mcp('mark_staged', { session: id, proposals: ['p1', 'p4'] }, worker());
+  assert.equal(drift.code, 'NOT_AS_APPROVED');
+  assert.deepEqual(drift.details.proposals, [
+    { id: 'p1', regions: [{ file: 'a.js', approved: a40({ 10: 'TEN', 11: 'eleven' }).split('\n').slice(6, 13) }] },
+    { id: 'p4', regions: [{ file: 'n.txt', approved: ['new'] }] },
+  ]);
+  assert.equal(store.read(id).rev, rev, 'a refusal writes nothing');
+  w.wt.write('a.js', a40({ 10: 'TEN', 11: 'eleven' }));
+  w.wt.write('n.txt', 'new\n');
+  const still = await mcp('mark_staged', { session: id, proposals: ['p1', 'p4'] }, worker());
+  assert.deepEqual([still.code, still.details.proposals.map((x) => x.id)], ['STILL_UNSTAGED', ['p1', 'p4']], 'the index still holds the re-typed lines');
+  const round = await ok('get_round', { session: id }, worker());
+  for (const p of round.proposals.filter((x) => ['p1', 'p4'].includes(x.id))) apply(p.patch, '--cached');
+  assert.deepEqual((await ok('mark_staged', { session: id, proposals: ['p1', 'p4'] }, worker())).proposals, [{ id: 'p1', state: 'staged' }, { id: 'p4', state: 'staged' }]);
+  assert.equal(w.wt.git('show', ':a.js'), a40({ 10: 'TEN', 11: 'eleven' }).trimEnd());
+});
+
+test('a re-typed patch staged with git apply --cached is refused STILL_UNSTAGED, and get_round\'s patch then stages the approved lines', async () => {
+  // Invariant: drift in the index alone never marks staged: the working tree still holds the approved lines, and
+  // get_round's patch carries the index back to them.
+  const { id, patch } = await submitted();
+  apply(patch.p1.replace(/^\+TEN$/m, '+Ten (retyped)'), '--cached');
+  const still = await mcp('mark_staged', { session: id, proposals: ['p1'] }, worker());
+  assert.deepEqual([still.code, still.details.proposals.map((x) => x.id)], ['STILL_UNSTAGED', ['p1']]);
+  const round = await ok('get_round', { session: id }, worker());
+  apply(round.proposals.find((p) => p.id === 'p1').patch, '--cached');
+  assert.deepEqual((await ok('mark_staged', { session: id, proposals: ['p1'] }, worker())).proposals, [{ id: 'p1', state: 'staged' }]);
+  assert.equal(w.wt.git('show', ':a.js'), a40({ 10: 'TEN', 11: 'eleven' }).trimEnd());
+});
+
+test('mark_staged refuses a region whose context the worker destroyed and staged, which STILL_UNSTAGED alone lets through', async () => {
+  // Invariant: a region whose context was destroyed (here its file deleted and the deletion staged) never passes as
+  // staged: it has no live hunk left, so STILL_UNSTAGED alone would let it through.
+  const { id } = await submitted();
+  w.wt.git('rm', '-q', '-f', 'a.js');
+  assert.equal(w.wt.git('diff', '--name-only'), 'b.js', 'nothing of a.js is left between the index and the working tree');
+  const { rev } = store.read(id);
+  const lost = await mcp('mark_staged', { session: id, proposals: ['p1'] }, worker());
+  assert.equal(lost.code, 'NOT_AS_APPROVED');
+  assert.deepEqual(lost.details.proposals, [{ id: 'p1', regions: [{ file: 'a.js', approved: a40({ 10: 'TEN', 11: 'eleven' }).split('\n').slice(6, 13) }] }]);
+  assert.equal(store.read(id).rev, rev, 'a refusal writes nothing');
+});
+
 test('mark_committed marks every staged proposal committed in a commit of the session and records it on the round', async () => {
   // Invariant: a commit is recorded only when something was marked staged and the sha is on the session's branch.
   const { id, patch } = await submitted();
@@ -122,6 +176,8 @@ test('patches carry new, deleted, executable, no-newline and oddly named files, 
   assert.deepEqual(files, ['bin.dat', 'gone.txt', 'noeol.txt', 'run.sh', 'sp ace.txt', 'é.txt']);
   await ok('propose', { session: id, proposals: files.map((f) => ({ title: f, why: 'w', hunks: h[f] })) }, worker());
   await ok('ready_round', { session: id }, worker());
+  for (const pid of ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']) await setVerdict(id, pid, 'approved');
+  await deliver(id);
   const round = await ok('get_round', { session: id }, worker());
   const byTitle = Object.fromEntries(round.proposals.map((p) => [p.title, p.patch]));
   assert.equal(byTitle['bin.dat'], null, 'a binary change has no patch');
@@ -135,6 +191,9 @@ test('patches carry new, deleted, executable, no-newline and oddly named files, 
     'M  bin.dat', 'D  gone.txt', 'M  noeol.txt', 'A  run.sh', 'M  "sp ace.txt"', 'M  "\\303\\251.txt"',
   ].join('\n'));
   assert.equal(w.wt.git('ls-files', '-s', 'run.sh').split(' ')[0], '100755');
+  // Invariant: exactly applied patches of every file kind pass mark_staged; a file-level change has no lines to compare.
+  const all = round.proposals.map((p) => p.id);
+  assert.deepEqual((await ok('mark_staged', { session: id, proposals: all }, worker())).proposals.map((p) => p.state), all.map(() => 'staged'));
   // Reverting the same patches restores the index's side in the working tree.
   w.wt.git('reset', '-q');
   for (const f of ['noeol.txt', 'sp ace.txt', 'é.txt']) apply(byTitle[f], '-R');
@@ -177,6 +236,20 @@ test('an entangled pair\'s patches share no hunk: approved, both apply and stage
   assert.equal(w.wt.git('diff', '--no-color'), '', 'nothing of the group is left unstaged');
   assert.equal(w.wt.git('show', ':a.js'), a40({ 5: 'five', 10: 'TEN', 15: 'fifteen', 25: 'twentyfive', 35: 'thirtyfive' }).trimEnd());
   assert.deepEqual((await ok('mark_staged', { session: id, proposals: ['p1', 'p2'] }, worker())).proposals, [{ id: 'p1', state: 'staged' }, { id: 'p2', state: 'staged' }]);
+});
+
+test('in a file several approved proposals share, NOT_AS_APPROVED names only the proposal whose region drifted', async () => {
+  // Invariant: drift is reported per region and per proposal, with that region's approved lines.
+  const { id, patch } = await entangled('approved');
+  apply(patch.p1, '--cached');
+  apply(patch.p2, '--cached');
+  w.wt.write('a.js', a40({ 5: 'five', 10: 'TEN', 15: 'fifteen', 25: 'twenty-five', 35: 'thirtyfive' }));
+  w.wt.git('add', 'a.js');
+  const { rev } = store.read(id);
+  const drift = await mcp('mark_staged', { session: id, proposals: ['p1', 'p2'] }, worker());
+  assert.equal(drift.code, 'NOT_AS_APPROVED');
+  assert.deepEqual(drift.details.proposals, [{ id: 'p1', regions: [{ file: 'a.js', approved: a40({ 5: 'five', 10: 'TEN', 15: 'fifteen', 25: 'twentyfive', 35: 'thirtyfive' }).split('\n').slice(21, 28) }] }]);
+  assert.equal(store.read(id).rev, rev, 'no outcome written');
 });
 
 test('an entangled pair\'s patches share no hunk: rejected, both revert and restore the index\'s lines', async () => {

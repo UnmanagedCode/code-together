@@ -36,7 +36,7 @@ export function regionsOf(hunks, linesOf, round) {
   });
 }
 
-const trimEnd = (l) => l.replace(/[ \t\r]+$/, ''); // linesHash's normalisation, per line
+export const trimEnd = (l) => l.replace(/[ \t\r]+$/, ''); // linesHash's normalisation, per line
 const B1 = 0x01000193;
 const B2 = 0x5bd1e995;
 

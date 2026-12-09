@@ -2145,7 +2145,7 @@
       },
       {
         "name": "mark_staged",
-        "description": "Worker only. After a submitted round, marks the approved proposals of that round you staged (their get_round `patch` applied with `git apply --cached`). Refuses NOT_APPROVED (details.proposals: not approved in the last submitted round) and STILL_UNSTAGED (details.proposals: [{id, hunks}] still in the Round view, index → working tree). A proposal already staged or committed stays so.",
+        "description": "Worker only. After a submitted round, marks the approved proposals of that round you staged (their get_round `patch` applied with `git apply --cached`). Refuses NOT_APPROVED (details.proposals: not approved in the last submitted round), NOT_AS_APPROVED (details.proposals: [{id, regions: [{file, approved}]}] whose working-tree lines differ from the approved ones) and STILL_UNSTAGED (details.proposals: [{id, hunks}] still in the Round view, index → working tree). A proposal already staged or committed stays so.",
         "audience": "worker",
         "inputSchema": {
           "type": "object",
