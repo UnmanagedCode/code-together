@@ -8,7 +8,7 @@
 // proposal the user's edit then lost, another approved, one without a verdict, and a new file of the user's own. A
 // fifth, on worktree `tangle`, is in review with two proposals the user's edit joined into one change. A sixth, on
 // worktree `empty`, has round 1's one proposal approved, submitted with Continue and staged by its worker, and round 2
-// readied empty.
+// readied empty. A seventh, on worktree `landed`, is `empty`'s world with round 2 then submitted with Commit and committed by its worker.
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
 // user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
 // long session, threads with max-length unbroken bodies on its deep path.
@@ -313,12 +313,12 @@ async function tangledSession(w, call, mcp) {
 }
 
 /** Worktree `empty`: round 1's only proposal approved and submitted with Continue, staged by the worker; round 2 readied empty. */
-async function emptySession(call, w, mcp) {
-  const wt = w.addWorktree('empty');
-  const me = worker('w-empty');
-  w.session('w-empty', { worktree: 'empty' });
+async function emptySession(call, w, mcp, { worktree = 'empty', title = 'Nothing left' } = {}) {
+  const wt = w.addWorktree(worktree);
+  const me = worker(`w-${worktree}`);
+  w.session(`w-${worktree}`, { worktree });
   wt.write('src/port.js', PORT_V2);
-  const { session } = await mcp('open_session', { project: 'app', worktree: 'empty', worker: 'w-empty', spec: SPEC, title: 'Nothing left' }, conductor());
+  const { session } = await mcp('open_session', { project: 'app', worktree, worker: `w-${worktree}`, spec: SPEC, title }, conductor());
   const id = session.id;
   const hunks = (await mcp('get_session', { session: id }, me)).views.round.files.find((f) => f.path === 'src/port.js').hunkIds;
   await mcp('propose', { session: id, proposals: [{ title: 'Check the port range', why: 'The range the spec names.', hunks }] }, me);
@@ -330,6 +330,16 @@ async function emptySession(call, w, mcp) {
   execFileSync('git', ['-C', wt.dir, 'apply', '--cached'], { input: round.proposals[0].patch });
   await mcp('mark_staged', { session: id, proposals: ['p1'] }, me);
   await mcp('ready_round', { session: id }, me);
+  return { session, wt, me };
+}
+
+/** Worktree `landed`: the `empty` world, then round 2 submitted with Commit and committed by its worker, so round 1 (Continue) carries round 2's commit. */
+async function landedSession(call, w, mcp) {
+  const { session, wt, me } = await emptySession(call, w, mcp, { worktree: 'landed', title: 'Land the port check' });
+  const { submission } = await call('POST', `sessions/${session.id}/submissions`, { choice: { mode: 'commit', message: 'Check the port range', finish: false } });
+  await call('POST', `sessions/${session.id}/submissions/${submission.id}/result`, { ok: true });
+  wt.git('commit', '-q', '-m', 'Check the port range');
+  await mcp('mark_committed', { session: session.id, sha: wt.git('rev-parse', 'HEAD') }, me);
   return { session };
 }
 
@@ -374,8 +384,9 @@ try {
     const hist = await historySession(w, call, mcp);
     const tangle = await tangledSession(w, call, mcp);
     const empty = await emptySession(call, w, mcp);
+    const landed = await landedSession(call, w, mcp);
     return {
-      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, worktrees: { pair: w.wt },
+      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, worktrees: { pair: w.wt },
       async cleanup() {
         await srv.close();
         w.cleanup();

@@ -20,6 +20,13 @@ function choiceText(r: RoundSummary): string | null {
   return r.choice.finish ? `Finish · ${what}` : what;
 }
 
+/** Where a round's commit came from when the round didn't choose Commit: a Continue round's staged work lands in a later round's Commit. */
+function landedText(r: RoundSummary, rounds: RoundSummary[]): string | null {
+  if (!r.commit || r.choice?.mode === 'commit') return null;
+  const by = rounds.find((o) => o.n > r.n && o.choice?.mode === 'commit' && o.commit?.sha === r.commit!.sha);
+  return by ? `committed in round ${by.n} · ` : 'committed later · ';
+}
+
 function tallyText(t: NonNullable<RoundSummary['tally']>): string {
   return [
     t.approved + t.rejected + t.noVerdict === 0 ? 'No proposals' : `${t.approved} approved · ${t.rejected} rejected`, t.noVerdict ? `${t.noVerdict} without a verdict` : '',
@@ -105,7 +112,7 @@ export function HistoryPane({ detail, route }: { detail: SessionDetail; route: R
             <span className="font-semibold">Round {r.n}</span>
             <Badge variant={r.state === 'submitted' ? 'secondary' : 'outline'}>{STATE[r.state]}</Badge>
             {choice && <span className="min-w-0 text-sm wrap-anywhere">{choice}</span>}
-            {r.commit && <span className="min-w-0 text-sm wrap-anywhere"><span className="font-mono">{r.commit.sha.slice(0, 7)}</span> {r.commit.subject}</span>}
+            {r.commit && <span className="min-w-0 text-sm wrap-anywhere">{landedText(r, detail.rounds)}<span className="font-mono">{r.commit.sha.slice(0, 7)}</span> {r.commit.subject}</span>}
             {r.specVersion !== null && <span className="text-xs text-muted-foreground">spec v{r.specVersion}</span>}
             {r.tally && <span className="basis-full text-xs text-muted-foreground">{tallyText(r.tally)}</span>}
           </span>

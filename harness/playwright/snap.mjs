@@ -297,6 +297,19 @@ try {
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
       }
     }
+    // `landed`: round 1 (Continue) names the Commit round that landed its work; round 2 shows its commit bare.
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        await page.goto(q({ session: world.landed.session.id, view: 'history' }));
+        const r1 = page.getByRole('region', { name: /^Round 1/ });
+        await r1.waitFor();
+        if (!(await r1.textContent()).includes('committed in round 2 · ')) errors.push(`history-landed ${scheme} ${vp}: round 1 does not name round 2`);
+        if ((await page.getByRole('region', { name: /^Round 2/ }).textContent()).includes('committed in round')) errors.push(`history-landed ${scheme} ${vp}: round 2 is labelled`);
+        await dialogShot('history-landed', scheme, vp);
+      }
+    }
     // The dialog and History with max-length names and at 200 px tall: the dialog inside the viewport (scrolling within
     // itself when taller), nothing inside it past its edges, its buttons reachable; History's rounds and cards inside the page.
     const dialogFit = () => {
