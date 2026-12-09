@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only, outdated ones listed above the lines; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
+// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only, outdated ones listed above the lines; exports `FilePath` (with a `className`); `hunkExtra` fills each hunk header's `extra`; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
 import { ArrowLeftIcon } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,7 @@ import type { Row } from '@/core/lib/diffRows';
 import { gutterWidth } from '@/core/lib/gutter';
 import { languageFor } from '@/core/lib/highlight';
 import { splitRows, type SplitRow as SplitRowT } from '@/core/lib/splitRows';
-import type { DiffFile } from '@/core/lib/types';
+import type { DiffFile, Hunk } from '@/core/lib/types';
 import { cn } from '@/core/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
 import { TOUCH_QUERY } from '@/core/lib/textEntry';
@@ -45,12 +45,12 @@ function CommentHint() {
  * The path in one text box, so a selection copies it as one string (separate flex children would copy with a newline between them).
  * It overflows from the left (`dir="rtl"` + `truncate`), so the directory gives way first and the base name last; the inner `<bdi dir="ltr">` keeps the trailing `/` in place.
  */
-function FilePath({ path }: { path: string }) {
+export function FilePath({ path, className = 'text-sm' }: { path: string; className?: string }) {
   const cut = path.lastIndexOf('/') + 1;
   const dir = path.slice(0, cut);
   const base = path.slice(cut);
   return (
-    <p className="min-w-0 truncate text-left font-mono text-sm" dir="rtl" title={path}>
+    <p className={cn('min-w-0 truncate text-left font-mono', className)} dir="rtl" title={path}>
       <bdi dir="ltr">
         {dir && <span data-path-dir className="text-muted-foreground">{dir}</span>}
         <span data-path-base className="font-medium">{base}</span>
@@ -80,9 +80,9 @@ function FileHeader({ file, onBack, extra, view, options }: { file: DiffFile; on
  * One file's diff: header, hunks with expandable context, inline or split. `extra` sits in the header (e.g. an Open in
  * editor link). `threads`: the file's line threads, shown under their last line (their context opened when collapsed),
  * the outdated ones (no line to sit on) listed above the lines;
- * `commentable`: its working-tree lines can be selected to start one.
+ * `commentable`: its working-tree lines can be selected to start one; `hunkExtra(hunk)`: what sits at the right of each text hunk's header.
  */
-export function FileDiff({ diff, onBack, extra, threads = [], commentable = false }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode; threads?: Thread[]; commentable?: boolean }) {
+export function FileDiff({ diff, onBack, extra, hunkExtra, threads = [], commentable = false }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode; hunkExtra?: (hunk: Hunk) => ReactNode; threads?: Thread[]; commentable?: boolean }) {
   const { file, rows, side, loading, switching, error, expand, reveal, reload } = diff;
   const prefs = useDiffPrefs();
   const textFile = !!file && !file.binary && !file.tooLarge;
@@ -135,7 +135,7 @@ export function FileDiff({ diff, onBack, extra, threads = [], commentable = fals
   const lastGap = [...rows].reverse().find((r) => r.kind === 'gap');
 
   const render = (r: Row | SplitRowT, bi: number) => {
-    if (r.kind === 'hunk') return <HunkHeader key={r.key} row={r} />;
+    if (r.kind === 'hunk') return <HunkHeader key={r.key} row={r} extra={hunkExtra?.(r.hunk)} />;
     if (r.kind === 'gap') {
       return <GapRow key={r.key} row={r} first={r.gapKey === 'pre'} last={r === lastGap && r.gapKey.startsWith('after:') && bi === blocks.length - 1} onExpand={(how) => expand(r.gapKey, how)} />;
     }

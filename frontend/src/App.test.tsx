@@ -107,18 +107,27 @@ test('Whole worktree drills into a commit read-only and back to all changes', as
   expect(await code('whole:a.js')).toBeTruthy();
 });
 
-test('Open in editor appears on Whole worktree files only with the cc bridge', async () => {
-  // Invariant: the open link names the session's project, worktree and the repo-relative path; standalone there is none.
+test('Open in editor appears on Whole worktree files, and Open L… on each of their hunks, only with the cc bridge', async () => {
+  // Invariant: the open links name the session's project, worktree and the repo-relative path (a hunk's also its new-side line); standalone there are none, and Staged and a commit never have hunk links.
   sessionWorld();
   history.replaceState(null, '', '?session=s-0123456789&view=whole');
   const { unmount } = render(<App />);
   await code('whole:a.js');
   expect(screen.queryByRole('link', { name: 'Open in editor' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /^Open L/ })).toBeNull();
   unmount();
   installBridge();
   render(<App />);
   const link = await screen.findByRole('link', { name: 'Open in editor' });
   expect(link.getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js');
+  expect((await screen.findByRole('link', { name: /^Open L1 of a.js/ })).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js&line=1');
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /first step/ }));
+  await code('commit:c.js');
+  expect(screen.queryByRole('link', { name: /^Open L/ })).toBeNull();
+  await user.click(screen.getByRole('tab', { name: /Staged/ }));
+  await code('staged:b.js');
+  expect(screen.queryByRole('link', { name: /^Open L/ })).toBeNull();
 });
 
 test('an unreadable worktree shows its reason instead of the views; the spec stays', async () => {

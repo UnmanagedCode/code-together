@@ -3,7 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, ErrorState, Loading } from '@/core/common/States';
 import { FileDiff } from '@/core/diff/FileDiff';
-import type { FileEntry } from '@/core/lib/types';
+import type { FileEntry, Hunk } from '@/core/lib/types';
 import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
 import { useFileDiff } from '@/core/state/fileDiff';
 import { openFileLink } from '@/lib/openLink';
@@ -11,6 +11,7 @@ import { navigate, type Route } from '@/lib/route';
 import type { SessionDetail, SessionSummary, ViewName } from '@/lib/types';
 import { useCommitFiles } from '@/state/session';
 import { useThreads } from '@/state/threads';
+import { HunkLink } from '@/features/round/HunkLink';
 import { CommitList } from './CommitList';
 import { FileList } from './FileList';
 
@@ -25,7 +26,7 @@ const LIST_LABEL: Record<FileView, string> = { staged: 'Staged files', whole: 'W
 
 /**
  * The open file's diff. Whole worktree outside a commit shows the working tree, so it carries the file's line threads,
- * takes new ones and offers Open in editor on files the working tree still has; Staged and a commit show neither.
+ * takes new ones and offers Open in editor on files the working tree still has, and on each of their hunks the lines to open; Staged and a commit show neither.
  */
 function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSummary; view: FileView; commit?: string; entry: FileEntry; onBack?: () => void }) {
   const diff = useFileDiff({ sessionId: session.id, view, commit, path: entry.path, sig: entry.sig });
@@ -33,13 +34,14 @@ function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSu
   const worktree = view === 'whole' && !commit;
   const mine = useMemo(() => (worktree ? threads.filter((t) => t.anchor.kind === 'lines' && t.anchor.file === entry.path) : []), [worktree, threads, entry.path]);
   const link = worktree && entry.status !== 'deleted' ? openFileLink({ project: session.project, worktree: session.worktree, path: entry.path }) : null;
+  const hunkLink = link ? (hunk: Hunk) => <HunkLink editor={{ project: session.project, worktree: session.worktree }} file={entry.path} status={entry.status} hunk={hunk} /> : undefined;
   const extra = (
     <>
       {commit && <Badge variant="info">commit {commit.slice(0, 7)} · read-only</Badge>}
       {link && <Button asChild variant="ghost" size="sm"><a href={link}>Open in editor</a></Button>}
     </>
   );
-  return <FileDiff diff={diff} onBack={onBack} extra={extra} threads={mine} commentable={worktree && writable} />;
+  return <FileDiff diff={diff} onBack={onBack} extra={extra} hunkExtra={hunkLink} threads={mine} commentable={worktree && writable} />;
 }
 
 /**

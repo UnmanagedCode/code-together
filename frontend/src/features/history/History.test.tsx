@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { parseRoute } from '@/lib/route';
 import type { DiffRow, RoundHistory, RoundSummary, Thread } from '@/lib/types';
+import { installBridge } from '@/core/test/fakeBridge';
 import { backend, detail, hunk, ID, openSession, proposal } from '@/test/session';
 
 const SHA = 'abc1234def5678abc1234def5678abc1234def56';
@@ -57,6 +58,7 @@ test('History lists every round newest first with its state, choice, commit, spe
 
 test('a past round expands through the route into its frozen record', async () => {
   // Invariant: History renders a submitted round from `GET …/rounds/:n` (its record), with the worker's outcome and the record's threads only.
+  installBridge();
   const n = net();
   openSession('view=history');
   await userEvent.setup().click(await screen.findByRole('button', { name: /Round 1/ }));
@@ -70,6 +72,9 @@ test('a past round expands through the route into its frozen record', async () =
   expect(within(await screen.findByRole('article', { name: /Title p2/ })).getByText('Rejected')).toBeTruthy();
   const mine = screen.getByRole('region', { name: 'Your changes outside any proposal in round 1' });
   expect(within(mine).getByRole('grid', { name: 'Changes in c.js' }).textContent).toContain('mine');
+  // Frozen line numbers no longer match the working tree: labelled, but nothing to open, even inside cc.
+  expect(within(mine).getByText('c.js')).toBeTruthy();
+  expect(screen.queryAllByRole('link', { name: /^Open L/ })).toHaveLength(0);
   const others = screen.getByRole('region', { name: 'Threads of round 1' });
   expect(others.textContent).toContain('the note');
   expect(others.textContent).not.toContain('a later thread');

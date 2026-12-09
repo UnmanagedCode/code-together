@@ -72,6 +72,8 @@ try {
         await element('user-changes', page.getByRole('region', { name: 'Your changes outside any proposal' }));
         // A proposal with a thread (replied by the worker): flagged commented, its thread on the card.
         await element('card-commented', card('Exit 2 on a bad port'));
+        // A card over two files: each file's label above its hunks.
+        await element('card-multi-file', card('Exit 2 on a bad port'));
         if (phone) {
           await page.getByRole('tab', { name: /Spec/ }).click();
           await page.getByRole('region', { name: 'Spec', exact: true }).getByRole('heading', { name: 'Scope' }).waitFor();
@@ -169,6 +171,11 @@ try {
     await page.goto(q({ session: id }));
     await page.getByRole('article', { name: 'Say which ports are valid' }).getByRole('link', { name: 'Open in editor' }).waitFor();
     await embedded('round-embedded');
+    // Inside cc each hunk of the two-file card opens its own file: the link's href path is the file its label names.
+    const multi = await page.getByRole('article', { name: 'Exit 2 on a bad port' }).getByRole('link', { name: /^Open L/ }).evaluateAll((as) => as.map((a) => [a.getAttribute('aria-label'), new URL(a.href).hash.split('?')[1]]));
+    const opened = multi.map(([label, query]) => [label.replace(/^.* of (.*) in editor$/, '$1'), new URLSearchParams(query).get('path')]);
+    const files = new Set(opened.map(([, p]) => p));
+    if (!opened.length || opened.some(([named, p]) => named !== p) || !files.has('src/main.js') || !files.has('test/main.test.js')) errors.push(`hunk links on the two-file card: ${JSON.stringify(multi)}`);
     // Rejecting a proposal the user edited asks first.
     await page.getByRole('article', { name: 'Say which ports are valid' }).getByRole('button', { name: 'Reject' }).click();
     await page.getByRole('dialog').waitFor();
@@ -582,6 +589,9 @@ try {
       await page.goto(q({ session: world.long.id }));
       await page.getByRole('article').first().waitFor();
       check('round', await page.evaluate(layout));
+      // A path's base name stays whole: it never starts left of its own box (the directory gives way first).
+      const clipped = await page.evaluate(() => [...document.querySelectorAll('[data-path-base]')].filter((b) => b.offsetParent && b.getBoundingClientRect().left < b.closest('p').getBoundingClientRect().left - 0.5).map((b) => b.textContent));
+      if (clipped.length) errors.push(`layout round ${size}: file names clipped: ${JSON.stringify(clipped)}`);
       await page.screenshot({ path: path.join(outDir, `long-round-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       // The reject confirm fits the viewport whole (no clipped or scrolled-away control, focus on a visible one), and
       // its Close target is at least 24 px square.

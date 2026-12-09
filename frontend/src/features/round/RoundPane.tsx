@@ -4,34 +4,21 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Empty } from '@/core/common/States';
 import { errorText } from '@/core/lib/refusals';
 import * as ep from '@/lib/endpoints';
-import { openFileLink } from '@/lib/openLink';
 import type { FileHunk, SessionDetail, Thread } from '@/lib/types';
 import { useThreads } from '@/state/threads';
-import { byFile, changedSpan, Hunks } from './Hunks';
+import { byFile, Hunks } from './Hunks';
 import { ProposalCard, type Verdict } from './ProposalCard';
 
 /**
- * Hunks outside the proposals, each file with its path (and, with `editable`, Open in editor on a file the working tree
- * has); `linesOf(file)`: the line threads they show, their lines then selectable to start one.
+ * Hunks outside the proposals, each file under its label; with `editable`, each hunk opens its lines in the editor;
+ * `linesOf(file)`: the line threads they show, their lines then selectable to start one.
  */
 export function LooseHunks({ hunks, detail, editable, linesOf }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean; linesOf?: (file: string) => Thread[] }) {
   const { writable } = useThreads();
-  const s = detail.session;
-  return byFile(hunks).map((g) => {
-    const spans = g.hunks.map(changedSpan).filter((x) => x !== null);
-    const link = !editable || g.fileStatus === 'deleted' ? null : openFileLink({
-      project: s.project, worktree: s.worktree, path: g.file,
-      ...(spans.length ? { line: Math.min(...spans.map((x) => x.line)), endLine: Math.max(...spans.map((x) => x.endLine)) } : {}),
-    });
-    const header = (
-      <div className="flex min-w-0 items-center gap-2 border-b bg-muted/30 px-3 py-1">
-        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={g.file}>{g.file}</span>
-        <span className="shrink-0 text-xs text-muted-foreground">{g.fileStatus}</span>
-        {link && <a href={link} className="shrink-0 text-xs text-primary underline-offset-2 hover:underline">Open in editor</a>}
-      </div>
-    );
-    return <Hunks key={g.file} file={g.file} hunks={g.hunks} header={header} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />;
-  });
+  const { project, worktree } = detail.session;
+  return byFile(hunks).map((g) => (
+    <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={editable ? { project, worktree } : undefined} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />
+  ));
 }
 
 /**
