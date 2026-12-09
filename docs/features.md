@@ -25,7 +25,16 @@
   - **Whole worktree:** merge base of the base branch and HEAD → working tree, plus untracked files. Outside a commit its files show their line threads and take new ones (below).
   - **Threads:** every thread of the session (below).
   - **History:** every round (below).
-- **Files (Staged, Whole worktree):** a list (status letter, path, +/−) beside the open file's diff; on a phone, the list, then the file with a back button. Wide screens open the first file when none is chosen.
+- **Files (Staged, Whole worktree):** a collapsible file tree beside the open file's diff; on a phone, the tree, then the file with a back button. The commit drill-down lists its files the same way.
+  - **Rows:** a folder row shows a chevron and its name; a file row shows its status letter, its name and +/−. Each row's tooltip is its full path.
+  - **Order:** in each folder, its sub-folders first, then its files, each sorted by path (code-unit order, as git sorts).
+  - **Compacted chains:** a folder whose only child is a folder shares its row with it (`src/core/x`); a folder is never merged into a file.
+  - **Expanded at first:** nothing is hidden until you collapse it.
+  - **Mouse:** a click opens a file, or collapses / expands a folder.
+  - **Keyboard** (one tab stop in the tree): Up/Down move between visible rows; Right expands a folder, then moves into it; Left collapses a folder, else moves to the parent folder; Home/End go to the first/last row; Enter or Space opens a file or toggles a folder. Moving never opens a file.
+  - **Collapse is kept per view** (Staged, and Whole worktree with its commit drill-down) while the session page is open: across refreshes, opening a file and switching tabs. It is not saved in the link or across reloads.
+  - **Landing on a file opens its folders:** a jump from the Threads tab, a `file=` link, or the default file on a list that mounts.
+  - **Wide screens open the tree's first file** when none is chosen.
 - **Diff:** the core diff renderer, read-only: syntax highlighting, word emphasis, Inline / Split (Split when the pane is wide enough), Diff options (Ignore whitespace, Context lines), and expandable unchanged context.
 - **Commits (Whole worktree):** "All changes · base → working tree", then each commit of merge-base..HEAD, newest first. Choosing a commit lists that commit's files; its diffs carry the badge "commit <short> · read-only".
 - **Open in editor:** only inside cc; it opens the file in the user's editor plugin through cc. On Whole worktree file headers (not in a commit, not for a deleted file), on each proposal region in review (at its lines), and per hunk as **Open L6–16** (at the right of its `@@` line) on a proposal card's changes and on "Your changes outside any proposal" in review, and on each hunk of a Whole worktree file (not in a commit, not for a deleted file). A hunk's lines are always working-tree (new-side) lines: its added lines, or for a hunk that only deletes the unchanged lines either side of the removal; a hunk with no lines to show offers the file itself. No hunk links while the worker drafts, in History, in Staged or in a commit.

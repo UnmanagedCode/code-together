@@ -141,6 +141,12 @@ try {
         await open(q({ session: id, view: 'whole' }), page.getByRole('navigation', { name: 'Commits' }));
         if (!phone) await page.getByRole('grid').first().waitFor();
         await shot('whole');
+        // The file tree with a folder collapsed by keyboard (so the focus ring shows on its row).
+        const testFolder = page.getByRole('tree', { name: 'Whole worktree files' }).getByRole('treeitem', { name: 'test', exact: true });
+        await testFolder.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-expanded') === 'false');
+        await shot('whole-tree-collapsed');
         if (phone) {
           await open(q({ session: id, view: 'whole', file: 'src/port.js' }), diffOf('src/port.js'));
           await shot('whole-file');
@@ -149,7 +155,7 @@ try {
         await page.getByRole('button', { name: /Validate the port range/ }).click();
         await page.getByText(/read-only/).first().waitFor({ state: phone ? 'attached' : 'visible' }).catch(() => {});
         if (phone) {
-          await page.getByRole('list', { name: 'Whole worktree files' }).getByRole('button', { name: /port\.js/ }).click();
+          await page.getByRole('tree', { name: 'Whole worktree files' }).getByRole('treeitem', { name: /port\.js/ }).click();
         }
         await diffOf('src/port.js').waitFor();
         await page.getByText(`commit ${commit.short} · read-only`).waitFor();
@@ -564,6 +570,18 @@ try {
       const m = await page.evaluate(layout);
       check('session', m);
       if (height < 480 && m.scrollable <= 0) errors.push(`layout session ${size}: a short viewport must scroll the page to reach the views`);
+      // The file tree: every row (the compacted deep folder chain included) truncates inside its list pane and the viewport.
+      const ft = await page.evaluate(() => {
+        const tree = document.querySelector('[role="tree"]');
+        if (!tree) return { missing: true };
+        const pane = tree.parentElement;
+        const right = Math.min(document.documentElement.clientWidth, pane.getBoundingClientRect().right);
+        return {
+          paneScrolls: pane.scrollWidth - pane.clientWidth,
+          rowsPastEdge: [...tree.querySelectorAll('[role="treeitem"]')].filter((el) => el.getBoundingClientRect().right > right + 0.5).map((el) => el.textContent),
+        };
+      });
+      if (ft.missing || ft.paneScrolls > 0 || ft.rowsPastEdge.length) errors.push(`layout file tree ${size}: ${JSON.stringify(ft)}`);
       await page.screenshot({ path: path.join(outDir, `long-session-${size}.png`), animations: 'disabled', fullPage: height < 480 });
       // The Round tab: a card with a max-length title, an unbroken why and a deep path stays inside the page.
       await page.goto(q({ session: world.long.id }));
