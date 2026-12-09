@@ -1219,57 +1219,74 @@
                 "version": {
                   "type": "integer"
                 },
-                "diff": {
+                "change": {
                   "anyOf": [
                     {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "description": "A line-diff row: context, added or deleted, with its 1-based line number on each side (null on the side it lacks).",
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "ctx",
-                              "add",
-                              "del"
-                            ]
-                          },
-                          "oldN": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "newN": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "text": {
-                            "type": "string"
-                          }
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "integer"
                         },
-                        "required": [
-                          "kind",
-                          "oldN",
-                          "newN",
-                          "text"
-                        ],
-                        "additionalProperties": false
-                      }
+                        "to": {
+                          "type": "integer"
+                        },
+                        "diff": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "description": "A line-diff row: context, added or deleted, with its 1-based line number on each side (null on the side it lacks).",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "ctx",
+                                  "add",
+                                  "del"
+                                ]
+                              },
+                              "oldN": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "newN": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "oldN",
+                              "newN",
+                              "text"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to",
+                        "diff"
+                      ],
+                      "additionalProperties": false
                     },
                     {
                       "type": "null"
                     }
                   ],
-                  "description": "Rows from the version before to the current one; null for v1."
+                  "description": "The spec change this round made: from the version before its first to its last; null when it made none."
                 }
               },
               "required": [
                 "version",
-                "diff"
+                "change"
               ],
               "additionalProperties": false
             },

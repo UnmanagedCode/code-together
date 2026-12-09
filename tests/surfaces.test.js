@@ -96,6 +96,15 @@ test('the convention\'s spawn line carries the playbook and stage; the worker is
   assert.match(conventionText, /Don't paste the spec/);
 });
 
+test('the convention\'s finishing step raises open threads before syncing', () => {
+  // Invariant: the conductor asks the user about open threads before the merge, which can't be undone.
+  const step = conventionText.split('\n').find((l) => l.includes('finishing') && l.includes('sync_worktree'));
+  assert.ok(step, 'the finishing bullet');
+  const sync = step.indexOf('sync_worktree');
+  assert.ok(step.indexOf('still open') !== -1 && step.indexOf('still open') < sync, step);
+  assert.ok(step.indexOf('get_round') !== -1 && step.indexOf('get_round') < sync, step);
+});
+
 test('the worker skill is a Claude Code skill named after its directory', () => {
   const front = skillText.match(/^---\nname: (.+)\ndescription: (.+)\n---\n/);
   assert.ok(front, 'frontmatter with name and description');

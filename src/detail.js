@@ -1,6 +1,6 @@
 import { attempt, refuse, Refusal } from './core/refusals.js';
 import { summaryOf } from './sessions.js';
-import { currentSpec, specView } from './spec.js';
+import { changeView, currentSpec, specChange, specView } from './spec.js';
 import * as store from './core/store.js';
 import { submissionView } from './core/submissions.js';
 import { attributeRound, currentRound, lastSubmitted, liveRound, regionFiles, roundProposals, unproposedHunks, workRegionFiles, workRound } from './rounds.js';
@@ -118,9 +118,9 @@ const defaultRound = (session) => (currentRound(session).state === 'drafting' &&
  * its attributed hunks as they are in the Round view now (the user's edits included), for the round the working tree
  * is attributed to (`workRound`: in review, or the last submitted one while the worker works it), a hunk an entangled
  * group shares in its lowest-id member's only (`patchHunks`); null otherwise, when it is lost, or when nothing of it
- * is left to patch. The spec part is the current version and its diff from
- * the one before. Each proposal names its threads (`threads`, `commented` when one is open); `threads` are the round's
- * (`roundThreads`). The checkout must be readable (its refusal otherwise).
+ * is left to patch. The spec part is the current version and the round's own spec change (`specChange`, with its
+ * diff), null when the round wrote none. Each proposal names its threads (`threads`, `commented` when one is open);
+ * `threads` are the round's (`roundThreads`). The checkout must be readable (its refusal otherwise).
  */
 export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id, async (session, env) => {
   if (n !== undefined && !Number.isInteger(n)) throw new Refusal('INVALID_ARGUMENT', 'round must be an integer');
@@ -129,12 +129,11 @@ export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id,
   const snap = await env.snapshot();
   const live = round === workRound(session) ? attributeRound(session, snap, round) : null;
   const toPatch = live ? patchHunks(live) : new Map();
-  const spec = specView(session, currentSpec(session).v);
   const drafting = round === currentRound(session) && round.state === 'drafting';
   return {
     ok: true,
     round: { n: round.n, state: round.state, choice: round.choice, specVersion: round.specVersion },
-    spec: { version: spec.version, diff: spec.diff },
+    spec: { version: currentSpec(session).v, change: changeView(session, specChange(session, round.n)) },
     proposals: roundProposals(session, round.n).map((p) => {
       const att = round.record?.proposals[p.id] ?? live?.proposals[p.id];
       const { state, edited, lost } = proposalState(p, att);

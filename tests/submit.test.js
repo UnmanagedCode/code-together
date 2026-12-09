@@ -2,14 +2,15 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, worker, conductor } from './_world.js';
+import { execFileSync } from 'node:child_process';
 import { ok, mcp, openPair, reviewRound, world40, a40 } from './_pair.js';
 import { lines } from './_git.js';
 import * as store from '../src/core/store.js';
 import { getSession, roundHistory } from '../src/detail.js';
 import { setVerdict } from '../src/proposals.js';
-import { startThread } from '../src/threads.js';
+import { setThreadStatus, startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
-import { changePlaces, checkResend, composeSubmission, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
+import { changePlaces, checkResend, composeSubmission, previewSubmission, recordResult, threadRow, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
 import { renderPrompt } from '../src/prompt.js';
 import { HUMAN } from '../src/actors.js';
 import { MAX_BODY_CHARS } from '../src/threads.js';
@@ -299,4 +300,25 @@ test('the user\'s changes are placed without spreading their lines into Math.min
   const n = 200_000;
   const hunk = { file: 'big.txt', fileStatus: 'modified', kind: 'text', newStart: 1, lines: Array.from({ length: n }, () => ({ t: 'add', text: 'x' })) };
   assert.deepEqual(changePlaces([hunk]), [{ file: 'big.txt', place: `L1-L${n}` }]);
+});
+
+test('the preview lists every open thread of the session, outdated ones included and resolved ones left out, as thread rows', async () => {
+  // Invariant: Finish's warning lists exactly what is still open, whatever round it was written in.
+  const id = await inReview();
+  const line = (await startThread(id, { anchor: { kind: 'lines', file: 'a.js', startLine: 12 }, body: 'from round 1' })).thread.id;
+  for (const p of ['p1', 'p2', 'p3', 'p4']) await setVerdict(id, p, 'approved');
+  await deliver(id, CONTINUE);
+  const round = await ok('get_round', { session: id }, worker());
+  for (const p of round.proposals) execFileSync('git', ['-C', w.wt.dir, 'apply', '--cached'], { input: p.patch });
+  await ok('mark_staged', { session: id, proposals: round.proposals.map((p) => p.id) }, worker());
+  await ok('ready_round', { session: id }, worker());
+  const session = (await startThread(id, { anchor: { kind: 'session' }, body: 'still open\nmore' })).thread.id;
+  const resolved = (await startThread(id, { anchor: { kind: 'session' }, body: 'settled' })).thread.id;
+  await setThreadStatus(id, resolved, { status: 'resolved' });
+  const spec = (await startThread(id, { anchor: { kind: 'spec', version: 1, startLine: 3 }, body: 'on the spec' })).thread.id;
+  await ok('update_spec', { session: id, spec: '# Other\n', base: 1 }, conductor());
+  const { recap } = await previewSubmission(id, { choice: { ...CONTINUE, finish: true } });
+  const stored = store.read(id).threads;
+  assert.deepEqual(recap.openThreads, [line, session, spec].map((tid) => threadRow(stored.find((t) => t.id === tid))));
+  assert.deepEqual(recap.openThreads.map((t) => [t.id, t.outdated, t.line]), [[line, false, 'from round 1'], [session, false, 'still open'], [spec, true, 'on the spec']]);
 });

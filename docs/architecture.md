@@ -10,10 +10,10 @@
 | `src/sessions.js` | the session record: open, list, close; the summary (`summaryOf`) and whose turn it is (`turnOf`) |
 | `src/detail.js` | the read models: the session detail (`getSession`) and a round (`getRound`) over one snapshot; a submitted round from its record alone (`roundHistory`) |
 | `src/views.js` | the three views and the commit drill-down: `buildSessionSnapshot`, `sessionEnv`, the read and write paths (`viewSession`, `inSession`), `sessionDiff`, `sessionFile` |
-| `src/spec.js` | spec versions: validation (`checkSpec`), the current one (`currentSpec`), one with its diff (`specView`, `getSpecVersion`), writes (`updateSpec`) |
+| `src/spec.js` | spec versions: validation (`checkSpec`), the current one (`currentSpec`), one with its diff (`specView`, `getSpecVersion`), a round's change (`specChange`) and its diff (`changeView`), writes (`updateSpec`) |
 | `src/lineDiff.js` | `lineDiff`: the line diff of spec versions and of proposed → yours edits (pure) |
 | `src/rounds.js` | the round machine: the current round, `newRound`, the last submitted one (`lastSubmitted`), the round the working tree is attributed to (`workRound`), a round's proposals in place order, `ready_round` (`readyRound`), the live attribution of a round (`attributeRound`, `liveRound`) and its prefetch (`roundRegionFiles`, `regionFiles`, `workRegionFiles`), the unproposed hunks |
-| `src/submit.js` | submitting a round: the choice and note checks, the draft (counts, blockers, record), `previewSubmission`, `composeSubmission`, `threadRow`, `specChange`, the delivered-round settle and `recordResult` |
+| `src/submit.js` | submitting a round: the choice and note checks, the draft (counts, blockers, record), `previewSubmission`, `composeSubmission`, `threadRow`, the delivered-round settle and `recordResult` |
 | `src/release.js` | `releaseRound`: the conductor's release of a held round: renders the worker's prompt again, sends it, settles the round |
 | `src/deliver.js` | `sendPrompt`: sends a prompt to a cc session through cc's anonymous MCP REST alias (release only) |
 | `src/prompt.js` | `renderPrompt` (the worker's round prompt), `renderNotice` (the held round's notice to the conductor) and `gateOf` (what holds a round), from the draft (pure, importing only `src/core/text.js`: the UI renders the dialog's preview with it too, `frontend/src/lib/prompt.ts`, which is why `frontend/tsconfig.json` sets `allowJs`) |

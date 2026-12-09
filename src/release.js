@@ -3,8 +3,8 @@ import { needConductor, needNotClosed } from './actors.js';
 import { sendPrompt } from './deliver.js';
 import { renderPrompt } from './prompt.js';
 import { currentRound, roundProposals } from './rounds.js';
-import { currentSpec } from './spec.js';
-import { settle, specChange, threadRow } from './submit.js';
+import { currentSpec, specChange } from './spec.js';
+import { settle, threadRow } from './submit.js';
 import { roundThreads } from './threads.js';
 import { inSession } from './views.js';
 

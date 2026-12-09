@@ -30,6 +30,19 @@ export function specView(session, v) {
   };
 }
 
+/** The spec change of round `n`, `{from, to}` over its versions after v1 that `keep` accepts; null when there are none. */
+export function specChange(session, n, keep = () => true) {
+  const changed = session.spec.filter((v) => v.round === n && v.v > 1 && keep(v));
+  return changed.length ? { from: changed[0].v - 1, to: changed.at(-1).v } : null;
+}
+
+/** A `specChange` with `diff`: the rows from version `from` to version `to`; null when `change` is null. */
+export function changeView(session, change) {
+  if (!change) return null;
+  const { from, to } = change;
+  return { from, to, diff: lineDiff(splitLines(session.spec[from - 1].text), splitLines(session.spec[to - 1].text)) };
+}
+
 /** One version of a session's spec (`specView`), or INVALID_ARGUMENT for a version it does not have. */
 export const getSpecVersion = (id, v) => attempt(() => {
   const session = store.read(id);

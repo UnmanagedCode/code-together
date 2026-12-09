@@ -89,6 +89,8 @@ export interface Recap {
   userChanges: { file: string; place: string }[];
   /** Threads whose newest message is the user's: the worker answers them. */
   threads: number;
+  /** Every open thread of the session: Finish lists them. */
+  openThreads: { id: string; place: string; outdated: boolean; status: string; line: string }[];
   spec: { from: number; to: number } | null;
   /** What would hold the submission for the conductor (see `gateOf`). */
   holds: Holds;
