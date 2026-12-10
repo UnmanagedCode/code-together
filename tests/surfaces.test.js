@@ -16,6 +16,7 @@ const CC_TOOLS = new Set(['spawn_instance', 'send_prompt', 'sync_worktree', 'mer
 const convention = manifest.conventions.find((c) => c.slug === 'pair-in-code-together');
 const conventionText = read(convention.file);
 const skillText = read('skills/pair-session/SKILL.md');
+const front = skillText.match(/^---\nname: (.+)\ndescription: (.+)\n---\n/);
 
 /** Tool-shaped names in a text: `code-together__x`, and snake_case words with an underscore (in code spans or calls). */
 function toolNames(text) {
@@ -117,8 +118,16 @@ test('the convention\'s finishing step raises open threads before syncing', () =
 });
 
 test('the worker skill is a Claude Code skill named after its directory', () => {
-  const front = skillText.match(/^---\nname: (.+)\ndescription: (.+)\n---\n/);
   assert.ok(front, 'frontmatter with name and description');
   assert.equal(front[1], 'pair-session');
   assert.equal(manifest.claudePlugin, '.');
+});
+
+test('the conductor\'s round-1 prompt names the worker skill by its plugin-qualified name', () => {
+  // Invariant: the worker loads the step contract from round 1: the convention's send_prompt line names the skill as
+  // `<plugin id>:<skill name>`, so renaming either breaks this test rather than the session.
+  const send = conventionText.split('\n').find((l) => l.includes('send_prompt'));
+  assert.ok(front, 'frontmatter with name and description');
+  assert.ok(send, 'the send_prompt line');
+  assert.ok(send.includes(`\`${manifest.id}:${front[1]}\``), send);
 });
