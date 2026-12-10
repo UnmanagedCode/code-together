@@ -21,8 +21,11 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 export const specVersion = (id: string, v: number) => api<{ ok: true; spec: SpecVersion }>(`${base(id)}/spec/${v}`);
 export const putSpec = (id: string, body: { text: string; base: number }) =>
   api<{ ok: true; spec: { version: number; at: string; unchanged: boolean } }>(`${base(id)}/spec`, json('PUT', body));
+type VerdictReply = { ok: true; proposal: { id: string; verdict: 'approved' | 'rejected' | null; accepted: string[] } };
 export const putVerdict = (id: string, pid: string, verdict: 'approved' | 'rejected' | null) =>
-  api<{ ok: true; proposal: { id: string; verdict: 'approved' | 'rejected' | null } }>(`${base(id)}/proposals/${encodeURIComponent(pid)}/verdict`, json('PUT', { verdict }));
+  api<VerdictReply>(`${base(id)}/proposals/${encodeURIComponent(pid)}/verdict`, json('PUT', { verdict }));
+export const putAccepted = (id: string, pid: string, body: { hunks: string[]; accepted: boolean }) =>
+  api<VerdictReply>(`${base(id)}/proposals/${encodeURIComponent(pid)}/accepted`, json('PUT', body));
 
 type ThreadReply = { ok: true; thread: Thread };
 /** A human message's answer: its thread, and the update it composed while the worker works (else null). */

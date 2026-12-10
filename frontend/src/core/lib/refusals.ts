@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/lib/refusals.ts; adapted: BACKEND holds code-together's codes the UI can meet; UNREACHABLE names code-together; no STALE_DIFF; BRIDGE_CODES is cc's current sendPrompt set, as the backend's (src/core/submissions.js)
+// Copied from code-review frontend/src/lib/refusals.ts; adapted: BACKEND holds code-together's codes the UI can meet (JOINED_HUNKS and HUNK_UNKNOWN among them); UNREACHABLE names code-together; no STALE_DIFF; BRIDGE_CODES is cc's current sendPrompt set, as the backend's (src/core/submissions.js)
 /** Wording for backend refusal codes (`HTTP_STATUS` in src/core/refusals.js) the UI can meet and cc bridge codes: the one place UI copy for them lives. */
 const BACKEND: Record<string, string> = {
   STORE_UNCONFIGURED: "Session store isn't configured: CONDUCTOR_PLUGIN_DATA_DIR must be an absolute path (cc sets it)",
@@ -22,10 +22,12 @@ const BACKEND: Record<string, string> = {
   BODY_TOO_LARGE: 'The text is too long',
   PROPOSAL_UNKNOWN: 'That proposal is no longer in this round',
   ROUND_NOT_IN_REVIEW: 'This round is not in review: verdicts and submitting wait until the worker readies it',
-  PROPOSAL_LOST: 'This proposal’s lines can’t be found after your edits, so it can’t be approved',
+  PROPOSAL_LOST: 'This proposal’s lines can’t be found after your edits, so it can’t be approved and no hunk of it can be accepted',
+  HUNK_UNKNOWN: 'That hunk is no longer part of this proposal',
   THREAD_UNKNOWN: 'That thread no longer exists',
   ROUND_UNKNOWN: 'That round has not been submitted',
   ENTANGLED_VERDICTS: 'Proposals your edits joined need the same verdict',
+  JOINED_HUNKS: 'Your edit joined an accepted hunk with one that is not: accept or un-accept them together',
   FINISH_NEEDS_COMMIT: 'Finishing lands the worktree: what is approved or staged must be committed',
   SUBMISSION_UNKNOWN: 'That submission no longer exists',
   SUBMISSION_NOT_PENDING: 'That submission was already recorded',

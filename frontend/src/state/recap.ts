@@ -5,10 +5,10 @@ import type { Choice, SessionDetail } from '@/lib/types';
 
 /**
  * What a recap depends on in the session detail: the Round and Staged listings (the user's edits move their `sig`s),
- * the verdicts, the spec version and the threads' messages. A detail poll that changed none of them refetches nothing.
+ * the verdicts and accepted hunks, the spec version and the threads' messages. A detail poll that changed none of them refetches nothing.
  */
 export const recapKey = (d: SessionDetail): string => JSON.stringify([
-  d.views?.round.files.map((f) => f.sig), d.views?.staged.files.length, d.proposals.map((p) => [p.id, p.verdict]), d.spec.version,
+  d.views?.round.files.map((f) => f.sig), d.views?.staged.files.length, d.proposals.map((p) => [p.id, p.verdict, p.accepted]), d.spec.version,
   d.threads.map((t) => [t.id, t.status, t.messages.length, !!t.outdated]),
 ]);
 

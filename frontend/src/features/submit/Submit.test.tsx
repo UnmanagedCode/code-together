@@ -125,7 +125,7 @@ test('what the recap says holds the round shows before any note: the spec change
 test('normal mode: Commit is disabled while nothing is approved or staged, and an empty message leaves it to the worker', async () => {
   // Invariant: Commit needs something to commit (`canCommit`); Continue is asked for until the recap says so.
   installBridge();
-  const n = net({ canCommit: false, counts: { approved: 0, approvedEdited: 0, rejected: 2, noVerdict: 0, lost: 0, userChanges: 0 }, threads: 0, spec: null });
+  const n = net({ canCommit: false, counts: { approved: 0, approvedEdited: 0, rejected: 2, noVerdict: 0, partial: 0, lost: 0, userChanges: 0 }, threads: 0, spec: null });
   openSession();
   const user = userEvent.setup();
   await user.click(await button('Submit round'));
@@ -197,7 +197,7 @@ test.each([
   expect(within(dlg).queryByRole('region', { name: 'Open threads' })).toBeNull();
 });
 
-const EMPTY = { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 0, lost: 0, userChanges: 0 };
+const EMPTY = { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 0, partial: 0, lost: 0, userChanges: 0 };
 
 test('an empty round with staged work: the recap says no proposals, Commit is enabled, and Commit composes {mode: commit}', async () => {
   // Invariant: Commit is reachable from an empty round whose Staged view holds work.
@@ -264,7 +264,8 @@ test('a finish link outside review opens nothing and is dropped', async () => {
 
 test.each<[string, Blocker, string]>([
   ['ENTANGLED_VERDICTS', { code: 'ENTANGLED_VERDICTS', reason: 'r', groups: [['p1', 'p3']] }, 'Your edits joined p1 and p3: give each group the same verdict.'],
-  ['PROPOSAL_LOST', { code: 'PROPOSAL_LOST', reason: 'r', proposals: ['p2'] }, 'p2: its lines can’t be found after your edits. Reject it or clear its verdict.'],
+  ['PROPOSAL_LOST', { code: 'PROPOSAL_LOST', reason: 'r', proposals: ['p2'] }, 'p2: its lines can’t be found after your edits. Un-accept its hunks, and reject it or clear its verdict.'],
+  ['JOINED_HUNKS', { code: 'JOINED_HUNKS', reason: 'r', proposals: ['p3'] }, 'p3: your edit joined an accepted hunk with one that isn’t. Accept or un-accept them together.'],
 ])('a %s blocker is shown inline and disables submitting', async (_code, blocker, text) => {
   // Invariant: the dialog never composes what the backend would refuse for the round's verdicts.
   const n = net({ blockers: [blocker] });
@@ -395,4 +396,22 @@ test('a closed session shows no held banner: nothing is left to submit again', a
   openSession();
   await screen.findByRole('heading', { name: 'Validate the port' });
   expect(screen.queryByLabelText('Held for the conductor')).toBeNull();
+});
+
+test('the recap counts a partly accepted proposal on its own, with how many of its hunks are accepted', async () => {
+  // Invariant: a partly accepted proposal is neither approved nor without a verdict in the recap: it reads as partly
+  // accepted, its accepted hunks of its hunks taken from the prompt input the worker will get.
+  const base = recap();
+  const regions = (...accepted: boolean[]) => accepted.map((a, i) => ({ file: 'a.js', startLine: i * 10 + 1, endLine: i * 10 + 3, accepted: a, edited: false }));
+  net({
+    counts: { approved: 1, approvedEdited: 0, rejected: 0, noVerdict: 0, partial: 1, lost: 0, userChanges: 0 }, threads: 0, spec: null, userChanges: [],
+    prompt: { ...base.prompt, proposals: [
+      { id: 'p1', title: 'One', verdict: 'approved', edited: false, lost: false, regions: regions(false) },
+      { id: 'p2', title: 'Three', verdict: 'rejected', edited: false, lost: false, regions: regions(true, false, true) },
+    ] },
+  });
+  openSession();
+  await userEvent.setup().click(await button('Submit round'));
+  await dialog();
+  expect((await recapReady()).textContent).toBe('1 approved · 1 partly accepted (2 of 3 hunks)');
 });

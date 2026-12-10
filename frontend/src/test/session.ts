@@ -25,8 +25,8 @@ export const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => 
   const h = hunk('a.js', `h-${id}`, `draft ${id}`);
   return {
     id, round: 1, title: `Title ${id}`, why: `Because ${id}`, specRef: null, proposedBy: { kind: 'session', sessionId: 'w1', role: 'worker' },
-    createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, state: 'proposed', edited: false, lost: false, entangled: false, commented: false, outcome: null,
-    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', byFile: null, live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
+    createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, accepted: [], state: 'proposed', edited: false, lost: false, entangled: false, commented: false, outcome: null,
+    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', byFile: null, live: 'unchanged', startLine: 7, endLine: 13, edit: null, liveHunkIds: [h.id] }], liveHunks: [h], entangledWith: [] },
     ...over,
   };
 };
@@ -39,12 +39,12 @@ export const detail = (over: Partial<SessionDetail> = {}, session: Partial<Sessi
 });
 
 export const recap = (over: Partial<Recap> = {}): Recap => ({
-  round: 1, counts: { approved: 2, approvedEdited: 1, rejected: 1, noVerdict: 1, lost: 0, userChanges: 2 },
+  round: 1, counts: { approved: 2, approvedEdited: 1, rejected: 1, noVerdict: 1, partial: 0, lost: 0, userChanges: 2 },
   userChanges: [{ file: 'c.js', place: 'L20' }, { file: 'new.txt', place: '(new file)' }],
   threads: 3, openThreads: [], spec: { from: 1, to: 2 }, holds: { spec: null, threads: [] }, staged: 0, canCommit: true, blockers: [],
   prompt: {
     session: { id: ID, project: 'app', worktree: 'pair', worker: 'w1' }, round: 1,
-    proposals: [{ id: 'p1', title: 'Title p1', verdict: 'approved', edited: false, lost: false, regions: [{ file: 'a.js', startLine: 7, endLine: 13 }] }],
+    proposals: [{ id: 'p1', title: 'Title p1', verdict: 'approved', edited: false, lost: false, regions: [{ file: 'a.js', startLine: 7, endLine: 13, accepted: false, edited: false }] }],
     userChanges: [], spec: null, threads: [],
   },
   noteId: 't1', ...over,

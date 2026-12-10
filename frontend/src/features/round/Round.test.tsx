@@ -26,16 +26,16 @@ const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => {
   const h = hunk('a.js', `h-${id}`, `draft ${id}`);
   return {
     id, round: 1, title: `Title ${id}`, why: `Because **${id}**`, specRef: null, proposedBy: { kind: 'session', sessionId: 'w1', role: 'worker' },
-    createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, state: 'proposed', edited: false, lost: false, entangled: false, commented: false, outcome: null,
-    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', byFile: null, live: 'unchanged', startLine: 7, endLine: 13, edit: null }], liveHunks: [h], entangledWith: [] },
+    createdAt: '2026-01-01T00:00:00.000Z', hunks: [h], verdict: null, accepted: [], state: 'proposed', edited: false, lost: false, entangled: false, commented: false, outcome: null,
+    attribution: { live: 'unchanged', regions: [{ hunkId: h.id, file: 'a.js', kind: 'lines', byFile: null, live: 'unchanged', startLine: 7, endLine: 13, edit: null, liveHunkIds: [h.id] }], liveHunks: [h], entangledWith: [] },
     ...over,
   };
 };
 const edited = proposal('p1', {
   edited: true,
-  attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', byFile: null, live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'live1', 'TEN')], entangledWith: [] },
+  attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', byFile: null, live: 'edited', startLine: 7, endLine: 13, edit: EDIT, liveHunkIds: ['live1'] }], liveHunks: [hunk('a.js', 'live1', 'TEN')], entangledWith: [] },
 });
-const lost = proposal('p2', { lost: true, attribution: { live: 'lost', regions: [{ hunkId: 'h-p2', file: 'b.js', kind: 'lines', byFile: null, live: 'lost', startLine: null, endLine: null, edit: null }], liveHunks: [], entangledWith: [] } });
+const lost = proposal('p2', { lost: true, attribution: { live: 'lost', regions: [{ hunkId: 'h-p2', file: 'b.js', kind: 'lines', byFile: null, live: 'lost', startLine: null, endLine: null, edit: null, liveHunkIds: [] }], liveHunks: [], entangledWith: [] } });
 const tangled = (id: string, other: string) => proposal(id, { entangled: true, attribution: { ...proposal(id).attribution!, entangledWith: [other] } });
 
 function detail(state: SessionSummary['round']['state'], over: Partial<SessionDetail> = {}): SessionDetail {
@@ -304,7 +304,7 @@ test("a proposal whose file is attributed as a whole says the user's edit there 
   // reject still asks before reverting the edit.
   const whole = (id: string, file: string, byFile: 'tooLarge' | 'readLimit') => proposal(id, {
     edited: true,
-    attribution: { live: 'edited', regions: [{ hunkId: `h-${id}`, file, kind: 'file', byFile, live: 'edited', startLine: null, endLine: null, edit: null }], liveHunks: [hunk(file, `h-${id}`, 'ten'), hunk(file, `u-${id}`, 'mine', 5000)], entangledWith: [] },
+    attribution: { live: 'edited', regions: [{ hunkId: `h-${id}`, file, kind: 'file', byFile, live: 'edited', startLine: null, endLine: null, edit: null, liveHunkIds: [`h-${id}`, `u-${id}`] }], liveHunks: [hunk(file, `h-${id}`, 'ten'), hunk(file, `u-${id}`, 'mine', 5000)], entangledWith: [] },
   });
   const api = backend(() => detail('review', { proposals: [whole('p5', 'big.txt', 'tooLarge'), whole('p6', 'b.txt', 'readLimit')] }));
   open();
@@ -341,4 +341,173 @@ test('a spec version written while the user edits is never overwritten unseen: t
   expect(await within(spec).findByText(/then save to replace it/)).toBeTruthy();
   await user.click(within(spec).getByRole('button', { name: 'Save as v4' }));
   await waitFor(() => expect(api.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ text: 'mine', base: 2 }, { text: 'mine', base: 3 }]));
+});
+
+// A proposal of three frozen hunks (a.js L4, a.js L30, b.js L8), each region holding its own live hunk.
+const Q = [hunk('a.js', 'q-a1', 'one', 4), hunk('a.js', 'q-a2', 'two', 30), hunk('b.js', 'q-b1', 'three', 8)];
+const region = (h: FileHunk, over: Partial<Proposal['attribution'] & object>['regions'] extends (infer R)[] | undefined ? Partial<R> : never = {}) => ({
+  hunkId: h.id, file: h.file, kind: 'lines' as const, byFile: null, live: 'unchanged' as const, startLine: 1, endLine: 7, edit: null, liveHunkIds: [h.id], ...over,
+});
+const three = (over: Partial<Proposal> = {}) => proposal('q1', {
+  hunks: Q, attribution: { live: 'unchanged', regions: Q.map((h) => region(h)), liveHunks: Q, entangledWith: [] }, ...over,
+});
+
+/** A session in review holding `p`, whose verdict and accept writes update it as the backend's normal form would. */
+function judging(p: Proposal) {
+  let current = detail('review', { proposals: [p] });
+  const api = backend(() => current, (u, init) => {
+    const body = JSON.parse(String(init!.body));
+    const q = current.proposals[0];
+    const all = q.hunks.map((h) => h.id);
+    const was = q.verdict === 'approved' ? all : q.accepted;
+    let next: Proposal;
+    if (u.pathname.endsWith('/accepted')) {
+      const acc = all.filter((h) => (body.accepted ? [...was, ...body.hunks] : was.filter((x) => !body.hunks.includes(x))).includes(h));
+      const approved = acc.length === all.length;
+      const verdict = approved ? 'approved' : q.verdict === 'approved' ? null : q.verdict;
+      next = { ...q, verdict, state: verdict ?? 'proposed', accepted: approved ? [] : acc };
+    } else next = { ...q, verdict: body.verdict, state: body.verdict ?? 'proposed', accepted: body.verdict === 'approved' ? [] : q.accepted };
+    current = { ...current, proposals: [next] };
+    return { ok: true, proposal: { id: q.id, verdict: next.verdict, accepted: next.accepted } };
+  });
+  return { api, puts: () => api.calls.filter((c) => c.method === 'PUT').map((c) => [c.url.pathname.split('/').pop(), c.body]) };
+}
+const qCard = () => screen.getByRole('article', { name: /Title q1/ });
+const grid = (file: string) => within(qCard()).getByRole('grid', { name: `Changes in ${file}` });
+
+test('Accept sends the hunk\'s frozen ids and collapses it to one row, focus on its expand button; expanding shows its lines; Un-accept reopens it, focus on Accept', async () => {
+  // Invariant: the accept unit is a displayed hunk (its regions' frozen hunk ids go to PUT …/accepted); an accepted hunk
+  // collapses to a row that expands (aria-expanded, aria-controls its rowgroup) and un-accepts; keyboard focus moves to
+  // the control that replaces the one pressed.
+  const { puts } = judging(three());
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  within(qCard()).getByRole('button', { name: 'Accept L4 of a.js' }).focus();
+  await user.keyboard('{Enter}');
+  const expand = await within(grid('a.js')).findByRole('button', { name: /^✓ Accepted · L4 · \+1 −1$/ });
+  await waitFor(() => expect(document.activeElement).toBe(expand));
+  expect(puts()).toEqual([['accepted', { hunks: ['q-a1'], accepted: true }]]);
+  expect(expand.getAttribute('aria-expanded')).toBe('false');
+  expect(document.getElementById(expand.getAttribute('aria-controls')!)?.getAttribute('role')).toBe('rowgroup');
+  expect(grid('a.js').textContent).not.toContain('one');
+  expect(grid('a.js').textContent).toContain('two');
+  expect(within(qCard()).getByText('Partly accepted · 1 of 3')).toBeTruthy();
+
+  await user.click(expand);
+  expect(grid('a.js').textContent).toContain('one');
+  expect(within(qCard()).getByRole('button', { name: 'Accept L4 of a.js' }).getAttribute('aria-pressed')).toBe('true');
+  await user.click(within(qCard()).getByRole('button', { name: 'Collapse L4 of a.js' }));
+  expect(grid('a.js').textContent).not.toContain('one');
+
+  await user.click(within(qCard()).getByRole('button', { name: 'Un-accept L4 of a.js' }));
+  await waitFor(() => expect(document.activeElement).toBe(within(qCard()).getByRole('button', { name: 'Accept L4 of a.js' })));
+  expect(within(qCard()).getByRole('button', { name: 'Accept L4 of a.js' }).getAttribute('aria-pressed')).toBe('false');
+  expect(puts().at(-1)).toEqual(['accepted', { hunks: ['q-a1'], accepted: false }]);
+  expect(within(qCard()).getByText('No verdict')).toBeTruthy();
+});
+
+test('Approve collapses every hunk, an expanded one included; Reject reads Reject rest while hunks are accepted', async () => {
+  // Invariant: approval accepts every hunk, so every hunk collapses; with hunks accepted, Reject names what it rejects.
+  judging(three({ accepted: ['q-a1'] }));
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  expect(within(qCard()).getByRole('button', { name: 'Reject the rest of q1' }).textContent).toBe('Reject rest');
+  await user.click(within(grid('a.js')).getByRole('button', { name: /^✓ Accepted · L4/ }));
+  expect(grid('a.js').textContent).toContain('one');
+  await user.click(within(qCard()).getByRole('button', { name: 'Approve' }));
+  await waitFor(() => expect(within(qCard()).getAllByRole('button', { name: /^✓ Accepted/ })).toHaveLength(3));
+  expect([grid('a.js').textContent, grid('b.js').textContent].join()).not.toMatch(/one|two|three/);
+  expect(within(qCard()).getByRole('button', { name: 'Reject' })).toBeTruthy();
+});
+
+test.each<[string, Partial<Proposal>, string]>([
+  ['some accepted, no verdict', { accepted: ['q-a1', 'q-b1'] }, 'Partly accepted · 2 of 3'],
+  ['some accepted, the rest rejected', { accepted: ['q-a1'], verdict: 'rejected', state: 'rejected' }, '1 of 3 accepted · rest rejected'],
+  ['some accepted, staged', { accepted: ['q-a1'], state: 'staged', outcome: { value: 'staged', sha: null } }, 'Staged · 1 of 3 hunks'],
+])('the chip of a proposal with %s says how many hunks are accepted', async (_what, over, text) => {
+  // Invariant: a partly accepted proposal's chip reads as such, never as plain No verdict, Rejected or Staged.
+  backend(() => detail('review', { proposals: [three(over)] }));
+  open();
+  expect(within(await card('q1')).getByText(text)).toBeTruthy();
+});
+
+test.each<[string, string, boolean]>([
+  ['an accepted region holds the edit', 'q-a1', false],
+  ['the rest holds the edit', 'q-a2', true],
+])('Reject rest asks first only when the rest holds the user\'s edit: %s', async (_what, editedId, asks) => {
+  // Invariant: rejecting the rest reverts only unaccepted regions, so only an edit there is confirmed before the verdict is written.
+  const p = three({ accepted: ['q-a1'], edited: true, attribution: { live: 'edited', regions: Q.map((h) => region(h, h.id === editedId ? { live: 'edited', edit: EDIT } : {})), liveHunks: Q, entangledWith: [] } });
+  const { puts } = judging(p);
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  await user.click(within(qCard()).getByRole('button', { name: 'Reject the rest of q1' }));
+  if (asks) {
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain('Rejecting reverts the rest of this proposal, including your edit. Accepted hunks are kept.');
+    expect(puts()).toEqual([]);
+    await user.click(within(dlg).getByRole('button', { name: 'Reject rest' }));
+  }
+  await waitFor(() => expect(puts()).toEqual([['verdict', { verdict: 'rejected' }]]));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('a hunk an edit joined across an accepted and an unaccepted region says so, stays open, and Accept accepts both', async () => {
+  // Invariant: a live hunk is accepted whole: a mixed one shows aria-pressed="mixed" and its note, and pressing Accept
+  // sends every region holding it.
+  const joined = hunk('a.js', 'j1', 'joined', 20);
+  const p = three({ accepted: ['q-a1'], attribution: { live: 'edited', regions: [region(Q[0], { liveHunkIds: ['j1'] }), region(Q[1], { liveHunkIds: ['j1'] }), region(Q[2])], liveHunks: [joined, Q[2]], entangledWith: [] } });
+  const { puts } = judging(p);
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  const accept = within(qCard()).getByRole('button', { name: 'Accept L20 of a.js' });
+  expect(accept.getAttribute('aria-pressed')).toBe('mixed');
+  expect(grid('a.js').textContent).toContain('joined');
+  expect(qCard().textContent).toContain('Your edit joined an accepted hunk with this one');
+  await user.click(accept);
+  await waitFor(() => expect(puts()).toEqual([['accepted', { hunks: ['q-a1', 'q-a2'], accepted: true }]]));
+});
+
+test.each<[string, SessionSummary['round']['state'], Partial<Proposal>]>([
+  ['a drafting proposal has no Accept', 'drafting', { attribution: null }],
+  ['a lost proposal\'s Accept is disabled with the reason', 'review', { lost: true }],
+])('%s', async (_what, state, over) => {
+  // Invariant: nothing is accepted before review, and no hunk of a lost proposal can be accepted.
+  backend(() => detail(state, { proposals: [three(over)] }));
+  open();
+  const c = await card('q1');
+  const accept = within(c).queryByRole('button', { name: 'Accept L4 of a.js' }) as HTMLButtonElement | null;
+  if (state === 'drafting') expect(accept).toBeNull();
+  else expect([accept?.disabled, accept?.title]).toEqual([true, 'Its lines can’t be found, so no hunk of it can be accepted']);
+});
+
+test('a routed line thread on a collapsed hunk expands that hunk to show it; a collapsed hunk counts its threads', async () => {
+  // Invariant: a thread= link still lands on its lines inside an accepted hunk; collapsed, the hunk's row counts the line threads ending on it.
+  const t = { id: 't7', anchor: { kind: 'lines' as const, file: 'a.js', startLine: 30, endLine: 30, round: 1, linesHash: 'h', drifted: false }, quote: ['two'], status: 'open' as const,
+    outdated: null, openedBy: { kind: 'human' as const }, createdAt: 'x', messages: [{ id: 'm1', author: { kind: 'human' as const }, body: 'about two', at: 'x', round: 1 }] };
+  backend(() => detail('review', { proposals: [three({ accepted: ['q-a1', 'q-a2'] })], threads: [t] }));
+  history.replaceState(null, '', `?session=${ID}&thread=t7`);
+  render(<App />);
+  await card('q1');
+  await waitFor(() => expect(grid('a.js').textContent).toContain('about two'));
+  expect(within(grid('a.js')).getByRole('button', { name: 'Collapse L30 of a.js' }).getAttribute('aria-expanded')).toBe('true');
+  expect(within(grid('a.js')).getByRole('button', { name: /^✓ Accepted · L4/ })).toBeTruthy();
+  await userEvent.setup().click(within(grid('a.js')).getByRole('button', { name: 'Collapse L30 of a.js' }));
+  expect(within(grid('a.js')).getByRole('button', { name: '✓ Accepted · L30 · +1 −1 · 1 thread' })).toBeTruthy();
+});
+
+test('an expanded accepted hunk stays expanded across a detail refetch', async () => {
+  // Invariant: expansion is keyed by the hunk's frozen region ids, which a poll does not change.
+  judging(three({ accepted: ['q-a1'] }));
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  await user.click(within(grid('a.js')).getByRole('button', { name: /^✓ Accepted · L4/ }));
+  act(() => FakeEventSource.last!.emit({ id: ID, rev: 9 }));
+  await waitFor(() => expect(grid('a.js').textContent).toContain('one'));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(within(qCard()).getByRole('button', { name: 'Collapse L4 of a.js' })).toBeTruthy();
 });

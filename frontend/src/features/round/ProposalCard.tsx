@@ -1,5 +1,5 @@
-import { CheckIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react';
-import { useState } from 'react';
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MessageSquarePlusIcon, Undo2Icon, XIcon } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,10 +8,14 @@ import { FilePath } from '@/core/diff/FileDiff';
 import { Composer } from '@/core/threads/Composer';
 import { Markdown } from '@/core/threads/Markdown';
 import { ThreadCard } from '@/core/threads/ThreadCard';
+import { onLines } from '@/core/lib/ranges';
 import { openFileLink } from '@/lib/openLink';
+import { useRoute } from '@/lib/route';
 import type { ByFile, FileHunk, Proposal, SessionSummary, Thread } from '@/lib/types';
 import { useThreads } from '@/state/threads';
-import { byFile, Hunks, RowDiff } from './Hunks';
+import { byFile, Hunks, RowDiff, type HunkDecor } from './Hunks';
+import { hunkSpan } from './HunkLink';
+import { hunkAccept, lineCounts, onHunk, type HunkAccept } from './accepts';
 import { commentHint } from '@/features/threads/route';
 
 export type Verdict = 'approved' | 'rejected' | null;
@@ -50,40 +54,157 @@ function places(p: Proposal, session: SessionSummary, past: boolean): Place[] {
   });
 }
 
+type Chip = { text: string; variant: 'secondary' | 'success' | 'destructive' | 'info' | 'warning' };
+
+/** The state chip: before review just "Proposed"; a partly accepted proposal says how many of its hunks are accepted. */
+function chipOf(p: Proposal, review: boolean, past: boolean): Chip {
+  if (p.state === 'proposed' && !review && !past) return { text: 'Proposed', variant: 'secondary' };
+  const n = p.accepted.length;
+  if (!n) return STATE[p.state];
+  const of = `${n} of ${p.hunks.length}`;
+  if (p.state === 'proposed') return { text: `Partly accepted · ${of}`, variant: 'success' };
+  if (p.state === 'rejected') return { text: `${of} accepted · rest rejected`, variant: 'warning' };
+  return { ...STATE[p.state], text: `${STATE[p.state].text} · ${of} hunks` };
+}
+
+/** Where a hunk is, for labels: "L10–14 of a.js", or the file alone for a hunk with no lines. */
+const hunkWhere = (h: FileHunk) => {
+  const span = hunkSpan(h);
+  return span ? `${lineRange(span.line, span.endLine)} of ${h.file}` : h.file;
+};
+
 /**
  * One proposal: what (title, state), where (its regions, with Open in editor), why (markdown), the changes (live in
  * review: the worker's draft with the user's edits), the user's edit as proposed → yours, and the verdict buttons (in
  * review; pressing the current verdict again clears it). Rejecting an edited proposal asks first: it reverts the edit too.
- * Its threads follow, with a Comment button for a new one; `linesOf(file)`: the line threads its live changes show (in
- * review, where the lines can also be selected to start one). `past`: a submitted round's card in History, as its record
- * froze it — its threads are the record's (`past.threads`), with what the worker did since as the state chip.
+ * In review each hunk has an Accept toggle (`onAccept`, answering whether the write landed): an accepted hunk (every
+ * hunk of an approved proposal) collapses to one row, re-expandable, with Un-accept; focus follows each toggle to the
+ * control that replaces it; with hunks accepted, Reject reads Reject rest. Its threads follow, with a Comment button for
+ * a new one; `linesOf(file)`: the line threads its live changes show (in review, where the lines can also be selected to
+ * start one; a collapsed hunk counts its own, and a routed thread on its lines expands it). `past`: a submitted round's
+ * card in History, as its record froze it — its threads are the record's (`past.threads`), with what the worker did
+ * since as the state chip; its accepted hunks collapse and expand, read-only.
  */
-export function ProposalCard({ proposal: p, session, review, busy, onVerdict, linesOf, past }: {
-  proposal: Proposal; session: SessionSummary; review: boolean; busy: boolean; onVerdict: (v: Verdict) => void; linesOf?: (file: string) => Thread[];
+export function ProposalCard({ proposal: p, session, review, busy, onVerdict, onAccept, linesOf, past }: {
+  proposal: Proposal; session: SessionSummary; review: boolean; busy: boolean; onVerdict: (v: Verdict) => void;
+  onAccept?: (hunks: string[], accepted: boolean) => Promise<boolean>; linesOf?: (file: string) => Thread[];
   past?: { threads: string[] };
 }) {
   const [confirm, setConfirm] = useState(false);
   const [composing, setComposing] = useState(false);
+  // Accepted hunks the user expanded, by accept key (`hunkAccept`); the rest of the accepted ones show collapsed.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  // The control to focus once it renders (after an accept lands and the detail refetches): `${what}:${key}`.
+  const [focusTo, setFocusTo] = useState<string | null>(null);
+  const article = useRef<HTMLElement>(null);
+  const uid = useId();
   const { threads, writable } = useThreads();
+  const routed = useRoute().thread;
   const mine = threads.filter((t) => t.anchor.kind === 'proposal' && t.anchor.proposalId === p.id && (!past || past.threads.includes(t.id)));
-  // Before review there is nothing to judge yet: a proposal is just that.
-  const chip = p.state === 'proposed' && !review && !past ? { text: 'Proposed', variant: 'secondary' as const } : STATE[p.state];
+  const chip = chipOf(p, review, !!past);
   const sha = p.state === 'committed' && p.outcome?.sha ? ` ${p.outcome.sha.slice(0, 7)}` : '';
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
-  const edits = (p.attribution?.regions ?? []).filter((r) => r.edit);
+  const accepting = review && !!p.attribution && !!onAccept;
+  const units = new Map(shown.map((h) => [h.id, p.attribution ? hunkAccept(p, h) : null]));
+  const collapsed = (a: HunkAccept | null | undefined) => a?.state === 'accepted' && !expanded.has(a.key);
+  const hidden = new Set(shown.filter((h) => collapsed(units.get(h.id))).map((h) => h.id));
+  // An edit row shows while one of the hunks its region holds is open (or it holds none).
+  const edits = (p.attribution?.regions ?? []).filter((r) => r.edit && (!r.liveHunkIds.length || r.liveHunkIds.some((id) => !hidden.has(id))));
   // Edited files attributed as a whole: the card says why there is no proposed → yours comparison.
   const uncompared = [...new Map((p.attribution?.regions ?? []).filter((r) => r.byFile && r.live === 'edited').map((r) => [r.file, r.byFile!])).entries()];
+  const partly = p.accepted.length > 0;
+  // With hunks accepted, rejecting reverts only the rest: it asks first when the rest holds the user's edit.
+  const restEdited = (p.attribution?.regions ?? []).some((r) => !p.accepted.includes(r.hunkId) && r.live === 'edited');
+  const asks = partly ? restEdited : p.edited;
+
+  // A routed line thread ending on an accepted hunk's lines expands that hunk once, so its card can land there.
+  const routedThread = routed ? threads.find((t) => t.id === routed) : undefined;
+  const routedEnd = routedThread && onLines(routedThread) && routedThread.anchor.kind === 'lines' ? routedThread.anchor : null;
+  const routedHunk = routedEnd ? shown.find((h) => h.file === routedEnd.file && onHunk(h, routedEnd.endLine) && units.get(h.id)?.state === 'accepted') : undefined;
+  const routedKey = routedHunk && units.get(routedHunk.id)?.key;
+  useEffect(() => {
+    if (routedKey) setExpanded((s) => (s.has(routedKey) ? s : new Set([...s, routedKey])));
+  }, [routedKey]);
+  useEffect(() => {
+    if (!focusTo) return;
+    const el = article.current?.querySelector<HTMLElement>(`[data-focus="${focusTo}"]`);
+    if (el) { el.focus(); setFocusTo(null); }
+  });
+
+  const toggleOpen = (key: string, open: boolean) => setExpanded((s) => {
+    const next = new Set(s);
+    if (open) next.add(key); else next.delete(key);
+    return next;
+  });
+  const accept = async (a: HunkAccept, on: boolean) => {
+    if (busy || !onAccept) return;
+    if (on) toggleOpen(a.key, false);
+    if (await onAccept(a.hunkIds, on)) setFocusTo(`${on ? 'expand' : 'accept'}:${a.key}`);
+  };
   // While a verdict is being written the buttons stay focusable (aria-disabled) and presses are ignored: a disabled
   // button would drop keyboard focus to the page.
   const press = (v: Exclude<Verdict, null>) => {
     if (busy) return undefined;
     if (p.verdict === v) return onVerdict(null);
-    if (v === 'rejected' && p.edited) return setConfirm(true);
+    if (v === 'rejected' && asks) return setConfirm(true);
+    if (v === 'approved') setExpanded(new Set());
     return onVerdict(v);
   };
+
+  /** How hunk `h` shows: collapsed to its row once accepted, else with its Accept toggle (and Collapse once accepted). */
+  const decor = (h: FileHunk): HunkDecor | undefined => {
+    const a = units.get(h.id);
+    if (!a || (!accepting && a.state !== 'accepted')) return undefined;
+    const id = `${uid}-${a.key}`;
+    const where = hunkWhere(h);
+    if (collapsed(a)) {
+      const { add, del } = lineCounts(h);
+      const span = hunkSpan(h);
+      const n = h.kind === 'text' ? (linesOf?.(h.file) ?? []).filter((t) => onLines(t) && onHunk(h, t.anchor.endLine)).length : 0;
+      const label = ['✓ Accepted', span && lineRange(span.line, span.endLine), `+${add} −${del}`, a.edited && 'your edit', n > 0 && `${n} thread${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+      return {
+        id,
+        collapsed: (
+          <div role="row" className="flex">
+            <div role="gridcell" className="flex min-w-0 flex-1 flex-wrap items-center gap-2 bg-success/10 px-3 py-1 font-sans">
+              <button type="button" data-focus={`expand:${a.key}`} aria-expanded={false} aria-controls={id}
+                className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs text-success outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => toggleOpen(a.key, true)}>
+                <ChevronDownIcon className="size-3.5 shrink-0" /><span className="min-w-0 wrap-anywhere">{label}</span>
+              </button>
+              {accepting && (
+                <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="ghost" aria-label={`Un-accept ${where}`} aria-disabled={busy || undefined} onClick={() => accept(a, false)}>
+                  <Undo2Icon />Un-accept
+                </Button>
+              )}
+            </div>
+          </div>
+        ),
+      };
+    }
+    const extra: ReactNode = (
+      <>
+        {accepting && (
+          <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant={a.state === 'accepted' ? 'default' : 'outline'} data-focus={`accept:${a.key}`} aria-label={`Accept ${where}`}
+            aria-pressed={a.state === 'accepted' ? true : a.state === 'mixed' ? 'mixed' : false} aria-disabled={busy || undefined}
+            disabled={p.lost && a.state !== 'accepted'} title={p.lost ? 'Its lines can’t be found, so no hunk of it can be accepted' : undefined}
+            onClick={() => accept(a, a.state !== 'accepted')}>
+            <CheckIcon />Accept
+          </Button>
+        )}
+        {a.state === 'accepted' && (
+          <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="ghost" aria-expanded aria-controls={id} aria-label={`Collapse ${where}`} onClick={() => toggleOpen(a.key, false)}>
+            <ChevronUpIcon />Collapse
+          </Button>
+        )}
+      </>
+    );
+    const note = a.state === 'mixed' ? <p className="px-3 py-1 font-sans text-xs text-muted-foreground">Your edit joined an accepted hunk with this one: accept or un-accept them together.</p> : undefined;
+    return { id, extra, note };
+  };
+
   const titleId = `proposal-${p.id}`;
   return (
-    <article aria-labelledby={titleId} className="flex flex-col gap-2 rounded-lg border bg-card p-3">
+    <article ref={article} aria-labelledby={titleId} className="flex flex-col gap-2 rounded-lg border bg-card p-3">
       <header className="flex flex-wrap items-center gap-2">
         <Badge variant="outline" className="font-mono">{p.id}</Badge>
         <h3 id={titleId} className="min-w-0 flex-1 basis-40 font-semibold wrap-anywhere">{p.title}</h3>
@@ -112,7 +233,10 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
       {p.entangled && p.attribution && (
         <Alert><AlertDescription>Your edit joined this with {p.attribution.entangledWith.join(', ')}{past ? '.' : ': give them the same verdict.'}</AlertDescription></Alert>
       )}
-      {shown.length ? byFile(shown).map((g) => <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={review ? { project: session.project, worktree: session.worktree } : undefined} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />)
+      {shown.length ? byFile(shown).map((g) => (
+        <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={review ? { project: session.project, worktree: session.worktree } : undefined} threads={linesOf?.(g.file)}
+          commentable={!!linesOf && writable} decor={p.attribution ? decor : undefined} />
+      ))
         : <p className="text-sm text-muted-foreground">{past ? 'No changes were left here when the round was submitted.' : 'No changes left here in the working tree.'}</p>}
       {edits.map((r) => (
         <section key={r.hunkId} aria-label={`Your edit in ${r.file}`} className="flex flex-col gap-1">
@@ -136,8 +260,9 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
             title={p.lost ? 'Its lines can’t be found, so it can’t be approved' : undefined} onClick={() => press('approved')}>
             <CheckIcon />Approve
           </Button>
-          <Button size="sm" variant={p.verdict === 'rejected' ? 'destructive' : 'outline'} aria-pressed={p.verdict === 'rejected'} aria-disabled={busy || undefined} onClick={() => press('rejected')}>
-            <XIcon />Reject
+          <Button size="sm" variant={p.verdict === 'rejected' ? 'destructive' : 'outline'} aria-pressed={p.verdict === 'rejected'} aria-disabled={busy || undefined}
+            aria-label={partly ? `Reject the rest of ${p.id}` : undefined} onClick={() => press('rejected')}>
+            <XIcon />{partly ? 'Reject rest' : 'Reject'}
           </Button>
         </div>
       )}
@@ -148,12 +273,12 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, li
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reject {p.id}?</DialogTitle>
-            <DialogDescription>Rejecting reverts this region, including your edit.</DialogDescription>
+            <DialogTitle>{partly ? `Reject the rest of ${p.id}?` : `Reject ${p.id}?`}</DialogTitle>
+            <DialogDescription>{partly ? 'Rejecting reverts the rest of this proposal, including your edit. Accepted hunks are kept.' : 'Rejecting reverts this region, including your edit.'}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => { setConfirm(false); onVerdict('rejected'); }}>Reject</Button>
+            <Button variant="destructive" onClick={() => { setConfirm(false); onVerdict('rejected'); }}>{partly ? 'Reject rest' : 'Reject'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
