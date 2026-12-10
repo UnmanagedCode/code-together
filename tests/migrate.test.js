@@ -146,3 +146,15 @@ test('STEPS give a session stored before per-hunk accepts every accepted list, l
   await migrateStore(STEPS);
   assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
 });
+
+test('STEPS migrate a session whose frozen prompt input lists a proposal without regions', async () => {
+  // Invariant: a frozen input proposal missing `regions` (absent or null) does not abort the per-hunk step, so the rest
+  // of the session still gains its accepted lists.
+  const sub = (id, regions) => ({ id, kind: 'round', round: 1, status: 'delivered', gate: null, prompt: 'x', heldAt: null,
+    frozen: { input: { round: 1, proposals: [{ id: 'p1', title: 'T', verdict: null, edited: false, lost: false, ...regions }] }, verdicts: { p1: null }, record: null, choice: null } });
+  const base = { proposals: [{ id: 'p1', round: 1, verdict: null }], nextProposal: 2, threads: [], nextThread: 1, nextSubmission: 3, rounds: [{ n: 1, record: null }] };
+  seed('s-000000000a', { ...base, submissions: [sub('s1', {}), sub('s2', { regions: null })] });
+  await migrateStore(STEPS);
+  const a = store.read('s-000000000a');
+  assert.deepEqual([a.proposals[0].accepted, a.submissions.map((x) => x.frozen.accepted), a.rev], [[], [{ p1: [] }, { p1: [] }], 4]);
+});

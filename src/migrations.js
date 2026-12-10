@@ -43,7 +43,7 @@ export const STEPS = [
       if (!f) continue;
       if (f.accepted === undefined) f.accepted = Object.fromEntries(Object.keys(f.verdicts ?? {}).map((pid) => [pid, []]));
       for (const p of f.input?.proposals ?? []) {
-        p.regions.forEach((g, k) => {
+        (p.regions ?? []).forEach((g, k) => {
           if (g.accepted === undefined) g.accepted = false;
           if (g.edited === undefined) g.edited = f.record?.proposals[p.id]?.regions[k]?.live === 'edited';
         });

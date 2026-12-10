@@ -1,7 +1,7 @@
 import { attempt, refuse, Refusal } from './core/refusals.js';
 import { bump, needNotClosed, needWorker } from './actors.js';
 import { trimEnd } from './attribution.js';
-import { proposalState, regionVerdict } from './proposals.js';
+import { proposalState, regionJudge } from './proposals.js';
 import { attributeRound, lastSubmitted, roundProposals, roundRegionFiles } from './rounds.js';
 import { inSession } from './views.js';
 
@@ -19,8 +19,11 @@ const regionText = (anchor, r) => {
   return r.live === 'unchanged' ? anchor.lines : r.edit.filter((row) => row.kind !== 'del').map((row) => row.text);
 };
 
-/** Whether the region of frozen hunk `hunkId` of proposal `pid` was approved in `round`'s record (whole, or the hunk accepted). */
-const approvedIn = (round, pid, hunkId) => regionVerdict(round.record.proposals[pid], hunkId) === 'approved';
+/** Whether a region of proposal `pid` was approved in `round`'s record (whole, or its hunk accepted), by its frozen hunk id. */
+const approvedIn = (round, pid) => {
+  const verdictOf = regionJudge(round.record.proposals[pid]);
+  return (hunkId) => verdictOf(hunkId) === 'approved';
+};
 
 /**
  * Each of `pids` (proposals `byId`) with an approved `lines` region whose working-tree lines (`live`, the round attributed
@@ -31,8 +34,9 @@ function notAsApproved(round, live, byId, pids) {
   return pids.map((pid) => {
     const was = round.record.proposals[pid].regions;
     const now = live.proposals[pid].regions;
+    const isApproved = approvedIn(round, pid);
     const regions = byId.get(pid).regions.flatMap((r, k) => {
-      if (!approvedIn(round, pid, r.hunkId) || !byLine(was[k]) || !byLine(now[k])) return [];
+      if (!isApproved(r.hunkId) || !byLine(was[k]) || !byLine(now[k])) return [];
       const approved = regionText(r.anchor, was[k]);
       const text = regionText(r.anchor, now[k]);
       return text && sameText(text, approved) ? [] : [{ file: r.file, approved }];
@@ -70,7 +74,8 @@ export const markStaged = (id, pids, caller) => attempt(() => inSession(id, asyn
     return { ...refuse('NOT_AS_APPROVED', `${drifted.map((x) => x.id).join(', ')} ${one ? 'differs' : 'differ'} in the working tree from what the user approved: put the approved lines back (details: regions[].approved), then stage ${one ? 'its' : 'their'} patch`), proposals: drifted };
   }
   const unstaged = (pid) => {
-    const held = new Set(live.proposals[pid].regions.filter((g) => approvedIn(round, pid, g.hunkId)).flatMap((g) => g.liveHunkIds));
+    const isApproved = approvedIn(round, pid);
+    const held = new Set(live.proposals[pid].regions.filter((g) => isApproved(g.hunkId)).flatMap((g) => g.liveHunkIds));
     return live.proposals[pid].liveHunks.filter((h) => held.has(h.id)).map((h) => h.id);
   };
   const left = pids.map((pid) => ({ id: pid, hunks: unstaged(pid) })).filter((x) => x.hunks.length);

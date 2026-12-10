@@ -4,7 +4,7 @@ import { changeView, currentSpec, specChange, specView } from './spec.js';
 import * as store from './core/store.js';
 import { submissionView } from './core/submissions.js';
 import { attributeRound, currentRound, lastSubmitted, liveRound, regionFiles, roundProposals, unproposedHunks, workRegionFiles, workRound } from './rounds.js';
-import { proposalState, regionVerdict } from './proposals.js';
+import { proposalState, regionJudge } from './proposals.js';
 import { patchOf } from './patch.js';
 import { fileEntry, viewSession, VIEWS } from './views.js';
 import { proposalThreads, roundThreads, threadView } from './threads.js';
@@ -112,15 +112,21 @@ function patchHunks(live) {
 
 /**
  * A partly accepted proposal's patch hunks (`patchHunks`'s) split by its live `regions` (`liveHunkIds`): `acceptedPatch`,
- * the hunks every region holding them is approved for (`regionVerdict` of `judged`, {verdict, accepted}), and
+ * the hunks every region holding them is approved for (`regionJudge` of `judged`, {verdict, accepted}), and
  * `restPatch`, the others; both null unless it has accepted hunks.
  */
 function splitPatches(hunks, regions, judged, files) {
   if (!judged.accepted.length || !hunks) return { acceptedPatch: null, restPatch: null };
-  const accepted = (h) => {
-    const holding = regions.filter((g) => g.liveHunkIds.includes(h.id));
-    return holding.length > 0 && holding.every((g) => regionVerdict(judged, g.hunkId) === 'approved');
-  };
+  const verdictOf = regionJudge(judged);
+  const holding = new Map(); // live hunk id → the verdicts of the regions holding it
+  for (const g of regions) {
+    const v = verdictOf(g.hunkId);
+    for (const hid of g.liveHunkIds) {
+      if (!holding.has(hid)) holding.set(hid, []);
+      holding.get(hid).push(v);
+    }
+  }
+  const accepted = (h) => (holding.get(h.id) ?? []).length > 0 && holding.get(h.id).every((v) => v === 'approved');
   return { acceptedPatch: patchOf(hunks.filter(accepted), files), restPatch: patchOf(hunks.filter((h) => !accepted(h)), files) };
 }
 

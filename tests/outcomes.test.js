@@ -350,6 +350,22 @@ test('mark_staged takes a partly accepted proposal once its accepted hunks are s
   assert.match(w.wt.git('diff', '--no-color'), /^\+thirty, revised$/m, 'the rest stays in the Round view');
 });
 
+test('a live hunk an edit after submission joined across an accepted and an unaccepted region of one proposal goes to restPatch only', async () => {
+  // Invariant: `acceptedPatch` holds a live hunk only when every region holding it is accepted (`splitPatches`); one
+  // held by an accepted and an unaccepted region (joined after compose, so no JOINED_HUNKS refused it) is the rest's.
+  const { id } = await partlySubmitted(null);
+  // Changes at 13 and 27 fall inside the two a.js regions; 17, 20 and 23 bridge them, so -U3 makes one live hunk.
+  w.wt.write('a.js', a40({ 10: 'ten', 11: 'eleven', 13: 'x13', 17: 'x17', 20: 'x20', 23: 'x23', 27: 'x27', 30: 'thirty' }));
+  const p1 = (await ok('get_round', { session: id }, worker())).proposals.find((p) => p.id === 'p1');
+  assert.equal(p1.lost, false);
+  assert.deepEqual(p1.regions.filter((g) => g.file === 'a.js').map((g) => [g.startLine, g.endLine, g.accepted]), [[7, 13, true], [27, 33, false]], 'both a.js regions found, holding the joined lines 11-13 and 27-30');
+  assert.equal((p1.patch.match(/^@@ /gm) ?? []).length, 2, 'one joined a.js hunk and the b.js hunk');
+  assert.match(p1.restPatch, /^\+eleven$/m);
+  assert.match(p1.restPatch, /^\+thirty$/m);
+  assert.doesNotMatch(p1.acceptedPatch, /eleven|thirty|x20/);
+  assert.match(p1.acceptedPatch, /^\+five$/m);
+});
+
 test('NOT_AS_APPROVED for a partly accepted proposal names only its accepted regions that drifted', async () => {
   // Invariant: the record's accepted lines are what must reach the index; an accepted region re-typed and staged is refused.
   const { id } = await partlySubmitted(null);

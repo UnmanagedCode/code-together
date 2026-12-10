@@ -4,7 +4,7 @@ import { world, worker, conductor } from './_world.js';
 import { mcp, ok, openPair, roundHunks, draft, reviewRound, threeHunkRound, world40, a40 } from './_pair.js';
 import { lines } from './_git.js';
 import { getSession } from '../src/detail.js';
-import { proposalState, regionVerdict, setAccepted, setVerdict, MAX_WHY_CHARS } from '../src/proposals.js';
+import { proposalState, regionJudge, setAccepted, setVerdict, MAX_WHY_CHARS } from '../src/proposals.js';
 import * as store from '../src/core/store.js';
 import { MAX_FILE_BYTES } from '../src/core/git.js';
 import { MAX_ATTRIBUTED_LINES, readyLines } from '../src/rounds.js';
@@ -310,11 +310,26 @@ test('accepts refuse a malformed body, an unknown proposal or hunk, a round not 
   assert.equal((await setAccepted(id, 'p1', { hunks: [h30], accepted: true })).code, 'SESSION_CLOSED');
 });
 
-test('regionVerdict: an approved proposal approves every region, an accepted hunk is approved, any other follows the verdict', () => {
+test('accepts refuse a hunks list longer than the proposal\'s own hunks, writing nothing', async () => {
+  // Invariant: one request names at most as many hunk ids as the proposal has (INVALID_ARGUMENT otherwise), so a
+  // request's cost is bounded by the proposal it judges.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  const ids = [...h['a.js'], ...h['b.js']];
+  const rev = store.read(id).rev;
+  const long = await setAccepted(id, 'p1', { hunks: [...ids, ids[0]], accepted: true });
+  assert.equal(long.code, 'INVALID_ARGUMENT');
+  assert.equal(store.read(id).rev, rev);
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: [ids[0], ids[0], ids[1]], accepted: true })).proposal.accepted, [ids[0], ids[1]], 'repeats within the cap are fine');
+});
+
+test('regionJudge: an approved proposal approves every region, an accepted hunk is approved, any other follows the verdict', () => {
   // Invariant: one rule says what happens to each region: submit, patches, mark_staged and release all read it.
-  assert.equal(regionVerdict({ verdict: 'approved', accepted: [] }, 'h1'), 'approved');
-  assert.equal(regionVerdict({ verdict: 'rejected', accepted: ['h1'] }, 'h1'), 'approved');
-  assert.equal(regionVerdict({ verdict: 'rejected', accepted: ['h1'] }, 'h2'), 'rejected');
-  assert.equal(regionVerdict({ verdict: null, accepted: ['h1'] }, 'h2'), null);
-  assert.equal(regionVerdict({ verdict: null, accepted: [] }, 'h1'), null);
+  assert.equal(regionJudge({ verdict: 'approved', accepted: [] })('h1'), 'approved');
+  assert.equal(regionJudge({ verdict: 'rejected', accepted: ['h1'] })('h1'), 'approved');
+  assert.equal(regionJudge({ verdict: 'rejected', accepted: ['h1'] })('h2'), 'rejected');
+  assert.equal(regionJudge({ verdict: null, accepted: ['h1'] })('h2'), null);
+  assert.equal(regionJudge({ verdict: null, accepted: [] })('h1'), null);
 });

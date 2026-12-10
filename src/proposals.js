@@ -83,9 +83,13 @@ export const propose = (id, items, caller) => attempt(() => inSession(id, async 
 
 /**
  * What happens to the region of frozen hunk `hunkId` of a proposal (or of a record entry): `approved` when the proposal
- * is approved or that hunk is accepted, else the proposal's verdict (`rejected` or null). `verdict` is the value.
+ * is approved or that hunk is accepted, else the proposal's verdict (`rejected` or null). `verdict` is the value. The
+ * judge answers by frozen hunk id, each in O(1).
  */
-export const regionVerdict = ({ verdict, accepted }, hunkId) => (verdict === 'approved' || accepted.includes(hunkId) ? 'approved' : verdict);
+export function regionJudge({ verdict, accepted }) {
+  const acc = new Set(accepted);
+  return (hunkId) => (verdict === 'approved' || acc.has(hunkId) ? 'approved' : verdict);
+}
 
 /**
  * The normal form of proposal `p`'s verdict and accepted hunks: approval accepts every hunk (`accepted` empty), and
@@ -93,7 +97,8 @@ export const regionVerdict = ({ verdict, accepted }, hunkId) => (verdict === 'ap
  */
 export function normalizeVerdict(p, verdict, accepted) {
   const ids = p.hunks.map((h) => h.id);
-  const acc = ids.filter((h) => accepted.includes(h));
+  const want = new Set(accepted);
+  const acc = ids.filter((h) => want.has(h));
   if (verdict === 'approved' || (acc.length && acc.length === ids.length)) return { verdict: 'approved', accepted: [] };
   return { verdict, accepted: acc };
 }
@@ -148,12 +153,15 @@ export const setAccepted = (id, pid, { hunks, accepted } = {}) => attempt(() => 
   if (!Array.isArray(hunks) || !hunks.length || hunks.some((h) => typeof h !== 'string')) throw invalid('hunks must be a non-empty array of hunk ids');
   if (typeof accepted !== 'boolean') throw invalid('accepted must be a boolean');
   const p = judged(session, pid);
-  const unknown = hunks.filter((h) => !p.hunks.some((x) => x.id === h));
+  if (hunks.length > p.hunks.length) throw invalid(`hunks must list at most ${pid}'s ${p.hunks.length} hunk ids`);
+  const own = new Set(p.hunks.map((x) => x.id));
+  const unknown = hunks.filter((h) => !own.has(h));
   if (unknown.length) return { ...refuse('HUNK_UNKNOWN', `not hunks of ${pid}: ${unknown.join(', ')}`), hunks: unknown };
   if (accepted) await needFound(session, env, pid, 'no hunk of it can be accepted');
   const approved = p.verdict?.value === 'approved';
   const was = approved ? p.hunks.map((h) => h.id) : p.accepted;
-  const next = accepted ? [...was, ...hunks] : was.filter((h) => !hunks.includes(h));
+  const drop = new Set(hunks);
+  const next = accepted ? [...was, ...hunks] : was.filter((h) => !drop.has(h));
   setForm(session, p, normalizeVerdict(p, approved ? (accepted ? 'approved' : null) : p.verdict?.value ?? null, next));
   return { ok: true, proposal: verdictView(p) };
 }, { prefetch: regionFiles }));

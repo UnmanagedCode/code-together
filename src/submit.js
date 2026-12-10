@@ -3,7 +3,7 @@ import { attempt, refuse, Refusal } from './core/refusals.js';
 import { recordResult as recordSent, storeSubmission, submissionView } from './core/submissions.js';
 import { bump, HUMAN, needNotClosed } from './actors.js';
 import { byProposalId } from './attribution.js';
-import { regionVerdict } from './proposals.js';
+import { regionJudge } from './proposals.js';
 import { currentSpec, specChange } from './spec.js';
 import { currentRound, liveRound, newRound, regionFiles, roundProposals } from './rounds.js';
 import { addThread, needBody, roundThreads } from './threads.js';
@@ -70,28 +70,36 @@ export function changePlaces(hunks) {
 /**
  * The live hunks whose holding regions (`liveHunkIds`, across the proposals `ps`: {id, verdict, accepted, regions}) are
  * judged apart: `torn`, groups of entangled proposals (each in id order, the groups in `ps` order) where regions of different proposals holding
- * one hunk have different effective verdicts (`regionVerdict`); `joined`, proposals where one hunk is held by an
+ * one hunk have different effective verdicts (`regionJudge`); `joined`, proposals where one hunk is held by an
  * accepted and an unaccepted region of their own.
  */
 function judgedApart(ps) {
-  const holders = new Map(); // live hunk id → [{id, verdict}] of each region holding it
+  const holders = new Map(); // live hunk id → proposal id → the verdicts of its regions holding it
   for (const x of ps) {
+    const verdictOf = regionJudge(x);
     for (const g of x.regions) {
-      const v = regionVerdict(x, g.hunkId);
+      const v = verdictOf(g.hunkId);
       for (const hid of g.liveHunkIds) {
-        if (!holders.has(hid)) holders.set(hid, []);
-        holders.get(hid).push({ id: x.id, v });
+        if (!holders.has(hid)) holders.set(hid, new Map());
+        const byPid = holders.get(hid);
+        if (!byPid.has(x.id)) byPid.set(x.id, new Set());
+        byPid.get(x.id).add(v);
       }
     }
   }
   const links = new Map(ps.map((x) => [x.id, new Set()]));
   const tornIds = new Set();
   const joined = new Set();
-  for (const hs of holders.values()) {
-    const ids = [...new Set(hs.map((x) => x.id))];
-    for (const a of ids) for (const b of ids) if (a !== b) links.get(a).add(b);
-    for (const id of ids) if (new Set(hs.filter((x) => x.id === id).map((x) => x.v)).size > 1) joined.add(id);
-    if (ids.length > 1 && new Set(hs.map((x) => x.v)).size > 1) for (const id of ids) tornIds.add(id);
+  for (const byPid of holders.values()) {
+    const ids = [...byPid.keys()];
+    // Linked to the first holder both ways: enough for the groups, which are connected components.
+    for (const b of ids.slice(1)) { links.get(ids[0]).add(b); links.get(b).add(ids[0]); }
+    const verdicts = new Set();
+    for (const [id, vs] of byPid) {
+      if (vs.size > 1) joined.add(id);
+      for (const v of vs) verdicts.add(v);
+    }
+    if (ids.length > 1 && verdicts.size > 1) for (const id of ids) tornIds.add(id);
   }
   // The entangled groups (connected by shared hunks) holding a torn hunk.
   const seen = new Set();
