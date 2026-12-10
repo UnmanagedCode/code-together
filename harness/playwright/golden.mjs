@@ -3,7 +3,8 @@
 // bridge (it records each prompt and answers ok): the comment holds the round, so the notice goes to the conductor and
 // the page shows it held; the conductor's release_round (over MCP) sends the worker the round, and round 2 opens. While
 // the worker drafts it, a line reply goes to the worker at once and a session comment to the conductor, held. Then it
-// finds the edit in History.
+// finds the edit in History. On `partial`, it accepts a hunk by keyboard (focus lands on its collapsed row) and submits:
+// the worker's prompt stages the accepted hunks only.
 // Then, at phone width, finishes `hist` from the header menu with Commit forced and a message, and sees it finishing.
 // Fails on a step that does not happen, or on a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/golden.mjs   (shots land in harness/playwright/out/)
@@ -139,9 +140,33 @@ try {
       await page.getByRole('button', { name: /Round 1/ }).click();
       const past = page.getByRole('article', { name: 'Exit 2 on a bad port' });
       await past.getByText(/^Approved · your edit/).waitFor();
+      // Approved, its hunks are accepted: collapsed, the edit with them, until expanded.
+      await past.getByRole('grid', { name: 'Changes in src/main.js' }).getByRole('button', { name: /^✓ Accepted/ }).click();
       await past.getByRole('region', { name: 'Your edit in src/main.js' }).waitFor();
     });
     await shot('history');
+
+    await step('accept a hunk by keyboard: it collapses with focus on its row; submitted, the worker stages the accepted hunks only', async () => {
+      const pid = world.partial.session.id;
+      await page.goto(q({ session: pid }));
+      const part = page.getByRole('article', { name: 'Name three lines' });
+      await part.getByText('Partly accepted · 1 of 3').waitFor();
+      await part.getByRole('button', { name: 'Accept L5 of b.js' }).focus();
+      await page.keyboard.press('Enter');
+      await part.getByText('Partly accepted · 2 of 3').waitFor();
+      await page.waitForFunction(() => /^expand:/.test(document.activeElement?.getAttribute('data-focus') ?? '') && document.activeElement.textContent.includes('L5'));
+      await shot('accepted');
+      const before = (await page.evaluate(() => window.__sent)).length;
+      await page.getByRole('button', { name: 'Submit round' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByText('1 partly accepted (2 of 3 hunks)').waitFor();
+      await dialog.getByRole('button', { name: 'Submit round' }).click();
+      await page.getByText('Sent to the worker').waitFor();
+      const sent = (await page.evaluate(() => window.__sent)).slice(before);
+      if (sent.length !== 1 || sent[0].sessionId !== 'w-partial') throw new Error(`sent: ${JSON.stringify(sent)}`);
+      if (!/^- Stage \(approved\): p1 "Name three lines" \(accepted hunks only: acceptedPatch\) · a\.js L1-L6, b\.js L2-L8$/m.test(sent[0].text)) throw new Error(`prompt: ${sent[0].text}`);
+      if (!/^- Keep or revise, then propose again \(no verdict\): p1 "Name three lines" \(the rest of a partly accepted proposal\) · a\.js L12-L18$/m.test(sent[0].text)) throw new Error(`prompt: ${sent[0].text}`);
+    });
 
     // Finish `hist` at phone width: its lost proposal's verdict cleared first, as the user would.
     await world.call('PUT', `sessions/${hid}/proposals/${world.hist.proposals.lost}/verdict`, { verdict: null });

@@ -1,5 +1,5 @@
 // Visual check of the UI: seeds one world (seed.mjs), then screenshots each screen in light and dark at desktop and
-// phone width — the submit dialog's states, History, the comment hints and the update banners included — measures the layout with max-length names and at
+// phone width — the submit dialog's states, History, a partly accepted card, the comment hints and the update banners included — measures the layout with max-length names and at
 // 200 px tall, and fails on a layout breach or a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/snap.mjs   (shots land in harness/playwright/out/)
 import { mkdirSync } from 'node:fs';
@@ -74,6 +74,13 @@ try {
         await element('card-commented', card('Exit 2 on a bad port'));
         // A card over two files: each file's label above its hunks.
         await element('card-multi-file', card('Exit 2 on a bad port'));
+        // A partly accepted card: its accepted hunk collapsed to one row, then expanded.
+        await open(q({ session: world.partial.session.id }), card('Name three lines'));
+        await element('card-partial', card('Name three lines'));
+        await card('Name three lines').getByRole('button', { name: /^✓ Accepted/ }).click();
+        await card('Name three lines').getByRole('button', { name: /^Collapse / }).waitFor();
+        await element('card-partial-expanded', card('Name three lines'));
+        await open(q({ session: id }), card('Say which ports are valid'));
         if (phone) {
           await page.getByRole('tab', { name: /Spec/ }).click();
           await page.getByRole('region', { name: 'Spec', exact: true }).getByRole('heading', { name: 'Scope' }).waitFor();
@@ -595,6 +602,13 @@ try {
         return { pageOverflow: document.documentElement.scrollWidth - vw, cardPastEdge: el.getBoundingClientRect().right - vw };
       });
       if (card.pageOverflow > 0 || card.cardPastEdge > 0.5) errors.push(`layout round ${size}: ${JSON.stringify(card)}`);
+      // The approved deep-path hunk's collapsed row, and its Un-accept, stay inside the page.
+      const row = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth;
+        const rows = [...document.querySelectorAll('[data-focus^="expand:"]')].map((b) => b.closest('[role="row"]'));
+        return { rows: rows.length, pastEdge: rows.filter((r) => [r, ...r.querySelectorAll('button')].some((el) => el.getBoundingClientRect().right > vw + 0.5)).length };
+      });
+      if (row.rows < 1 || row.pastEdge) errors.push(`layout collapsed row ${size}: ${JSON.stringify(row)}`);
       // Threads with max-length unbroken bodies, in the Threads tab and under their lines on the deep path: every card inside the page.
       const cards = () => {
         const vw = document.documentElement.clientWidth;
