@@ -1,22 +1,26 @@
-import { ArrowLeftIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeftIcon, PanelLeftOpenIcon } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ErrorState, Loading } from '@/core/common/States';
+import { onLines } from '@/core/lib/ranges';
 import { useMediaQuery } from '@/core/lib/useMediaQuery';
+import { useWidthObserver } from '@/core/lib/useWidthObserver';
 import { messageFor } from '@/core/lib/refusals';
 import { navigate, useRoute } from '@/lib/route';
 import type { SessionDetail, ViewName } from '@/lib/types';
 import { turnLabel } from '@/features/sessions/turn';
 import { useSessionDetail } from '@/state/session';
+import { fitSpecWidth, specMaxPx, SPEC_MIN_PX, useSpecPane } from '@/state/specPane';
 import { RoundPane } from '@/features/round/RoundPane';
 import { HistoryPane } from '@/features/history/HistoryPane';
 import { SubmitControls } from '@/features/submit/SubmitControls';
 import { ThreadsPane } from '@/features/threads/ThreadsPane';
 import { UpdatesBanner } from '@/features/threads/UpdatesBanner';
 import { ThreadsProvider } from '@/state/threads';
+import { SpecResizeHandle } from './SpecResizeHandle';
 import { SpecPanel, type SpecDraft, type SpecView } from './SpecPanel';
 import { ViewPane, type FileView } from './ViewPane';
 
@@ -70,7 +74,7 @@ function ViewError({ error }: { error: NonNullable<SessionDetail['viewError']> }
   );
 }
 
-/** A session: header (with Submit round and Finish session, and the banners of comments written while the worker works), the spec (pinned panel, full window while Source, Changes since or Edit is on, or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
+/** A session: header (with Submit round and Finish session, and the banners of comments written while the worker works), the spec (pinned panel, resizable and collapsible to a rail, full window while Source, Changes since or Edit is on, or first tab), the Round / Staged / Whole worktree views, and the Threads and History tabs. */
 export function SessionView({ id }: { id: string }) {
   const route = useRoute();
   const desktop = useMediaQuery(DESKTOP_QUERY);
@@ -88,7 +92,26 @@ export function SessionView({ id }: { id: string }) {
   useEffect(() => { if (!wide) setSideBySide(false); }, [wide]);
   // Each file view's collapsed folders are page state: they outlive refetches, an open file, a commit drill-down and tab switches.
   const [collapsed, setCollapsed] = useState<Record<FileView, ReadonlySet<string>>>(() => ({ staged: new Set(), whole: new Set() }));
+  // The pinned panel's width and collapsed state are remembered in this browser; `rowW` is the width they are fitted to.
+  const pane = useSpecPane();
+  const asideId = useId();
+  const asideRef = useRef<HTMLElement>(null);
+  const railRef = useRef<HTMLButtonElement>(null);
+  const focusAfter = useRef<'rail' | 'hide' | null>(null);
+  const [rowW, setRowW] = useState(0);
+  const rowRef = useWidthObserver(setRowW);
+  // A toggle by the user moves focus to the button that undoes it, since the one pressed is gone from view.
+  const toggle = (c: boolean) => { focusAfter.current = c ? 'rail' : 'hide'; pane.setCollapsed(c); };
+  useEffect(() => {
+    const to = focusAfter.current;
+    focusAfter.current = null;
+    if (to === 'rail') railRef.current?.focus();
+    else if (to === 'hide') Array.from(asideRef.current?.querySelectorAll<HTMLElement>('button[aria-controls]') ?? []).find((b) => b.getAttribute('aria-controls') === asideId)?.focus();
+  }, [pane.collapsed]);
   const detail = res.data;
+  // A jump to a spec thread with no line to sit on is listed in the pane: show the pane. (A live one opens the full window.)
+  const routedOutdatedSpec = !!detail?.threads.some((t) => t.id === route.thread && t.anchor.kind === 'spec' && !onLines(t));
+  useEffect(() => { if (routedOutdatedSpec) pane.setCollapsed(false); }, [routedOutdatedSpec]);
   if (!detail) return res.error ? <ErrorState error={res.error} onRetry={() => res.reload()} /> : <Loading label="Loading session" />;
 
   const view: Tab = route.view ?? 'round';
@@ -106,7 +129,8 @@ export function SessionView({ id }: { id: string }) {
   const spec = (
     <SpecPanel
       sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft}
-      view={specView} onView={setSpecView} layout={desktop && wide ? { full, onFull: (f) => setSideBySide(!f) } : undefined} onChanged={reload}
+      view={specView} onView={setSpecView} layout={desktop && wide ? { full, onFull: (f) => { setSideBySide(!f); if (!f) pane.setCollapsed(false); } } : undefined}
+      pane={desktop && !full ? { controls: asideId, onCollapse: () => toggle(true) } : undefined} onChanged={reload}
     />
   );
   const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto">{spec}</div>
@@ -122,9 +146,32 @@ export function SessionView({ id }: { id: string }) {
     <ThreadsProvider session={detail.session} threads={detail.threads} onChanged={reload}>
     <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
       <Header detail={detail} onRecorded={reload} />
-      <div className="flex min-h-0 flex-1">
-        {/* One element in both layouts: a remount would reset the panel's picked version and an open composer. */}
-        {desktop && <aside className={full ? 'min-w-0 flex-1 overflow-auto' : 'w-[clamp(18rem,28vw,32rem)] shrink-0 overflow-auto border-r'}>{spec}</aside>}
+      <div ref={rowRef} className="flex min-h-0 flex-1">
+        {desktop && !full && pane.collapsed && (
+          <div className="flex w-9 shrink-0 border-r">
+            <button
+              ref={railRef} type="button" aria-label="Show spec panel" aria-expanded={false} aria-controls={asideId} onClick={() => toggle(false)}
+              className="flex h-full w-full flex-col items-center gap-2 pt-3 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PanelLeftOpenIcon className="size-4" aria-hidden />
+              <span aria-hidden className="text-xs font-semibold [writing-mode:vertical-rl]">Spec</span>
+            </button>
+          </div>
+        )}
+        {/* One element in every layout (split, full window, collapsed): a remount would reset the panel's picked version and an open composer. */}
+        {desktop && (
+          <aside
+            id={asideId} ref={asideRef} hidden={pane.collapsed && !full}
+            className={full ? 'min-w-0 flex-1 overflow-auto' : 'shrink-0 overflow-auto'}
+            style={full ? undefined : { width: fitSpecWidth(pane.width, rowW) }}
+          >{spec}</aside>
+        )}
+        {desktop && !full && !pane.collapsed && (
+          <SpecResizeHandle
+            value={fitSpecWidth(pane.width, rowW)} min={SPEC_MIN_PX} max={specMaxPx(rowW)} controls={asideId}
+            preview={(px) => { if (asideRef.current) asideRef.current.style.width = `${px}px`; }} commit={pane.setWidth}
+          />
+        )}
         {/* Hidden, not unmounted, behind the full-window spec: the views keep their state. */}
         <div hidden={full} className="flex min-w-0 flex-1 flex-col">
           <Tabs value={tab} onValueChange={choose} className="border-b px-3 py-1.5">
