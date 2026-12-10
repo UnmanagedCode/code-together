@@ -29,7 +29,7 @@ const linesThread = (id: string, startLine: number, endLine: number, over: Parti
   status: 'open', outdated: null, openedBy: { kind: 'human' }, createdAt: 'x', messages: [msg(`about ${id}`)], ...over,
 });
 const proposal = (id: string, over: Partial<Proposal> = {}): Proposal => ({
-  id, round: 2, title: `Title ${id}`, why: 'why', specRef: null, proposedBy: WORKER, createdAt: 'x', hunks: [fileHunk('a.js')], verdict: null,
+  id, round: 2, title: `Title ${id}`, why: 'why', specRef: null, proposedBy: WORKER, createdAt: 'x', hunks: [fileHunk('a.js')], verdict: null, accepted: [],
   state: 'proposed', edited: false, lost: false, entangled: false, commented: false, outcome: null, attribution: null, ...over,
 });
 const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({

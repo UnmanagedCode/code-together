@@ -249,6 +249,12 @@ async function reviewAll(id) {
   await call('GET', `/sessions/${id}/spec/1`);
   await call('GET', `/sessions/${id}/spec/2`);
   for (const verdict of ['approved', 'rejected', null]) for (const pid of ['p1', 'p2', 'p3']) await call('PUT', `/sessions/${id}/proposals/${pid}/verdict`, { verdict });
+  // Accepts read the working tree to refuse a lost proposal; get_round then splits the accepted patches.
+  const hunks = (await call('GET', `/sessions/${id}`)).proposals.find((p) => p.id === 'p1').hunks.map((h) => h.id);
+  for (const accepted of [true, false]) {
+    await call('PUT', `/sessions/${id}/proposals/p1/accepted`, { hunks, accepted });
+    for (const format of ['json', 'text']) await mcp('get_round', { session: id }, worker(), format);
+  }
 }
 
 /**

@@ -11,7 +11,7 @@ const EDIT: DiffRow[] = [{ kind: 'del', oldN: 1, newN: null, text: 'ten' }, { ki
 const submitted: RoundSummary = {
   n: 1, state: 'submitted', openedAt: 'x', readyAt: 'x', submittedAt: 'x', specVersion: 2,
   choice: { mode: 'commit', message: 'Validate the port', finish: false }, commit: { sha: SHA, subject: 'Validate the port' },
-  tally: { approved: 1, rejected: 1, noVerdict: 0, edited: 1, userChanges: 1 },
+  tally: { approved: 1, rejected: 1, noVerdict: 0, partial: 0, edited: 1, userChanges: 1 },
 };
 const current: RoundSummary = { n: 2, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, commit: null, tally: null };
 const thread = (id: string, anchor: Thread['anchor'], body: string): Thread => ({
@@ -28,7 +28,7 @@ const record: RoundHistory = {
   proposals: [
     proposal('p1', {
       verdict: 'approved', state: 'committed', edited: true, outcome: { value: 'committed', sha: SHA },
-      attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', byFile: null, live: 'edited', startLine: 7, endLine: 13, edit: EDIT }], liveHunks: [hunk('a.js', 'l1', 'TEN')], entangledWith: [] },
+      attribution: { live: 'edited', regions: [{ hunkId: 'h-p1', file: 'a.js', kind: 'lines', byFile: null, live: 'edited', startLine: 7, endLine: 13, edit: EDIT, liveHunkIds: ['l1'] }], liveHunks: [hunk('a.js', 'l1', 'TEN')], entangledWith: [] },
     }),
     proposal('p2', { verdict: 'rejected', state: 'rejected' }),
   ],
@@ -61,10 +61,13 @@ test('a past round expands through the route into its frozen record', async () =
   installBridge();
   const n = net();
   openSession('view=history');
-  await userEvent.setup().click(await screen.findByRole('button', { name: /Round 1/ }));
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /Round 1/ }));
   expect(parseRoute(location.search).round).toBe('1');
   const p1 = await screen.findByRole('article', { name: /Title p1/ });
   expect(within(p1).getByText(/^Committed/).textContent).toBe('Committed abc1234 · your edit');
+  // Approved, its hunk is accepted: collapsed until expanded, its edit with it.
+  await user.click(within(p1).getByRole('button', { name: /^✓ Accepted/ }));
   expect(within(p1).getByRole('grid', { name: 'Proposed → yours in a.js' })).toBeTruthy();
   expect(within(p1).queryByRole('button', { name: /Approve|Reject|Comment/ })).toBeNull();
   expect(within(p1).queryByRole('link', { name: 'Open in editor' })).toBeNull();
@@ -100,7 +103,7 @@ test('with no submitted round History says so', async () => {
 
 test('a submitted round with no proposals reads as having none in History', async () => {
   // Invariant: an empty round's History row says so instead of listing zero counts.
-  const empty: RoundSummary = { ...submitted, tally: { approved: 0, rejected: 0, noVerdict: 0, edited: 0, userChanges: 0 } };
+  const empty: RoundSummary = { ...submitted, tally: { approved: 0, rejected: 0, noVerdict: 0, partial: 0, edited: 0, userChanges: 0 } };
   backend(() => detail({ rounds: [empty, { ...current, n: 2 }], proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }));
   openSession('view=history');
   const r1 = await screen.findByRole('region', { name: /^Round 1/ });
@@ -130,4 +133,29 @@ test('a Continue round whose commit no later Commit round carries reads as commi
   openSession('view=history');
   const r1 = await screen.findByRole('region', { name: /^Round 1/ });
   expect(r1.textContent).toContain('committed later · abc1234 Validate the port');
+});
+
+test('a past partly accepted card shows its accepted hunk collapsed and expandable, read-only, and the tally counts it', async () => {
+  // Invariant: History renders the record's accepts as the Round tab did, with no control that would change them.
+  const hs = [hunk('a.js', 'h-a', 'kept', 4), hunk('a.js', 'h-b', 'rest', 30)];
+  const partial = proposal('p3', {
+    hunks: hs, accepted: ['h-a'], state: 'staged', outcome: { value: 'staged', sha: null },
+    attribution: { live: 'unchanged', regions: hs.map((h) => ({ hunkId: h.id, file: 'a.js', kind: 'lines' as const, byFile: null, live: 'unchanged' as const, startLine: 1, endLine: 7, edit: null, liveHunkIds: [h.id] })), liveHunks: hs, entangledWith: [] },
+  });
+  const tally = { ...submitted.tally!, approved: 0, rejected: 0, partial: 1, edited: 0, userChanges: 0 };
+  backend(() => detail({ rounds: [{ ...submitted, tally }, current], threads: [], proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }), [
+    [new RegExp(`^GET api/sessions/${ID}/rounds/1$`), { ...record, round: { ...submitted, tally }, proposals: [partial] }],
+  ]);
+  openSession('view=history&round=1');
+  const c = await screen.findByRole('article', { name: /Title p3/ });
+  expect(screen.getByRole('region', { name: /^Round 1/ }).textContent).toContain('0 approved · 0 rejected · 1 partly accepted');
+  expect(within(c).getByText('Staged · 1 of 2 hunks')).toBeTruthy();
+  const grid = within(c).getByRole('grid', { name: 'Changes in a.js' });
+  expect(grid.textContent).not.toContain('kept');
+  expect(grid.textContent).toContain('rest');
+  expect(within(c).queryByRole('button', { name: /^(Accept|Un-accept) / })).toBeNull();
+  await userEvent.setup().click(within(grid).getByRole('button', { name: /^✓ Accepted · L4/ }));
+  expect(grid.textContent).toContain('kept');
+  expect(within(c).getByRole('button', { name: 'Collapse L4 of a.js' })).toBeTruthy();
+  expect(within(c).queryByRole('button', { name: /^(Accept|Un-accept) / })).toBeNull();
 });

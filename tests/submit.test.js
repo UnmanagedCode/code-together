@@ -3,14 +3,14 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, worker, conductor } from './_world.js';
 import { execFileSync } from 'node:child_process';
-import { ok, mcp, openPair, reviewRound, world40, a40 } from './_pair.js';
+import { ok, mcp, openPair, reviewRound, roundHunks, threeHunkRound, draft as draftRound, world40, a40 } from './_pair.js';
 import { lines } from './_git.js';
 import * as store from '../src/core/store.js';
 import { getSession, roundHistory } from '../src/detail.js';
-import { setVerdict } from '../src/proposals.js';
+import { setAccepted, setVerdict } from '../src/proposals.js';
 import { setThreadStatus, startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
-import { changePlaces, checkResend, composeSubmission, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
+import { changePlaces, checkResend, composeSubmission, judgedApart, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
 import { threadRow } from '../src/threadRows.js';
 import { renderPrompt } from '../src/prompt.js';
 import { HUMAN } from '../src/actors.js';
@@ -53,7 +53,7 @@ test('preview writes nothing and recaps the round: counts, the user\'s changes, 
   const got = await previewSubmission(id, { choice: CONTINUE });
   assert.equal(got.ok, true, JSON.stringify(got));
   const { recap } = got;
-  assert.deepEqual(recap.counts, { approved: 1, approvedEdited: 1, rejected: 1, noVerdict: 2, lost: 0, userChanges: 1 });
+  assert.deepEqual(recap.counts, { approved: 1, approvedEdited: 1, rejected: 1, noVerdict: 2, partial: 0, lost: 0, userChanges: 1 });
   assert.deepEqual(recap.userChanges, [{ file: 'mine.txt', place: '(new file)' }]);
   assert.deepEqual([recap.threads, recap.spec, recap.staged, recap.canCommit, recap.blockers], [1, { from: 1, to: 2 }, 0, true, []]);
   assert.equal(recap.noteId, 't2');
@@ -123,7 +123,7 @@ test('a delivered submission settles the round: submitted with its record, the f
   const detail = await getSession(id);
   assert.deepEqual([detail.session.turn, detail.session.round, detail.session.lastSubmission.status], ['worker', { n: 2, state: 'drafting' }, 'delivered']);
   assert.deepEqual(detail.rounds.map((r) => [r.n, r.state, r.tally]), [
-    [1, 'submitted', { approved: 1, rejected: 0, noVerdict: 3, edited: 1, userChanges: 0 }], [2, 'drafting', null],
+    [1, 'submitted', { approved: 1, rejected: 0, noVerdict: 3, partial: 0, edited: 1, userChanges: 0 }], [2, 'drafting', null],
   ]);
   assert.equal((await setVerdict(id, 'p1', 'rejected')).code, 'ROUND_NOT_IN_REVIEW');
 
@@ -322,4 +322,102 @@ test('the preview lists every open thread of the session, outdated ones included
   const stored = store.read(id).threads;
   assert.deepEqual(recap.openThreads, [line, session, spec].map((tid) => threadRow(stored.find((t) => t.id === tid))));
   assert.deepEqual(recap.openThreads.map((t) => [t.id, t.outdated, t.line]), [[line, false, 'from round 1'], [session, false, 'still open'], [spec, true, 'on the spec']]);
+});
+
+/** A round in review whose p1 "Three" has three hunks (a.js@10, a.js@30, b.js@5), p2 n.txt; answers the session and hunk ids. */
+async function threeInReview() {
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  return { id, h, h10: h['a.js'][0], h30: h['a.js'][1], b5: h['b.js'][0] };
+}
+
+test('a partly accepted proposal counts as partial only, makes Commit possible, and its accepts are frozen at compose and adopted on delivery', async () => {
+  // Invariant: the accepts the prompt speaks of are the ones frozen at compose (record, `frozen.accepted`, the prompt
+  // input's region flags); delivery adopts them even when they changed after compose; the tally counts the proposal partial.
+  const { id, h10, h30, b5 } = await threeInReview();
+  await setAccepted(id, 'p1', { hunks: [h10, b5], accepted: true });
+  const finish = { mode: 'continue', message: null, finish: true };
+  const pre = (await previewSubmission(id, { choice: CONTINUE })).recap;
+  assert.deepEqual(pre.counts, { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 1, partial: 1, lost: 0, userChanges: 0 });
+  assert.equal(pre.canCommit, true, 'accepted hunks get staged: Commit is possible');
+  assert.deepEqual((await previewSubmission(id, { choice: finish })).recap.blockers.map((b) => b.code), ['FINISH_NEEDS_COMMIT']);
+  const p1 = pre.prompt.proposals.find((x) => x.id === 'p1');
+  assert.deepEqual(p1.regions.map((g) => [g.file, g.accepted, g.edited]), [['a.js', true, false], ['a.js', false, false], ['b.js', true, false]]);
+  await setVerdict(id, 'p1', 'rejected');
+  assert.deepEqual((await previewSubmission(id, { choice: CONTINUE })).recap.counts, { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 1, partial: 1, lost: 0, userChanges: 0 }, 'rest rejected: still partial only');
+
+  const c = await composeSubmission(id, { choice: CONTINUE });
+  assert.equal(c.ok, true, JSON.stringify(c));
+  const { frozen } = store.read(id).submissions[0];
+  assert.deepEqual(frozen.accepted, { p1: [h10, b5], p2: [] });
+  assert.deepEqual([frozen.record.proposals.p1.verdict, frozen.record.proposals.p1.accepted], ['rejected', [h10, b5]]);
+  assert.deepEqual(frozen.record.proposals.p1.regions.map((g) => g.liveHunkIds), [[h10], [h30], [b5]]);
+  await setAccepted(id, 'p1', { hunks: [b5], accepted: false }); // after compose: not what the prompt said
+  await recordResult(id, c.submission.id, { ok: true });
+  const p = store.read(id).proposals.find((x) => x.id === 'p1');
+  assert.deepEqual([p.verdict?.value, p.accepted], ['rejected', [h10, b5]]);
+  assert.deepEqual((await getSession(id)).rounds[0].tally, { approved: 0, rejected: 0, noVerdict: 1, partial: 1, edited: 0, userChanges: 0 });
+});
+
+test('entangled verdicts are judged hunk by hunk: an accepted region and its partner\'s unjudged one block, both approved submit', async () => {
+  // Invariant: every region holding one live hunk, across proposals, must share one effective verdict; only the
+  // regions holding the joined hunk count, so a partner may approve while the other proposal accepts that hunk alone.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  draftRound(w.wt);
+  const h = await roundHunks(id);
+  await ok('propose', { session: id, proposals: [{ title: 'Ten and five', why: 'w', hunks: [h['a.js'][0], ...h['b.js']] }, { title: 'Thirty', why: 'w', hunks: [h['a.js'][1]] }, { title: 'New', why: 'w', hunks: h['n.txt'] }] }, worker());
+  await ok('ready_round', { session: id }, worker());
+  w.wt.write('a.js', a40({ 10: 'ten', 14: 'j', 18: 'j', 22: 'j', 26: 'j', 30: 'thirty' }));
+  await setAccepted(id, 'p1', { hunks: [h['a.js'][0]], accepted: true });
+  const pre = await previewSubmission(id, { choice: CONTINUE });
+  assert.deepEqual(pre.recap.blockers.map((b) => [b.code, b.groups]), [['ENTANGLED_VERDICTS', [['p1', 'p2']]]]);
+  await setVerdict(id, 'p2', 'approved');
+  assert.deepEqual((await previewSubmission(id, { choice: CONTINUE })).recap.blockers, [], 'p1\'s b.js region stays unjudged');
+  assert.equal((await composeSubmission(id, { choice: CONTINUE })).ok, true);
+});
+
+test('JOINED_HUNKS: an edit joining an accepted and an unaccepted hunk of one proposal blocks until both are accepted or neither', async () => {
+  // Invariant: one live hunk is staged whole or not at all, so the regions of one proposal holding it share their accept.
+  const { id, h10, h30 } = await threeInReview();
+  w.wt.write('a.js', a40({ 10: 'ten', 14: 'j', 18: 'j', 22: 'j', 26: 'j', 30: 'thirty' }));
+  await setAccepted(id, 'p1', { hunks: [h10], accepted: true });
+  const pre = await previewSubmission(id, { choice: CONTINUE });
+  assert.deepEqual(pre.recap.blockers.map((b) => [b.code, b.proposals]), [['JOINED_HUNKS', ['p1']]]);
+  const refused = await composeSubmission(id, { choice: CONTINUE });
+  assert.deepEqual([refused.code, refused.proposals], ['JOINED_HUNKS', ['p1']]);
+  await setAccepted(id, 'p1', { hunks: [h30], accepted: true });
+  assert.equal((await composeSubmission(id, { choice: CONTINUE })).ok, true);
+});
+
+test('PROPOSAL_LOST covers a partly accepted proposal lost after the accept: rejecting the rest keeps it blocked, un-accepting frees it', async () => {
+  // Invariant: no hunk of a lost proposal is staged, whether approved whole or accepted one by one.
+  const { id, b5 } = await threeInReview();
+  await setAccepted(id, 'p1', { hunks: [b5], accepted: true });
+  w.wt.write('a.js', a40({ ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [5 + i, `gone ${i}`])), 30: 'thirty' }));
+  assert.deepEqual((await previewSubmission(id, { choice: CONTINUE })).recap.blockers.map((b) => [b.code, b.proposals]), [['PROPOSAL_LOST', ['p1']]]);
+  await setVerdict(id, 'p1', 'rejected');
+  assert.equal((await composeSubmission(id, { choice: CONTINUE })).code, 'PROPOSAL_LOST');
+  await setAccepted(id, 'p1', { hunks: [b5], accepted: false });
+  assert.equal((await composeSubmission(id, { choice: CONTINUE })).ok, true);
+});
+
+// A proposal as judgedApart reads it: each region's frozen hunk id (`r<id>`) and the live hunks it holds.
+const judgedOf = (id, verdict, live) => ({ id, verdict, accepted: [], regions: [{ hunkId: `r${id}`, liveHunkIds: live }] });
+
+test('judgedApart: a chain of entangled proposals is one group however its members are placed', () => {
+  // Invariant: proposals linked through shared live hunks form one ENTANGLED_VERDICTS group, whichever member the
+  // traversal starts from: here the chain p1–p2–p3 is placed p1, p3, p2, so p2 (the middle) is no hunk's first holder
+  // and p3 is reachable from p1 only through an edge back from a later holder.
+  const ps = [judgedOf('p1', 'approved', ['h12']), judgedOf('p3', 'approved', ['h23']), judgedOf('p2', 'rejected', ['h12', 'h23'])];
+  assert.deepEqual(judgedApart(ps), { torn: [['p1', 'p2', 'p3']], joined: [] });
+});
+
+test('judgedApart: one live hunk three proposals hold makes one group of all three', () => {
+  // Invariant: every holder of a shared live hunk joins its group, not only the first two.
+  const ps = [judgedOf('p2', 'approved', ['h']), judgedOf('p1', 'rejected', ['h']), judgedOf('p3', 'approved', ['h'])];
+  assert.deepEqual(judgedApart(ps), { torn: [['p1', 'p2', 'p3']], joined: [] });
 });

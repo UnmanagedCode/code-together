@@ -69,7 +69,7 @@ export const propose = (id, items, caller) => attempt(() => inSession(id, async 
       p: {
         id: kept?.id ?? `p${session.nextProposal++}`, round: round.n, title: x.title, why: x.why, specRef: x.specRef,
         proposedBy: author, seq, createdAt: kept?.createdAt ?? at, hunks: x.hunks.map((h) => live.get(h)),
-        regions: null, verdict: null, outcome: null,
+        regions: null, verdict: null, accepted: [], outcome: null,
       },
     };
   });
@@ -82,24 +82,86 @@ export const propose = (id, items, caller) => attempt(() => inSession(id, async 
 }));
 
 /**
+ * What happens to the region of frozen hunk `hunkId` of a proposal (or of a record entry): `approved` when the proposal
+ * is approved or that hunk is accepted, else the proposal's verdict (`rejected` or null). `verdict` is the value. The
+ * judge answers by frozen hunk id, each in O(1).
+ */
+export function regionJudge({ verdict, accepted }) {
+  const acc = new Set(accepted);
+  return (hunkId) => (verdict === 'approved' || acc.has(hunkId) ? 'approved' : verdict);
+}
+
+/**
+ * The normal form of proposal `p`'s verdict and accepted hunks: approval accepts every hunk (`accepted` empty), and
+ * every hunk accepted is approval; `accepted` lists frozen hunk ids in `p.hunks` order.
+ */
+export function normalizeVerdict(p, verdict, accepted) {
+  const ids = p.hunks.map((h) => h.id);
+  const want = new Set(accepted);
+  const acc = ids.filter((h) => want.has(h));
+  if (verdict === 'approved' || (acc.length && acc.length === ids.length)) return { verdict: 'approved', accepted: [] };
+  return { verdict, accepted: acc };
+}
+
+// Writes form `f` (`normalizeVerdict`'s) onto `p` when it differs, bumping the human's seq once.
+function setForm(session, p, f) {
+  const sameVerdict = (p.verdict?.value ?? null) === f.verdict;
+  if (sameVerdict && p.accepted.join('\n') === f.accepted.join('\n')) return;
+  const seq = bump(session, HUMAN);
+  if (!sameVerdict) p.verdict = f.verdict === null ? null : { value: f.verdict, seq, at: new Date().toISOString() };
+  p.accepted = f.accepted;
+}
+
+const verdictView = (p) => ({ id: p.id, verdict: p.verdict?.value ?? null, accepted: p.accepted });
+
+// The proposal `pid` of the current round in review, for the human to judge.
+function judged(session, pid) {
+  needNotClosed(session);
+  const p = session.proposals.find((x) => x.id === pid);
+  if (!p) throw new Refusal('PROPOSAL_UNKNOWN', `unknown proposal: ${pid}`);
+  const round = currentRound(session);
+  if (p.round !== round.n || round.state !== 'review') throw new Refusal('ROUND_NOT_IN_REVIEW', `${pid} is not in a round under review`);
+  return p;
+}
+
+async function needFound(session, env, pid, what) {
+  const live = liveRound(session, await env.snapshot());
+  if (live.proposals[pid].live === 'lost') throw new Refusal('PROPOSAL_LOST', `${pid}'s lines can't be found after your edits, so ${what}: reject it, or leave it without a verdict`);
+}
+
+/**
  * The human's verdict on a proposal of the current round while it is in review (ROUND_NOT_IN_REVIEW otherwise):
- * `approved`, `rejected`, or null to clear it. A lost proposal cannot be approved (PROPOSAL_LOST). Setting the verdict it
- * already has writes nothing.
+ * `approved`, `rejected`, or null to clear it, in the normal form (`normalizeVerdict`): approval clears the accepted
+ * hunks, `rejected` and null keep them (with hunks accepted, `rejected` rejects the rest). A lost proposal cannot be
+ * approved (PROPOSAL_LOST). Setting the verdict it already has writes nothing.
  */
 export const setVerdict = (id, pid, verdict) => attempt(() => inSession(id, async (session, env) => {
   if (verdict !== null && !VERDICTS.includes(verdict)) throw invalid(`verdict must be ${VERDICTS.join(', ')} or null`);
-  needNotClosed(session);
-  const p = session.proposals.find((x) => x.id === pid);
-  if (!p) return refuse('PROPOSAL_UNKNOWN', `unknown proposal: ${pid}`);
-  const round = currentRound(session);
-  if (p.round !== round.n || round.state !== 'review') return refuse('ROUND_NOT_IN_REVIEW', `${pid} is not in a round under review`);
-  if (verdict === 'approved') {
-    const live = liveRound(session, await env.snapshot());
-    if (live.proposals[pid].live === 'lost') return refuse('PROPOSAL_LOST', `${pid}'s lines can't be found after your edits: reject it, or leave it without a verdict`);
-  }
-  if ((p.verdict?.value ?? null) !== verdict) {
-    p.verdict = verdict === null ? null : { value: verdict, seq: bump(session, HUMAN), at: new Date().toISOString() };
-    if (verdict === null) bump(session, HUMAN);
-  }
-  return { ok: true, proposal: { id: p.id, verdict: p.verdict?.value ?? null } };
+  const p = judged(session, pid);
+  if (verdict === 'approved') await needFound(session, env, pid, 'it can\'t be approved');
+  setForm(session, p, normalizeVerdict(p, verdict, p.accepted));
+  return { ok: true, proposal: verdictView(p) };
+}, { prefetch: regionFiles }));
+
+/**
+ * The human accepts (`accepted: true`) or un-accepts frozen hunks `hunks` of a proposal of the current round in review
+ * (HUNK_UNKNOWN, `hunks`, for ids not its own), in the normal form (`normalizeVerdict`): un-accepting a hunk of an
+ * approved proposal clears the approval and accepts its other hunks. A lost proposal gains no accepted hunk
+ * (PROPOSAL_LOST); un-accepting is always allowed. An unchanged state writes nothing.
+ */
+export const setAccepted = (id, pid, { hunks, accepted } = {}) => attempt(() => inSession(id, async (session, env) => {
+  if (!Array.isArray(hunks) || !hunks.length || hunks.some((h) => typeof h !== 'string')) throw invalid('hunks must be a non-empty array of hunk ids');
+  if (typeof accepted !== 'boolean') throw invalid('accepted must be a boolean');
+  const p = judged(session, pid);
+  if (hunks.length > p.hunks.length) throw invalid(`hunks must list at most ${pid}'s ${p.hunks.length} hunk ids`);
+  const own = new Set(p.hunks.map((x) => x.id));
+  const unknown = hunks.filter((h) => !own.has(h));
+  if (unknown.length) return { ...refuse('HUNK_UNKNOWN', `not hunks of ${pid}: ${unknown.join(', ')}`), hunks: unknown };
+  if (accepted) await needFound(session, env, pid, 'no hunk of it can be accepted');
+  const approved = p.verdict?.value === 'approved';
+  const was = approved ? p.hunks.map((h) => h.id) : p.accepted;
+  const drop = new Set(hunks);
+  const next = accepted ? [...was, ...hunks] : was.filter((h) => !drop.has(h));
+  setForm(session, p, normalizeVerdict(p, approved ? (accepted ? 'approved' : null) : p.verdict?.value ?? null, next));
+  return { ok: true, proposal: verdictView(p) };
 }, { prefetch: regionFiles }));

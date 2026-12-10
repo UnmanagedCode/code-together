@@ -1128,7 +1128,7 @@
       },
       {
         "name": "get_round",
-        "description": "One round (default: the last submitted one while you draft the next, else the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`), and its `patch`; the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`). A submitted round's flags, regions and user changes are as the user submitted them. Each proposal names its threads (`commented`: one of them is open); `threads` are every thread still open and every one written in that round, each with its messages: answer them with reply.",
+        "description": "One round (default: the last submitted one while you draft the next, else the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`), its `patch`, and, when the user accepted some of its hunks one by one (`accepted`), that patch split into `acceptedPatch` and `restPatch`; the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`). A submitted round's flags, regions and user changes are as the user submitted them. Each proposal names its threads (`commented`: one of them is open); `threads` are every thread still open and every one written in that round, each with its messages: answer them with reply.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1337,6 +1337,13 @@
                     "type": "boolean",
                     "description": "A thread on this proposal is open."
                   },
+                  "accepted": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Ids of the hunks the user accepted one by one (the proposal is partly accepted: stage `acceptedPatch`; the rest follows its state, `rejected` or no verdict). Empty unless partly accepted; an approved proposal accepts every hunk with this empty."
+                  },
                   "hunks": {
                     "type": "array",
                     "items": {
@@ -1353,12 +1360,17 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "accepted": {
+                          "type": "boolean",
+                          "description": "The user accepted this hunk one by one."
                         }
                       },
                       "required": [
                         "id",
                         "file",
-                        "header"
+                        "header",
+                        "accepted"
                       ],
                       "additionalProperties": false
                     }
@@ -1451,6 +1463,10 @@
                             }
                           ],
                           "description": "An edited lines region: proposed → yours."
+                        },
+                        "accepted": {
+                          "type": "boolean",
+                          "description": "Its hunk is accepted one by one."
                         }
                       },
                       "required": [
@@ -1459,7 +1475,8 @@
                         "endLine",
                         "byFile",
                         "live",
-                        "edit"
+                        "edit",
+                        "accepted"
                       ],
                       "additionalProperties": false
                     }
@@ -1470,6 +1487,20 @@
                       "null"
                     ],
                     "description": "The proposal's changes as they are in the working tree now, the user's edits included, as a unified diff: `git apply --cached` stages it, `git apply -R` reverts it. Only for the round in review, or the last submitted round while you work it; null otherwise, when the proposal is lost, or when none of it is left unstaged. An entangled proposal's patch may be partial or null: a change it shares with its partners travels in the lowest-id partner's patch. File-level changes (binary, too large, mode or rename only) are not in it: `git add -- <path>` stages one."
+                  },
+                  "acceptedPatch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "A partly accepted proposal's accepted hunks, as `patch` gives them: `git apply --cached` stages them. Null unless `accepted` is non-empty, or when none of them is left unstaged."
+                  },
+                  "restPatch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "A partly accepted proposal's other hunks, as `patch` gives them: `git apply -R` reverts them when the proposal is rejected (the rest is rejected). Null unless `accepted` is non-empty, or when nothing of the rest is left."
                   },
                   "threads": {
                     "type": "array",
@@ -1489,9 +1520,12 @@
                   "lost",
                   "entangledWith",
                   "commented",
+                  "accepted",
                   "hunks",
                   "regions",
                   "patch",
+                  "acceptedPatch",
+                  "restPatch",
                   "threads"
                 ],
                 "additionalProperties": false
@@ -2205,7 +2239,7 @@
       },
       {
         "name": "mark_staged",
-        "description": "Worker only. After a submitted round, marks the approved proposals of that round you staged (their get_round `patch` applied with `git apply --cached`). Refuses NOT_APPROVED (details.proposals: not approved in the last submitted round), NOT_AS_APPROVED (details.proposals: [{id, regions: [{file, approved}]}] whose working-tree lines differ from the approved ones) and STILL_UNSTAGED (details.proposals: [{id, hunks}] still in the Round view, index → working tree). A proposal already staged or committed stays so.",
+        "description": "Worker only. After a submitted round, marks the approved or partly accepted proposals of that round you staged (an approved one's get_round `patch`, a partly accepted one's `acceptedPatch`, applied with `git apply --cached`). Refuses NOT_APPROVED (details.proposals: neither approved nor partly accepted in the last submitted round), NOT_AS_APPROVED (details.proposals: [{id, regions: [{file, approved}]}] whose approved or accepted working-tree lines differ from the ones the user approved) and STILL_UNSTAGED (details.proposals: [{id, hunks}] whose approved or accepted changes are still in the Round view, index → working tree; a partly accepted proposal's rest may stay). A proposal already staged or committed stays so.",
         "audience": "worker",
         "inputSchema": {
           "type": "object",

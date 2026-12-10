@@ -34,13 +34,19 @@ export type ByFile = 'tooLarge' | 'readLimit';
 /**
  * Where one proposed hunk's lines are in the working tree now; `edit` holds an edited lines region's proposed → yours rows.
  * `byFile`: why its file is attributed as a whole (no proposed → yours comparison, `edit` null), else null.
+ * `liveHunkIds`: the live hunks it holds (an accept accepts the hunks of the regions holding them).
  */
-export interface Region { hunkId: string; file: string; kind: 'lines' | 'file'; byFile: ByFile | null; live: Live; startLine: number | null; endLine: number | null; edit: DiffRow[] | null }
+export interface Region {
+  hunkId: string; file: string; kind: 'lines' | 'file'; byFile: ByFile | null; live: Live; startLine: number | null; endLine: number | null; edit: DiffRow[] | null;
+  liveHunkIds: string[];
+}
 
 /** A proposal of the current round, with its state, flags and (in review) its live attribution. */
 export interface Proposal {
   id: string; round: number; title: string; why: string; specRef: string | null; proposedBy: Author; createdAt: string;
   hunks: FileHunk[]; verdict: 'approved' | 'rejected' | null;
+  /** Its frozen hunks (region `hunkId`s) accepted one by one: partly accepted; empty when approved whole or not at all. */
+  accepted: string[];
   state: 'proposed' | 'approved' | 'rejected' | 'staged' | 'committed'; edited: boolean; lost: boolean; entangled: boolean;
   /** A thread on it is open. */
   commented: boolean;
@@ -80,16 +86,27 @@ export interface Submission {
 export interface RoundSummary {
   n: number; state: 'drafting' | 'review' | 'submitted'; openedAt: string; readyAt: string | null; submittedAt: string | null;
   specVersion: number | null; choice: Choice | null; commit: { sha: string; subject: string } | null;
-  tally: { approved: number; rejected: number; noVerdict: number; edited: number; userChanges: number } | null;
+  tally: { approved: number; rejected: number; noVerdict: number; partial: number; edited: number; userChanges: number } | null;
 }
 
-/** What blocks a submission (the backend refuses it with this code): `proposals` lost but approved, `groups` of entangled proposals with different verdicts. */
-export interface Blocker { code: 'PROPOSAL_LOST' | 'ENTANGLED_VERDICTS' | 'FINISH_NEEDS_COMMIT'; reason: string; proposals?: string[]; groups?: string[][] }
+/**
+ * What blocks a submission (the backend refuses it with this code): `proposals` lost but approved or partly accepted, or
+ * (JOINED_HUNKS) one of whose live hunks joins an accepted and an unaccepted hunk; `groups` of entangled proposals
+ * with different verdicts on a shared hunk.
+ */
+export interface Blocker { code: 'PROPOSAL_LOST' | 'ENTANGLED_VERDICTS' | 'JOINED_HUNKS' | 'FINISH_NEEDS_COMMIT'; reason: string; proposals?: string[]; groups?: string[][] }
+
+/** A proposal as the recap's prompt input lists it (renderPrompt's): an `accepted` region is staged alone. */
+export interface PromptProposal {
+  id: string; title: string; verdict: Proposal['verdict']; edited: boolean; lost: boolean;
+  regions: { file: string; startLine: number | null; endLine: number | null; accepted: boolean; edited: boolean }[];
+}
 
 /** The recap behind Submit round and Finish session (`POST …/submissions/preview`). */
 export interface Recap {
   round: number;
-  counts: { approved: number; approvedEdited: number; rejected: number; noVerdict: number; lost: number; userChanges: number };
+  /** `partial`: proposals with hunks accepted one by one, counted under no other verdict. */
+  counts: { approved: number; approvedEdited: number; rejected: number; noVerdict: number; partial: number; lost: number; userChanges: number };
   /** The user's changes outside every proposal, one per file: its changed lines or what the file is. */
   userChanges: { file: string; place: string }[];
   /** Threads whose newest message is the user's: the worker answers them. */
@@ -105,7 +122,7 @@ export interface Recap {
   canCommit: boolean;
   blockers: Blocker[];
   /** The backend renderPrompt's input without `choice` and `note` (`lib/prompt.ts` renders it). */
-  prompt: Record<string, unknown>;
+  prompt: Record<string, unknown> & { proposals: PromptProposal[] };
   /** The id the note's thread will take. */
   noteId: string;
 }

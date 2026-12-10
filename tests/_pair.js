@@ -72,3 +72,21 @@ export async function readyAgain(id) {
   await ok('propose', { session: id, proposals: [{ title: 'All', why: 'everything', hunks: h }] }, worker());
   await ok('ready_round', { session: id }, worker());
 }
+
+/**
+ * A round in review whose first proposal has three hunks: `draft`, then p1 "Three" (a.js@10, a.js@30, b.js@5) and
+ * p2 "New file" (n.txt), readied. Answers the hunk ids by file. The world's base must have a.js of 40 lines (`world40`).
+ */
+export async function threeHunkRound(w, id) {
+  draft(w.wt);
+  const h = await roundHunks(id);
+  await ok('propose', {
+    session: id,
+    proposals: [
+      { title: 'Three', why: 'three places', hunks: [...h['a.js'], ...h['b.js']] },
+      { title: 'New file', why: 'n', hunks: h['n.txt'] },
+    ],
+  }, worker());
+  await ok('ready_round', { session: id }, worker());
+  return h;
+}

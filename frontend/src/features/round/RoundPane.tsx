@@ -23,7 +23,7 @@ export function LooseHunks({ hunks, detail, editable, linesOf }: { hunks: FileHu
 
 /**
  * The Round tab: while the worker drafts, a banner and its proposals as they arrive, then what no proposal lists yet;
- * in review, the proposals to judge (edits in the user's own editor show here as they poll in), then the user's own
+ * in review, the proposals to judge, whole or hunk by hunk (edits in the user's own editor show here as they poll in), then the user's own
  * changes outside every proposal. In review those changes are the working tree's lines: they show their line threads
  * and take new ones; a drafting round's are the worker's work in progress and take none.
  */
@@ -34,17 +34,22 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
   const { threads } = useThreads();
   const staged = detail.views?.staged.files.length;
   const linesOf = review ? (file: string) => threads.filter((t) => t.anchor.kind === 'lines' && t.anchor.file === file) : undefined;
-  const verdict = async (pid: string, v: Verdict) => {
+  // One write on proposal `pid` at a time; answers whether it landed (a refusal is a toast).
+  const write = async (pid: string, put: () => Promise<unknown>) => {
     setBusy(pid);
     try {
-      await ep.putVerdict(s.id, pid, v);
+      await put();
       onChanged();
+      return true;
     } catch (e) {
       toast.error(errorText(e));
+      return false;
     } finally {
       setBusy(null);
     }
   };
+  const verdict = (pid: string, v: Verdict) => write(pid, () => ep.putVerdict(s.id, pid, v));
+  const accept = (pid: string, hunks: string[], accepted: boolean) => write(pid, () => ep.putAccepted(s.id, pid, { hunks, accepted }));
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
       {s.round.state === 'drafting' && s.status === 'active' && (
@@ -57,7 +62,8 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
       {detail.proposals.length > 0 && (
         <section aria-label="Proposals" className="flex flex-col gap-3">
           {detail.proposals.map((p) => (
-            <ProposalCard key={p.id} proposal={p} session={s} review={review} busy={busy === p.id} onVerdict={(v) => verdict(p.id, v)} linesOf={linesOf} />
+            <ProposalCard key={p.id} proposal={p} session={s} review={review} busy={busy === p.id} onVerdict={(v) => verdict(p.id, v)}
+              onAccept={(hunks, accepted) => accept(p.id, hunks, accepted)} linesOf={linesOf} />
           ))}
         </section>
       )}

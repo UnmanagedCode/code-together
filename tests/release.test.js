@@ -2,9 +2,9 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, conductor, worker } from './_world.js';
-import { deliverRound, ok, mcp, openPair, readyAgain, reviewRound, world40 } from './_pair.js';
+import { deliverRound, ok, mcp, openPair, readyAgain, reviewRound, threeHunkRound, world40 } from './_pair.js';
 import * as store from '../src/core/store.js';
-import { setVerdict } from '../src/proposals.js';
+import { setAccepted, setVerdict } from '../src/proposals.js';
 import { reply, startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
 import { composeSubmission, recordResult } from '../src/submit.js';
@@ -226,4 +226,21 @@ test('a held update superseded by ready_round is not released: ROUND_NOT_HELD sa
   assert.equal(out.code, 'ROUND_NOT_HELD');
   assert.match(out.error, /ride the user's submission/);
   assert.deepEqual(w.cc.state.sends, []);
+});
+
+test('an accept changed while the round is held refuses ROUND_MOVED; put back as composed, the round releases with its accepted hunks to stage', async () => {
+  // Invariant: the worker is never told an accept the user has since changed; the frozen accepts are the ones released.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  await setAccepted(id, 'p1', { hunks: [h['a.js'][0]], accepted: true });
+  await held(id);
+  await setAccepted(id, 'p1', { hunks: h['b.js'], accepted: true });
+  assert.equal((await release(id)).code, 'ROUND_MOVED');
+  assert.deepEqual(w.cc.state.sends, []);
+  await setAccepted(id, 'p1', { hunks: h['b.js'], accepted: false });
+  const done = await ok('release_round', { session: id }, conductor());
+  assert.match(done.prompt, /^- Stage \(approved\): p1 "Three" \(accepted hunks only: acceptedPatch\) · a\.js L7-L13$/m);
+  assert.deepEqual(store.read(id).proposals.find((p) => p.id === 'p1').accepted, [h['a.js'][0]]);
 });

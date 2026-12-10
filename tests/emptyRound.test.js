@@ -58,7 +58,7 @@ test('an empty round with staged work commits it: Commit is offered, the prompt 
   const id = await emptyRound(CONTINUE);
   await readyEmpty(id);
   const { recap } = await previewSubmission(id, { choice: COMMIT });
-  assert.deepEqual(recap.counts, { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 0, lost: 0, userChanges: 0 });
+  assert.deepEqual(recap.counts, { approved: 0, approvedEdited: 0, rejected: 0, noVerdict: 0, partial: 0, lost: 0, userChanges: 0 });
   assert.deepEqual([recap.canCommit, recap.blockers], [true, []]);
   assert.ok(recap.staged > 0);
   const sub = await deliver(id, COMMIT);
@@ -72,7 +72,7 @@ test('an empty round with staged work commits it: Commit is offered, the prompt 
   assert.deepEqual(store.read(id).rounds.slice(0, 2).map((r) => [r.n, r.commit]), [[1, commit], [2, commit]]);
   const h = await roundHistory(id, 2);
   assert.deepEqual(h.proposals, []);
-  assert.deepEqual(h.round.tally, { approved: 0, rejected: 0, noVerdict: 0, edited: 0, userChanges: 0 });
+  assert.deepEqual(h.round.tally, { approved: 0, rejected: 0, noVerdict: 0, partial: 0, edited: 0, userChanges: 0 });
 });
 
 test('Finish from an empty round with staged work must commit', async () => {

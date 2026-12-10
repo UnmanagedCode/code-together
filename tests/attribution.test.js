@@ -392,3 +392,46 @@ test('regions of many distinct lengths cost no pass over the file each', () => {
   assert.ok(budget.used < 4 * N, `steps ${budget.used}`);
   assert.ok(ms < 2000, `${ms} ms`);
 });
+
+test('each region lists the live hunks it holds: by a changed line, by its own hunk id, by its file; a hunk joining two regions of one proposal is under both', () => {
+  // Invariant: `liveHunkIds` says which of a proposal's regions holds which of its live hunks, by the same rules that
+  // give the proposal the hunk (changed line first, then the frozen id's own region, then every file region of the
+  // file): every owned hunk is under at least one of its regions, and under none of another proposal's unless shared.
+  const held = (att) => Object.fromEntries(Object.entries(att.proposals).map(([pid, x]) => [pid, x.regions.map((g) => g.liveHunkIds)]));
+  const owned = (att) => Object.fromEntries(Object.entries(att.proposals).map(([pid, x]) => [pid, ids(x.liveHunks)]));
+  const sameOwners = (att) => {
+    for (const [pid, x] of Object.entries(att.proposals)) assert.deepEqual([...new Set(x.regions.flatMap((g) => g.liveHunkIds))].sort(), ids(x.liveHunks).sort(), pid);
+  };
+
+  // By a changed line: one proposal of two hunks, the user editing inside the first region.
+  const one = round({ 'a.js': { ...two['a.js'], now: edit(two['a.js'].draft, { 11: 'eleven' }) } }, [[['a.js', 0], ['a.js', 1]]]);
+  const [first, second] = one.live[0].hunks.map((h) => h.id);
+  assert.deepEqual(held(one.result), { p1: [[first], [second]] });
+  sameOwners(one.result);
+
+  // An edit joining both regions of one proposal: the one merged hunk is under both.
+  const base = { base: A40, draft: edit(A40, { 10: 'ten', 20: 'twenty' }) };
+  const joined = round({ 'a.js': { ...base, now: edit(base.draft, { 15: 'fifteen' }) } }, [[['a.js', 0], ['a.js', 1]]]);
+  assert.equal(joined.live[0].hunks.length, 1);
+  const merged = joined.live[0].hunks[0].id;
+  assert.deepEqual(held(joined.result), { p1: [[merged], [merged]] });
+
+  // Two proposals joined by an edit: each holds the shared hunk under its own region.
+  const tangled = round({ 'a.js': { ...base, now: edit(base.draft, { 15: 'fifteen' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
+  assert.deepEqual(held(tangled.result), { p1: [[merged]], p2: [[merged]] });
+
+  // By its own hunk id: regions read by file (`tooLarge`) whose hunks are still live hold their own hunk only.
+  const same = round({ 'a.js': { ...two['a.js'], now: two['a.js'].draft } }, [[['a.js', 0], ['a.js', 1]]]);
+  const props = same.proposals.map((p) => ({ ...p, regions: p.regions.map((g) => ({ hunkId: g.hunkId, file: g.file, kind: 'file', fileHunkId: g.hunkId })) }));
+  const byFileId = attribute({ files: same.live, proposals: props.map((p) => ({ ...p, hunks: p.hunks.map((h) => ({ ...h, kind: 'binary' })) })), linesOf: () => null });
+  assert.deepEqual(held(byFileId), { p1: [[same.live[0].hunks[0].id], [same.live[0].hunks[1].id]] });
+  sameOwners(byFileId);
+
+  // By its file: a region read by file holds every hunk of its file no other region claims, the user's new one included.
+  const coarse = round({ 'a.js': { ...two['a.js'], now: edit(two['a.js'].draft, { 20: 'twenty' }) } }, [[['a.js', 0]], [['a.js', 1]]]);
+  const att = attribute({ files: coarse.live, proposals: coarse.proposals, linesOf: () => 'tooLarge' });
+  const [h10, h20, h30] = coarse.live[0].hunks.map((h) => h.id);
+  assert.deepEqual(held(att), { p1: [[h10, h20]], p2: [[h20, h30]] });
+  assert.deepEqual(owned(att), { p1: [h10, h20], p2: [h20, h30] });
+  sameOwners(att);
+});

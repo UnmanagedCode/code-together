@@ -10,7 +10,9 @@
 // worktree `empty`, has round 1's one proposal approved, submitted with Continue and staged by its worker, and round 2
 // readied empty. A seventh, on worktree `landed`, is `empty`'s world with round 2 then submitted with Commit and committed by its worker.
 // An eighth, on worktree `held`, is in review with a comment on the spec, submitted: its notice reached
-// the conductor, so the round is held for it. (`hist` was held too, by its note; the conductor released it.)
+// the conductor, so the round is held for it. (`hist` was held too, by its note; the conductor released it.) A ninth,
+// on worktree `partial`, is in review with one proposal of three hunks, the first of them accepted over REST. The long
+// session's deep-path change is approved, so its hunk shows collapsed.
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
 // user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
 // long session, threads with max-length unbroken bodies on its deep path.
@@ -126,7 +128,7 @@ export const LONG = {
 const LONG_SPEC = `# ${LONG.title}\n\nA token that never breaks: ${'x'.repeat(220)}\n`;
 
 /** A second project (the same repo under a long name) with a long-named worktree, its live worker and a session on it. */
-async function longWorld(w, mcp) {
+async function longWorld(w, call, mcp) {
   w.cc.state.projects.push({ name: LONG.project, path: w.repo.dir, system: 'local' });
   const dir = path.join(path.dirname(w.repo.dir), 'wt-long');
   w.repo.worktreeAdd(dir, LONG.worktree, 'main');
@@ -140,8 +142,10 @@ async function longWorld(w, mcp) {
   // A folder tree with a file at every level (d0/s.js … d0/…/d16/s.js): nothing compacts, so the file tree renders it at full depth.
   const deepTree = Object.fromEntries(Array.from({ length: LONG.treeDepth }, (_, i) => [`${Array.from({ length: i + 1 }, (_, j) => `d${j}`).join('/')}/s.js`, `level ${i}\n`]));
   wt.commit({ [`src/${'deeply/nested/'.repeat(6)}port.js`]: PORT_V2, 'data/big.txt': big({}), ...deepTree }, LONG.subject);
+  const deep = `src/${'deeply/nested/'.repeat(6)}port.js`;
   wt.write('a.js', 'changed\n');
   wt.write('data/big.txt', big({ 10: 'row ten, corrected' }));
+  wt.write(deep, `// ${'w'.repeat(160)}\n${PORT_V2}`);
   w.session('w-long', { project: LONG.project, worktree: LONG.worktree });
   const { session } = await mcp('open_session', { project: LONG.project, worktree: LONG.worktree, worker: 'w-long', spec: LONG_SPEC, title: LONG.title }, conductor());
   const files = (await mcp('get_session', { session: session.id }, worker('w-long'))).views.round.files;
@@ -151,11 +155,14 @@ async function longWorld(w, mcp) {
     proposals: [
       { title: LONG.title, why: `A token that never breaks: ${'y'.repeat(220)}`, hunks: hunks('a.js'), spec: LONG.subject },
       { title: 'Correct row ten', why: 'The data had a typo.', hunks: hunks('data/big.txt') },
+      { title: 'Head the deep file', why: 'An unbroken heading line.', hunks: hunks(deep) },
     ],
   }, worker('w-long'));
   await mcp('ready_round', { session: session.id }, worker('w-long'));
+  const { proposals } = await call('GET', `sessions/${session.id}`);
+  await call('PUT', `sessions/${session.id}/proposals/${proposals.find((p) => p.title === 'Head the deep file').id}/verdict`, { verdict: 'approved' });
   wt.write('data/big.txt', big({ 10: 'row ten, corrected', 50_000: 'row 50000, mine' }));
-  wt.write(`src/${'deeply/nested/'.repeat(6)}port.js`, `${PORT_V2}// the user's note\n`);
+  wt.write(deep, `// ${'w'.repeat(160)}\n${PORT_V2}// the user's note\n`);
   return session;
 }
 
@@ -376,6 +383,22 @@ async function heldSession(call, w, mcp) {
   return { session };
 }
 
+/** Worktree `partial`: one proposal of three hunks (a.js L3 and L15, b.js L5) in review, its a.js L3 hunk accepted. */
+async function partialSession(call, w, mcp) {
+  const wt = w.addWorktree('partial');
+  const me = worker('w-partial');
+  w.session('w-partial', { worktree: 'partial' });
+  wt.write('a.js', editLines({ 3: 'three', 15: 'fifteen' }));
+  wt.write('b.js', 'b1\nb2\nb3\nb4\nfive\nb6\nb7\nb8\nb9\nb10\n');
+  const { session } = await mcp('open_session', { project: 'app', worktree: 'partial', worker: 'w-partial', spec: SPEC, title: 'Name three lines' }, conductor());
+  const files = (await mcp('get_session', { session: session.id }, me)).views.round.files;
+  const hunks = (p) => files.find((f) => f.path === p).hunkIds;
+  await mcp('propose', { session: session.id, proposals: [{ title: 'Name three lines', why: 'Words read better than numbers.', hunks: [...hunks('a.js'), ...hunks('b.js')] }] }, me);
+  await mcp('ready_round', { session: session.id }, me);
+  await call('PUT', `sessions/${session.id}/proposals/p1/accepted`, { hunks: [hunks('a.js')[0]], accepted: true });
+  return { session, hunks: { a: hunks('a.js'), b: hunks('b.js') } };
+}
+
 export async function seed() {
   const w = await world();
   let srv;
@@ -412,15 +435,16 @@ try {
     const threads = await pairThreads(w, call, mcp, session.id);
     const commits = (await call('GET', `sessions/${session.id}`)).views.whole.commits;
     const drafting = await draftingSession(w, call, mcp);
-    const long = await longWorld(w, mcp);
+    const long = await longWorld(w, call, mcp);
     await longThreads(call, long.id);
     const hist = await historySession(w, call, mcp);
     const tangle = await tangledSession(w, call, mcp);
     const empty = await emptySession(call, w, mcp);
     const landed = await landedSession(call, w, mcp);
     const held = await heldSession(call, w, mcp);
+    const partial = await partialSession(call, w, mcp);
     return {
-      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, held, sends: () => w.cc.state.sends, worktrees: { pair: w.wt },
+      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, held, partial, sends: () => w.cc.state.sends, worktrees: { pair: w.wt },
       async cleanup() {
         await srv.close();
         w.cleanup();

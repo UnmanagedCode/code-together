@@ -17,12 +17,20 @@ import { useRecap } from '@/state/recap';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** The hunks the recap's partly accepted proposals accept, and how many hunks they have. */
+function partialHunks(r: Recap): { accepted: number; of: number } {
+  const ps = r.prompt.proposals.filter((p) => p.verdict !== 'approved' && p.regions.some((g) => g.accepted));
+  return { accepted: ps.reduce((n, p) => n + p.regions.filter((g) => g.accepted).length, 0), of: ps.reduce((n, p) => n + p.regions.length, 0) };
+}
+
 /** The recap's two lines: verdicts and the user's changes; then threads to answer and the spec change. Empty parts are left out. */
 export function recapLines(r: Recap): string[] {
   const c = r.counts;
+  const part = partialHunks(r);
   const first = [
-    c.approved + c.rejected + c.noVerdict === 0 ? 'No proposals' : '',
+    c.approved + c.rejected + c.noVerdict + c.partial === 0 ? 'No proposals' : '',
     c.approved ? `${c.approved} approved${c.approvedEdited ? ` (${c.approvedEdited} with your edit)` : ''}` : '',
+    c.partial ? `${c.partial} partly accepted (${part.accepted} of ${part.of} hunks)` : '',
     c.rejected ? `${c.rejected} rejected` : '',
     c.noVerdict ? `${c.noVerdict} without a verdict` : '',
     c.lost ? `${c.lost} lost` : '',
@@ -37,8 +45,13 @@ export function recapLines(r: Recap): string[] {
 
 /** What a blocker asks of the user, from its structured details. */
 function blockerText(b: Blocker): { title: string; body: string } {
-  if (b.code === 'PROPOSAL_LOST') return { title: 'Approved but lost', body: `${(b.proposals ?? []).join(', ')}: its lines can’t be found after your edits. Reject it or clear its verdict.` };
+  if (b.code === 'PROPOSAL_LOST') {
+    return { title: 'Approved but lost', body: `${(b.proposals ?? []).join(', ')}: its lines can’t be found after your edits. Un-accept its hunks, and reject it or clear its verdict.` };
+  }
   if (b.code === 'ENTANGLED_VERDICTS') return { title: 'Joined proposals need one verdict', body: `Your edits joined ${(b.groups ?? []).map((g) => g.join(' and ')).join('; ')}: give each group the same verdict.` };
+  if (b.code === 'JOINED_HUNKS') {
+    return { title: 'Joined hunks need one answer', body: `${(b.proposals ?? []).join(', ')}: your edit joined an accepted hunk with one that isn’t. Accept or un-accept them together.` };
+  }
   return { title: 'Finishing must commit', body: 'Finishing lands the worktree: choose Commit.' };
 }
 

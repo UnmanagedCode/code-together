@@ -392,7 +392,7 @@ const fileRegion = (r, live, byFile) => ({ hunkId: r.hunkId, file: r.file, kind:
  * `linesOf(path)`: working-tree lines of a file holding a `lines` region (null when absent, a BY_FILE reason when the
  * caller did not read it); `budgetFor(path)`: that file's locating budget (default `locateBudget()`, one per file, so
  * no file spends another's). Returns `{proposals: {[id]: {live, regions, liveHunks, entangledWith}}, userChanges}`:
- * - each region `{hunkId, file, kind, byFile, live, startLine, endLine, edit}`, `edit` the proposed → yours rows of
+ * - each region `{hunkId, file, kind, byFile, live, startLine, endLine, edit, liveHunkIds}`, `edit` the proposed → yours rows of
  *   an edited `lines` region (else null), numbered as file lines (proposed: as readied; yours: now). A file's `lines`
  *   regions are found together (`locateRegions`).
  * - a `file` region (a file-level or deleted file's hunk) is unchanged while the view still has its hunk id, edited
@@ -402,11 +402,12 @@ const fileRegion = (r, live, byFile) => ({ hunkId: r.hunkId, file: r.file, kind:
  *   `tooLarge`), is shown as a `file` region: lost when its file left the view, unchanged while its own hunk is live
  *   and every live hunk of its file is a frozen proposal hunk, else edited (the user changed that file);
  * - a proposal is lost if any region is, else edited if any is, else unchanged;
- * - a live hunk belongs to every located `lines` region one of its changed lines falls in. In none: to the proposal
- *   whose frozen hunk has its id, else to every found `file` region of its file. Hunk ids number identical changes by
- *   occurrence, so an id can move to another such change: a located region outranks it. A hunk that belongs to two or
- *   more proposals entangles them (`entangledWith`); one that belongs to none is a user change (new untracked files
- *   included).
+ * - a live hunk belongs to every located `lines` region one of its changed lines falls in. In none: to the region of
+ *   the proposal whose frozen hunk has its id (that region's `hunkId`), else to every found `file` region of its file.
+ *   Hunk ids number identical changes by occurrence, so an id can move to another such change: a located region
+ *   outranks it. Each region lists the live hunks it holds (`liveHunkIds`, in view order); a proposal owns the hunks its
+ *   regions hold (`liveHunks`). A hunk that belongs to two or more proposals entangles them (`entangledWith`); one that
+ *   belongs to none is a user change (new untracked files included).
  */
 export function attribute({ files, proposals, linesOf, budgetFor = () => locateBudget() }) {
   const frozen = new Map(proposals.flatMap((p) => p.hunks.map((h) => [h.id, p.id])));
@@ -449,7 +450,7 @@ export function attribute({ files, proposals, linesOf, budgetFor = () => locateB
       for (const r of regions) found.set(r, coarse(r, 'tooLarge'));
     }
   }
-  const located = proposals.map((p) => ({ p, regions: p.regions.map((r) => found.get(r)) }));
+  const located = proposals.map((p) => ({ p, regions: p.regions.map((r) => ({ ...found.get(r), liveHunkIds: [] })) }));
   const owned = new Map(proposals.map((p) => [p.id, []]));
   const tangled = new Map(proposals.map((p) => [p.id, new Set()]));
   const userChanges = [];
@@ -465,23 +466,30 @@ export function attribute({ files, proposals, linesOf, budgetFor = () => locateB
     }
   }
   for (const rs of lineRegions.values()) rs.sort((x, y) => x.r.startLine - y.r.startLine);
-  // The proposals whose located region holds change `c`: from the last region starting at or before it, back while
+  // The located regions holding change `c` ({id, r} pairs): from the last region starting at or before it, back while
   // one could still reach it.
   const holding = (rs, c, into) => {
     let lo = 0;
     let hi = rs.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (rs[m].r.startLine <= c.at) lo = m + 1; else hi = m; }
-    for (let k = lo - 1; k >= 0 && rs[k].r.endLine + 1 >= c.at - 1; k--) if (inside(c, rs[k].r)) into.add(rs[k].id);
+    for (let k = lo - 1; k >= 0 && rs[k].r.endLine + 1 >= c.at - 1; k--) if (inside(c, rs[k].r)) into.add(rs[k]);
+  };
+  // The proposal whose frozen hunk has id `hid`, with that hunk's own region (none before its regions are recorded).
+  const byId = (hid) => {
+    const at = located.find((x) => x.p.id === frozen.get(hid));
+    return { id: at.p.id, r: at.regions.find((r) => r.hunkId === hid) ?? null };
   };
   for (const f of files) {
     const rs = lineRegions.get(f.path) ?? [];
     for (const h of f.hunks) {
-      const owners = new Set();
-      for (const c of changedLines(h)) holding(rs, c, owners);
-      if (!owners.size && frozen.has(h.id)) owners.add(frozen.get(h.id));
-      if (!owners.size) for (const x of fileRegions.get(f.path) ?? []) owners.add(x.id);
+      const holders = new Set();
+      for (const c of changedLines(h)) holding(rs, c, holders);
+      if (!holders.size && frozen.has(h.id)) holders.add(byId(h.id));
+      if (!holders.size) for (const x of fileRegions.get(f.path) ?? []) holders.add(x);
       const hunk = withFile(f, h);
-      if (!owners.size) userChanges.push(hunk);
+      if (!holders.size) userChanges.push(hunk);
+      for (const x of holders) x.r?.liveHunkIds.push(h.id);
+      const owners = new Set([...holders].map((x) => x.id));
       for (const id of owners) {
         owned.get(id).push(hunk);
         for (const other of owners) if (other !== id) tangled.get(id).add(other);
