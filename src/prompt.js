@@ -83,7 +83,7 @@ export function renderPrompt(p) {
   if (p.note) out.push(`Note from the user [${clean(p.note.id)}] (reply on that thread): ${p.note.body}`);
   out.push(choice.finish
     ? 'Finish: draft nothing more. When the steps above are done, end your turn saying so; the conductor lands the worktree.'
-    : `Next: draft round ${n + 1} into the working tree, propose every change (hunks + why), then ready_round.`);
+    : `Next: draft the next step as round ${n + 1} into the working tree, propose it (hunks + why), then ready_round.`);
   return out.join('\n');
 }
 
