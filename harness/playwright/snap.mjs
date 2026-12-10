@@ -77,6 +77,33 @@ try {
         // A partly accepted card: its accepted hunk collapsed to one row, then expanded.
         await open(q({ session: world.partial.session.id }), card('Name three lines'));
         await element('card-partial', card('Name three lines'));
+        // Text on the success tint reads at AA (4.5:1 for its 12 px text): the collapsed row's label and the chip.
+        const ratios = await card('Name three lines').evaluate((c) => {
+          const px = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const paint = (colour) => {
+            px.fillStyle = 'rgb(1, 2, 3)';
+            px.fillStyle = colour;
+            if (px.fillStyle === '#010203') throw new Error(`canvas can't paint ${colour}`);
+            px.fillRect(0, 0, 1, 1);
+            return [...px.getImageData(0, 0, 1, 1).data];
+          };
+          const lum = (rgb) => rgb.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, k) => a + v * [0.2126, 0.7152, 0.0722][k], 0);
+          const ratio = (el) => {
+            px.clearRect(0, 0, 1, 1);
+            const chain = [];
+            for (let e = el; e; e = e.parentElement) chain.unshift(getComputedStyle(e).backgroundColor);
+            let bg = paint('white');
+            for (const b of chain) bg = paint(b);
+            const fg = paint(getComputedStyle(el).color);
+            const [hi, lo] = [lum(bg), lum(fg)].sort((a, b) => b - a);
+            return (hi + 0.05) / (lo + 0.05);
+          };
+          const row = c.querySelector('[data-focus^="expand:"]');
+          const chip = [...c.querySelectorAll('header *')].find((e) => e.textContent.startsWith('Partly accepted') && !e.children.length);
+          return { row: ratio(row), chip: ratio(chip) };
+        });
+        console.log(`contrast ${scheme} ${vp}: ${JSON.stringify(ratios)}`);
+        for (const [what, r] of Object.entries(ratios)) if (!(r >= 4.5)) errors.push(`contrast ${what} ${scheme} ${vp}: ${r.toFixed(2)}`);
         await card('Name three lines').getByRole('button', { name: /^✓ Accepted/ }).click();
         await card('Name three lines').getByRole('button', { name: /^Collapse / }).waitFor();
         await element('card-partial-expanded', card('Name three lines'));
@@ -605,10 +632,18 @@ try {
       // The approved deep-path hunk's collapsed row, and its Un-accept, stay inside the page.
       const row = await page.evaluate(() => {
         const vw = document.documentElement.clientWidth;
-        const rows = [...document.querySelectorAll('[data-focus^="expand:"]')].map((b) => b.closest('[role="row"]'));
-        return { rows: rows.length, pastEdge: rows.filter((r) => [r, ...r.querySelectorAll('button')].some((el) => el.getBoundingClientRect().right > vw + 0.5)).length };
+        const buttons = [...document.querySelectorAll('[data-focus^="expand:"]')];
+        const rows = buttons.map((b) => b.closest('[role="row"]'));
+        // Each label part (a separator kept with the part after it) on one line.
+        // (Rect counts split at child elements and fallback-font glyphs, so heights say it: no part taller than 1.5 × the shortest.)
+        const nowrap = (x) => getComputedStyle(x).whiteSpace === 'nowrap';
+        const parts = buttons.flatMap((b) => [...b.querySelectorAll('span')].filter((x) => nowrap(x) && !nowrap(x.parentElement)));
+        const line = Math.min(...parts.map((x) => x.getBoundingClientRect().height));
+        const oneLine = (x) => x.getBoundingClientRect().height < 1.5 * line;
+        return { rows: rows.length, pastEdge: rows.filter((r) => [r, ...r.querySelectorAll('button')].some((el) => el.getBoundingClientRect().right > vw + 0.5)).length,
+          parts: parts.length, broken: parts.filter((x) => !oneLine(x)).length };
       });
-      if (row.rows < 1 || row.pastEdge) errors.push(`layout collapsed row ${size}: ${JSON.stringify(row)}`);
+      if (row.rows < 1 || row.pastEdge || row.parts < row.rows * 2 || row.broken) errors.push(`layout collapsed row ${size}: ${JSON.stringify(row)}`);
       // Threads with max-length unbroken bodies, in the Threads tab and under their lines on the deep path: every card inside the page.
       const cards = () => {
         const vw = document.documentElement.clientWidth;

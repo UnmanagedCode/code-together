@@ -511,3 +511,61 @@ test('an expanded accepted hunk stays expanded across a detail refetch', async (
   await new Promise((r) => setTimeout(r, 50));
   expect(within(qCard()).getByRole('button', { name: 'Collapse L4 of a.js' })).toBeTruthy();
 });
+
+test('an accepted hunk whose lines are gone is listed with an Un-accept that frees a lost proposal', async () => {
+  // Invariant: every accepted frozen hunk can be un-accepted from the card: one with no displayed live hunk (its region
+  // lost) is named from the proposal's frozen hunks, and its Un-accept sends those ids with accepted:false, so a lost
+  // proposal's PROPOSAL_LOST blocker can always be cleared.
+  const gone = region(Q[0], { live: 'lost', startLine: null, endLine: null, liveHunkIds: [] });
+  const { puts } = judging(three({ lost: true, accepted: ['q-a1'], attribution: { live: 'lost', regions: [gone, region(Q[1]), region(Q[2])], liveHunks: [Q[1], Q[2]], entangledWith: [] } }));
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  expect(qCard().textContent).toContain('L4 of a.js');
+  await user.click(within(qCard()).getByRole('button', { name: 'Un-accept the accepted hunks of q1 not shown here' }));
+  await waitFor(() => expect(puts()).toEqual([['accepted', { hunks: ['q-a1'], accepted: false }]]));
+  await waitFor(() => expect(within(qCard()).queryByRole('button', { name: /not shown here/ })).toBeNull());
+  expect(document.activeElement).toBe(within(qCard()).getByRole('button', { name: 'Reject' }));
+});
+
+test('two live hunks one region holds are two units: each expands alone, under its own id, and Enter moves focus between expand and Collapse', async () => {
+  // Invariant: an accept unit's key (expansion, DOM id, focus target) is unique per displayed live hunk even when one
+  // region holds several (a file attributed as a whole); expanding with the keyboard focuses Collapse, collapsing
+  // focuses the row's expand button.
+  const F = hunk('big.js', 'f1', 'frozen', 4);
+  const x1 = hunk('big.js', 'x1', 'first', 4);
+  const x2 = hunk('big.js', 'x2', 'second', 30);
+  backend(() => detail('review', { proposals: [proposal('q1', { hunks: [F], verdict: 'approved', state: 'approved', attribution: { live: 'edited',
+    regions: [{ ...region(F), kind: 'file', byFile: 'tooLarge', live: 'edited', startLine: null, endLine: null, liveHunkIds: ['x1', 'x2'] }], liveHunks: [x1, x2], entangledWith: [] } })] }));
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  const rows = within(grid('big.js')).getAllByRole('button', { name: /^✓ Accepted/ });
+  expect(rows).toHaveLength(2);
+  const ids = rows.map((r) => r.getAttribute('aria-controls'));
+  expect(new Set(ids).size).toBe(2);
+  rows[0].focus();
+  await user.keyboard('{Enter}');
+  expect(grid('big.js').textContent).toContain('first');
+  expect(grid('big.js').textContent).not.toContain('second');
+  const collapse = within(qCard()).getByRole('button', { name: 'Collapse L4 of big.js' });
+  await waitFor(() => expect(document.activeElement).toBe(collapse));
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(document.activeElement).toBe(within(grid('big.js')).getByRole('button', { name: /^✓ Accepted · L4/ })));
+  expect(grid('big.js').textContent).not.toContain('first');
+});
+
+test('a mixed hunk has its own Un-accept, which un-accepts every region holding it', async () => {
+  // Invariant: a live hunk joined across an accepted and an unaccepted region can be answered either way in one press:
+  // Accept sends its regions with accepted:true, Un-accept the same regions with accepted:false.
+  const joined = hunk('a.js', 'j1', 'joined', 20);
+  const { puts } = judging(three({ accepted: ['q-a1'], attribution: { live: 'edited', regions: [region(Q[0], { liveHunkIds: ['j1'] }), region(Q[1], { liveHunkIds: ['j1'] }), region(Q[2])], liveHunks: [joined, Q[2]], entangledWith: [] } }));
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  await user.click(within(qCard()).getByRole('button', { name: 'Un-accept L20 of a.js' }));
+  await waitFor(() => expect(puts()).toEqual([['accepted', { hunks: ['q-a1', 'q-a2'], accepted: false }]]));
+  await waitFor(() => expect(within(qCard()).getByRole('button', { name: 'Accept L20 of a.js' }).getAttribute('aria-pressed')).toBe('false'));
+  expect(within(qCard()).queryByRole('button', { name: 'Un-accept L20 of a.js' })).toBeNull();
+  expect(document.activeElement).toBe(within(qCard()).getByRole('button', { name: 'Accept L20 of a.js' }));
+});

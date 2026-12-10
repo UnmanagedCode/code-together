@@ -1,4 +1,4 @@
-/* Copied from code-review frontend/src/index.css; adapted: the token properties are --ct-token-*; the comment names no harness step */
+/* Copied from code-review frontend/src/index.css; adapted: the token properties are --ct-token-*; the comment names no harness step; --color-success-text */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './cc-theme-fallback.css';
@@ -58,6 +58,8 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-success: var(--success);
+  /* Success as text on a success tint (bg-success/10–15): pulled toward the foreground for AA contrast in either theme. */
+  --color-success-text: color-mix(in oklch, var(--success) 60%, var(--foreground));
   --color-warning: var(--warning);
   --color-info: var(--info);
   --color-plan: var(--plan);

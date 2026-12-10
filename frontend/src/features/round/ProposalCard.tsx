@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MessageSquarePlusIcon, Undo2Icon, XIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,7 @@ import type { ByFile, FileHunk, Proposal, SessionSummary, Thread } from '@/lib/t
 import { useThreads } from '@/state/threads';
 import { byFile, Hunks, RowDiff, type HunkDecor } from './Hunks';
 import { hunkSpan } from './HunkLink';
-import { hunkAccept, lineCounts, onHunk, type HunkAccept } from './accepts';
+import { acceptUnits, lineCounts, onHunk, type HunkAccept } from './accepts';
 import { commentHint } from '@/features/threads/route';
 
 export type Verdict = 'approved' | 'rejected' | null;
@@ -41,8 +41,9 @@ interface Place { key: string; file: string; text: string; link: string | null }
 function places(p: Proposal, session: SessionSummary, past: boolean): Place[] {
   const open = (path: string, line?: number, endLine?: number) => (past ? null : openFileLink({ project: session.project, worktree: session.worktree, path, line, endLine }));
   if (p.attribution) {
+    const status = new Map(p.hunks.map((h) => [h.id, h.fileStatus]));
     return p.attribution.regions.map((r) => {
-      const deleted = p.hunks.find((h) => h.id === r.hunkId)?.fileStatus === 'deleted' && r.live === 'unchanged';
+      const deleted = status.get(r.hunkId) === 'deleted' && r.live === 'unchanged';
       if (r.startLine === null || r.endLine === null) return { key: r.hunkId, file: r.file, text: r.live === 'lost' ? 'lines not found' : 'whole file', link: deleted ? null : open(r.file) };
       if (r.endLine < r.startLine) return { key: r.hunkId, file: r.file, text: `emptied, at L${r.startLine}`, link: open(r.file, Math.max(1, r.endLine)) };
       return { key: r.hunkId, file: r.file, text: lineRange(r.startLine, r.endLine), link: open(r.file, r.startLine, r.endLine) };
@@ -92,7 +93,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
 }) {
   const [confirm, setConfirm] = useState(false);
   const [composing, setComposing] = useState(false);
-  // Accepted hunks the user expanded, by accept key (`hunkAccept`); the rest of the accepted ones show collapsed.
+  // Accepted hunks the user expanded, by accept key (`acceptUnits`); the rest of the accepted ones show collapsed.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // The control to focus once it renders (after an accept lands and the detail refetches): `${what}:${key}`.
   const [focusTo, setFocusTo] = useState<string | null>(null);
@@ -105,7 +106,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
   const sha = p.state === 'committed' && p.outcome?.sha ? ` ${p.outcome.sha.slice(0, 7)}` : '';
   const shown: FileHunk[] = p.attribution ? p.attribution.liveHunks : p.hunks;
   const accepting = review && !!p.attribution && !!onAccept;
-  const units = new Map(shown.map((h) => [h.id, p.attribution ? hunkAccept(p, h) : null]));
+  const units = useMemo(() => acceptUnits(p), [p]);
   const collapsed = (a: HunkAccept | null | undefined) => a?.state === 'accepted' && !expanded.has(a.key);
   const hidden = new Set(shown.filter((h) => collapsed(units.get(h.id))).map((h) => h.id));
   // An edit row shows while one of the hunks its region holds is open (or it holds none).
@@ -114,7 +115,12 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
   const uncompared = [...new Map((p.attribution?.regions ?? []).filter((r) => r.byFile && r.live === 'edited').map((r) => [r.file, r.byFile!])).entries()];
   const partly = p.accepted.length > 0;
   // With hunks accepted, rejecting reverts only the rest: it asks first when the rest holds the user's edit.
-  const restEdited = (p.attribution?.regions ?? []).some((r) => !p.accepted.includes(r.hunkId) && r.live === 'edited');
+  const acceptedIds = new Set(p.accepted);
+  const restEdited = (p.attribution?.regions ?? []).some((r) => !acceptedIds.has(r.hunkId) && r.live === 'edited');
+  // Accepted frozen hunks no displayed live hunk stands for (their lines lost, or no change left there): listed, so
+  // they can still be un-accepted.
+  const covered = new Set([...units.values()].flatMap((a) => a.hunkIds));
+  const unshown = p.hunks.filter((h) => acceptedIds.has(h.id) && !covered.has(h.id));
   const asks = partly ? restEdited : p.edited;
 
   // A routed line thread ending on an accepted hunk's lines expands that hunk once, so its card can land there.
@@ -127,7 +133,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
   }, [routedKey]);
   useEffect(() => {
     if (!focusTo) return;
-    const el = article.current?.querySelector<HTMLElement>(`[data-focus="${focusTo}"]`);
+    const el = [...(article.current?.querySelectorAll<HTMLElement>('[data-focus]') ?? [])].find((x) => x.dataset.focus === focusTo);
     if (el) { el.focus(); setFocusTo(null); }
   });
 
@@ -136,10 +142,16 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
     if (open) next.add(key); else next.delete(key);
     return next;
   });
+  // Expanding or collapsing by hand moves focus to the control that replaces the one pressed.
+  const flip = (key: string, open: boolean) => { toggleOpen(key, open); setFocusTo(`${open ? 'collapse' : 'expand'}:${key}`); };
   const accept = async (a: HunkAccept, on: boolean) => {
     if (busy || !onAccept) return;
     if (on) toggleOpen(a.key, false);
     if (await onAccept(a.hunkIds, on)) setFocusTo(`${on ? 'expand' : 'accept'}:${a.key}`);
+  };
+  const unacceptUnshown = async () => {
+    if (busy || !onAccept) return;
+    if (await onAccept(unshown.map((h) => h.id), false)) setFocusTo('verdict:rejected');
   };
   // While a verdict is being written the buttons stay focusable (aria-disabled) and presses are ignored: a disabled
   // button would drop keyboard focus to the page.
@@ -161,15 +173,18 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
       const { add, del } = lineCounts(h);
       const span = hunkSpan(h);
       const n = h.kind === 'text' ? (linesOf?.(h.file) ?? []).filter((t) => onLines(t) && onHunk(h, t.anchor.endLine)).length : 0;
-      const label = ['✓ Accepted', span && lineRange(span.line, span.endLine), `+${add} −${del}`, a.edited && 'your edit', n > 0 && `${n} thread${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+      const rest = [span && lineRange(span.line, span.endLine), `+${add} −${del}`, a.edited && 'your edit', n > 0 && `${n} thread${n === 1 ? '' : 's'}`].filter(Boolean) as string[];
       return {
         id,
         collapsed: (
           <div role="row" className="flex">
             <div role="gridcell" className="flex min-w-0 flex-1 flex-wrap items-center gap-2 bg-success/10 px-3 py-1 font-sans">
               <button type="button" data-focus={`expand:${a.key}`} aria-expanded={false} aria-controls={id}
-                className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs text-success outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => toggleOpen(a.key, true)}>
-                <ChevronDownIcon className="size-3.5 shrink-0" /><span className="min-w-0 wrap-anywhere">{label}</span>
+                className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => flip(a.key, true)}>
+                <ChevronDownIcon className="size-3.5 shrink-0" />
+                {/* Each part stays on one line, a separator with the part after it. */}
+                <span className="min-w-0"><span className="whitespace-nowrap"><span className="text-success-text">✓</span> Accepted</span>
+                  {rest.map((t) => <span key={t}> <span className="whitespace-nowrap">· {t}</span></span>)}</span>
               </button>
               {accepting && (
                 <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="ghost" aria-label={`Un-accept ${where}`} aria-disabled={busy || undefined} onClick={() => accept(a, false)}>
@@ -191,8 +206,13 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
             <CheckIcon />Accept
           </Button>
         )}
+        {accepting && a.state === 'mixed' && (
+          <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="ghost" aria-label={`Un-accept ${where}`} aria-disabled={busy || undefined} onClick={() => accept(a, false)}>
+            <Undo2Icon />Un-accept
+          </Button>
+        )}
         {a.state === 'accepted' && (
-          <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="ghost" aria-expanded aria-controls={id} aria-label={`Collapse ${where}`} onClick={() => toggleOpen(a.key, false)}>
+          <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="ghost" data-focus={`collapse:${a.key}`} aria-expanded aria-controls={id} aria-label={`Collapse ${where}`} onClick={() => flip(a.key, false)}>
             <ChevronUpIcon />Collapse
           </Button>
         )}
@@ -233,6 +253,14 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
       {p.entangled && p.attribution && (
         <Alert><AlertDescription>Your edit joined this with {p.attribution.entangledWith.join(', ')}{past ? '.' : ': give them the same verdict.'}</AlertDescription></Alert>
       )}
+      {accepting && unshown.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <span className="min-w-0 wrap-anywhere">Accepted, but no change of it shows here now: {unshown.map(hunkWhere).join(', ')}.</span>
+          <Button size="sm" className="h-6 gap-1 px-2 text-xs" variant="outline" aria-label={`Un-accept the accepted hunks of ${p.id} not shown here`} aria-disabled={busy || undefined} onClick={unacceptUnshown}>
+            <Undo2Icon />Un-accept
+          </Button>
+        </div>
+      )}
       {shown.length ? byFile(shown).map((g) => (
         <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={review ? { project: session.project, worktree: session.worktree } : undefined} threads={linesOf?.(g.file)}
           commentable={!!linesOf && writable} decor={p.attribution ? decor : undefined} />
@@ -260,7 +288,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
             title={p.lost ? 'Its lines can’t be found, so it can’t be approved' : undefined} onClick={() => press('approved')}>
             <CheckIcon />Approve
           </Button>
-          <Button size="sm" variant={p.verdict === 'rejected' ? 'destructive' : 'outline'} aria-pressed={p.verdict === 'rejected'} aria-disabled={busy || undefined}
+          <Button size="sm" variant={p.verdict === 'rejected' ? 'destructive' : 'outline'} data-focus="verdict:rejected" aria-pressed={p.verdict === 'rejected'} aria-disabled={busy || undefined}
             aria-label={partly ? `Reject the rest of ${p.id}` : undefined} onClick={() => press('rejected')}>
             <XIcon />{partly ? 'Reject rest' : 'Reject'}
           </Button>
