@@ -28,7 +28,8 @@ beforeEach(() => {
   Element.prototype.setPointerCapture ??= () => {};
   Element.prototype.releasePointerCapture ??= () => {};
 });
-afterEach(() => vi.restoreAllMocks());
+const realScroll = Element.prototype.scrollIntoView;
+afterEach(() => { vi.restoreAllMocks(); Element.prototype.scrollIntoView = realScroll; });
 
 async function start({ wide = true, threads = [], search = '', stored = {} }: { wide?: boolean; threads?: Thread[]; search?: string; stored?: Record<string, string> } = {}) {
   for (const [k, v] of Object.entries(stored)) localStorage.setItem(`code-together:${k}`, v);
@@ -115,10 +116,11 @@ test('a stored width is restored on load', async () => {
 });
 
 test('a stored width above the maximum renders at the maximum and stays stored', async () => {
-  // Invariant: fitting a width to a narrow row never rewrites the choice.
+  // Invariant: fitting a width to a narrow row renders the clamped maximum and never rewrites the choice.
   rowWidth = 900;
   await start({ stored: { specWidth: '2000' } });
   expect(num('aria-valuenow')).toBe(specMaxPx(900));
+  expect(aside().style.width).toBe(`${specMaxPx(900)}px`);
   expect(stored('specWidth')).toBe('2000');
 });
 
@@ -154,14 +156,44 @@ test('a stored collapsed state shows the rail and hides the panel on load, witho
   expect(document.activeElement).toBe(document.body);
 });
 
-test('a jump to an outdated spec thread expands a collapsed pane', async () => {
-  // Invariant: a spec thread listed in the pane is never jumped to while the pane is hidden.
+test('a jump to an outdated spec thread expands a collapsed pane and lands on its card, focused', async () => {
+  // Invariant: the jump's arrival (focus on the routed card) works when the pane was collapsed: the card is never
+  // looked for inside a hidden pane, and the expanded state is remembered.
   const { user } = await start({ threads: [OUTDATED], stored: { specCollapsed: '1' } });
   await user.click(screen.getByRole('tab', { name: /Threads/ }));
   await user.click(within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'Spec v1 · L1' }));
-  await waitFor(() => expect(specRegion()).toBeTruthy());
+  const card = await within(await screen.findByRole('region', { name: 'Spec threads' })).findByRole('article', { name: 'Thread t5' });
+  await waitFor(() => expect(document.activeElement).toBe(card));
   expect(rail()).toBeNull();
   expect(stored('specCollapsed')).toBe('0');
+});
+
+test('a cold link to an outdated spec thread over a collapsed pane expands it and scrolls its card into view without taking focus', async () => {
+  // Invariant: a bare `thread=` link lands (scroll) on the card in a pane that was collapsed, leaving focus where it was.
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  await start({ threads: [OUTDATED], search: 'thread=t5', stored: { specCollapsed: '1' } });
+  const card = await within(await screen.findByRole('region', { name: 'Spec threads' })).findByRole('article', { name: 'Thread t5' });
+  await waitFor(() => expect(scroll.mock.contexts).toContain(card));
+  expect(document.activeElement).not.toBe(card);
+  expect(rail()).toBeNull();
+});
+
+test('below the desktop width a jump to an outdated spec thread leaves the stored collapsed choice alone', async () => {
+  // Invariant: the auto-expand is a desktop-pane matter; a phone jump never rewrites the remembered choice.
+  const { user } = await start({ wide: false, threads: [OUTDATED], stored: { specCollapsed: '1' } });
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  await user.click(within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'Spec v1 · L1' }));
+  await within(await screen.findByRole('region', { name: 'Spec threads' })).findByRole('article', { name: 'Thread t5' });
+  expect(stored('specCollapsed')).toBe('1');
+});
+
+test('after a jump expanded the pane, Hide collapses it again while the thread stays routed', async () => {
+  // Invariant: the jump's expand is one-shot: the user can still collapse the pane afterwards.
+  const { user } = await start({ threads: [OUTDATED], search: 'thread=t5', stored: { specCollapsed: '1' } });
+  await user.click(await screen.findByRole('button', { name: 'Hide spec panel' }));
+  expect(rail()).toBeTruthy();
+  expect(specRegion()).toBeNull();
 });
 
 test('a link to a live spec thread opens the full window over a collapsed pane; leaving it returns to the rail', async () => {

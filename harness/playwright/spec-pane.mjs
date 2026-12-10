@@ -29,6 +29,9 @@ const defaultWidth = (row) => clamp(Math.round(row * SHARE), SPEC_MIN, Math.min(
 const world = await seed();
 const id = world.session.id;
 const breaches = [];
+// A spec thread with no line to sit on: a jump to it lists its card in the pane, which may be collapsed.
+const outdatedSpec = (await (await fetch(`${world.url}/api/sessions/${id}`)).json()).threads.find((t) => t.anchor.kind === 'spec' && t.outdated);
+if (!outdatedSpec) throw new Error('the seeded world has no outdated spec thread');
 
 async function run(page, frame, where, shot, canResize) {
   const fail = (what) => breaches.push(`${where}: ${what}`);
@@ -147,6 +150,25 @@ async function run(page, frame, where, shot, canResize) {
   await hideBtn.waitFor();
   if (!(await hideBtn.evaluate((el) => document.activeElement === el))) fail('Hide did not take focus after reopening');
   await check('reopened', max);
+
+  // A link to an outdated spec thread over a collapsed pane expands it and lands: the card lies inside the pane's visible rect.
+  if (await hideBtn.getAttribute('aria-expanded') === 'true') await hideBtn.click();
+  await rail.waitFor();
+  await frame.evaluate(([sid, tid]) => { location.search = `?session=${sid}&thread=${tid}`; }, [id, outdatedSpec.id]);
+  await ready();
+  await hideBtn.waitFor();
+  const card = frame.locator(`aside [aria-label="Thread ${outdatedSpec.id}"]`).first();
+  await card.waitFor();
+  const inside = () => frame.evaluate((tid) => {
+    const aside = document.querySelector('aside');
+    const c = aside.querySelector(`[aria-label="Thread ${tid}"]`).getBoundingClientRect();
+    const a = aside.getBoundingClientRect();
+    return c.top >= a.top - 1 && c.bottom <= a.bottom + 1;
+  }, outdatedSpec.id);
+  let landed = false;
+  for (let i = 0; i < 20 && !landed; i++) { landed = await inside(); if (!landed) await page.waitForTimeout(100); }
+  if (!landed) fail('collapsed jump: the routed spec thread is not inside the pane\'s visible area');
+  await shot('collapsed-jump');
 }
 
 try {

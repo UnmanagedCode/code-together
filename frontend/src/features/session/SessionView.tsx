@@ -109,9 +109,17 @@ export function SessionView({ id }: { id: string }) {
     else if (to === 'hide') Array.from(asideRef.current?.querySelectorAll<HTMLElement>('button[aria-controls]') ?? []).find((b) => b.getAttribute('aria-controls') === asideId)?.focus();
   }, [pane.collapsed]);
   const detail = res.data;
-  // A jump to a spec thread with no line to sit on is listed in the pane: show the pane. (A live one opens the full window.)
+  // A jump to a spec thread with no line to sit on is listed in the pane: show the pane, once per jump. (A live one opens the full window.)
+  // The pane shows in the very commit the jump arrives in (`paneCollapsed` below), so the card's landing finds it unhidden;
+  // the effect remembers the expansion.
   const routedOutdatedSpec = !!detail?.threads.some((t) => t.id === route.thread && t.anchor.kind === 'spec' && !onLines(t));
-  useEffect(() => { if (routedOutdatedSpec) pane.setCollapsed(false); }, [routedOutdatedSpec]);
+  const [jumped, setJumped] = useState<string | null>(null);
+  const jumping = desktop && routedOutdatedSpec && jumped !== route.thread;
+  const paneCollapsed = pane.collapsed && !jumping;
+  useEffect(() => {
+    if (jumping) { pane.setCollapsed(false); setJumped(route.thread ?? null); }
+    else if (!routedOutdatedSpec) setJumped(null);
+  }, [jumping, routedOutdatedSpec]);
   if (!detail) return res.error ? <ErrorState error={res.error} onRetry={() => res.reload()} /> : <Loading label="Loading session" />;
 
   const view: Tab = route.view ?? 'round';
@@ -147,7 +155,7 @@ export function SessionView({ id }: { id: string }) {
     <div className={`flex h-dvh flex-col ${SHORT_SCROLLS_PAGE}`}>
       <Header detail={detail} onRecorded={reload} />
       <div ref={rowRef} className="flex min-h-0 flex-1">
-        {desktop && !full && pane.collapsed && (
+        {desktop && !full && paneCollapsed && (
           <div className="flex w-9 shrink-0 border-r">
             <button
               ref={railRef} type="button" aria-label="Show spec panel" aria-expanded={false} aria-controls={asideId} onClick={() => toggle(false)}
@@ -161,12 +169,12 @@ export function SessionView({ id }: { id: string }) {
         {/* One element in every layout (split, full window, collapsed): a remount would reset the panel's picked version and an open composer. */}
         {desktop && (
           <aside
-            id={asideId} ref={asideRef} hidden={pane.collapsed && !full}
+            id={asideId} ref={asideRef} hidden={paneCollapsed && !full}
             className={full ? 'min-w-0 flex-1 overflow-auto' : 'shrink-0 overflow-auto'}
             style={full ? undefined : { width: fitSpecWidth(pane.width, rowW) }}
           >{spec}</aside>
         )}
-        {desktop && !full && !pane.collapsed && (
+        {desktop && !full && !paneCollapsed && (
           <SpecResizeHandle
             value={fitSpecWidth(pane.width, rowW)} min={SPEC_MIN_PX} max={specMaxPx(rowW)} controls={asideId}
             preview={(px) => { if (asideRef.current) asideRef.current.style.width = `${px}px`; }} commit={pane.setWidth}
