@@ -569,3 +569,39 @@ test('a mixed hunk has its own Un-accept, which un-accepts every region holding 
   expect(within(qCard()).queryByRole('button', { name: 'Un-accept L20 of a.js' })).toBeNull();
   expect(document.activeElement).toBe(within(qCard()).getByRole('button', { name: 'Accept L20 of a.js' }));
 });
+
+test('a partly accepted proposal whose accepted hunk shows lists no hidden accepted hunks, and that hunk has one Un-accept', async () => {
+  // Invariant: the "not shown here" row lists only accepted frozen hunks no displayed unit covers, matched by frozen
+  // id through the regions (live ids differ here), and never a hunk that is not accepted (q-b1's region holds no live
+  // hunk, unaccepted).
+  const live = [hunk('a.js', 'live-a1', 'one', 4), hunk('a.js', 'live-a2', 'two', 30)];
+  backend(() => detail('review', { proposals: [three({ accepted: ['q-a1'], attribution: { live: 'edited',
+    regions: [region(Q[0], { liveHunkIds: ['live-a1'] }), region(Q[1], { liveHunkIds: ['live-a2'] }), region(Q[2], { live: 'edited', liveHunkIds: [] })], liveHunks: live, entangledWith: [] } })] }));
+  open();
+  await card('q1');
+  expect(qCard().textContent).not.toContain('Accepted, but no change of it shows here now');
+  expect(within(qCard()).getAllByRole('button', { name: /^Un-accept/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Un-accept L4 of a.js']);
+});
+
+test('an expanded hunk keeps its expansion and focus when an edit removes a sibling live hunk of the same region', async () => {
+  // Invariant: an accept unit's key is anchored to its own live hunk, not its position among its region's hunks, so a
+  // poll that drops a sibling neither collapses the survivor nor moves focus off its Collapse.
+  const F = hunk('big.js', 'f1', 'frozen', 4);
+  const x1 = hunk('big.js', 'x1', 'first', 4);
+  const x2 = hunk('big.js', 'x2', 'second', 30);
+  const of = (live: FileHunk[]) => detail('review', { proposals: [proposal('q1', { hunks: [F], verdict: 'approved', state: 'approved', attribution: { live: 'edited',
+    regions: [{ ...region(F), kind: 'file', byFile: 'tooLarge', live: 'edited', startLine: null, endLine: null, liveHunkIds: live.map((h) => h.id) }], liveHunks: live, entangledWith: [] } })] });
+  let current = of([x1, x2]);
+  backend(() => current);
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  await user.click(within(grid('big.js')).getByRole('button', { name: /^✓ Accepted · L30/ }));
+  const collapse = await within(qCard()).findByRole('button', { name: 'Collapse L30 of big.js' });
+  await waitFor(() => expect(document.activeElement).toBe(collapse));
+  current = of([x2]);
+  act(() => FakeEventSource.last!.emit({ id: ID, rev: 9 }));
+  await waitFor(() => expect(within(qCard()).queryByRole('button', { name: /^✓ Accepted · L4/ })).toBeNull());
+  expect(grid('big.js').textContent).toContain('second');
+  expect(document.activeElement).toBe(within(qCard()).getByRole('button', { name: 'Collapse L30 of big.js' }));
+});

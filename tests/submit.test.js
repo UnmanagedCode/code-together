@@ -10,7 +10,7 @@ import { getSession, roundHistory } from '../src/detail.js';
 import { setAccepted, setVerdict } from '../src/proposals.js';
 import { setThreadStatus, startThread } from '../src/threads.js';
 import { updateSpec } from '../src/spec.js';
-import { changePlaces, checkResend, composeSubmission, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
+import { changePlaces, checkResend, composeSubmission, judgedApart, previewSubmission, recordResult, MAX_COMMIT_MESSAGE_CHARS } from '../src/submit.js';
 import { threadRow } from '../src/threadRows.js';
 import { renderPrompt } from '../src/prompt.js';
 import { HUMAN } from '../src/actors.js';
@@ -403,4 +403,21 @@ test('PROPOSAL_LOST covers a partly accepted proposal lost after the accept: rej
   assert.equal((await composeSubmission(id, { choice: CONTINUE })).code, 'PROPOSAL_LOST');
   await setAccepted(id, 'p1', { hunks: [b5], accepted: false });
   assert.equal((await composeSubmission(id, { choice: CONTINUE })).ok, true);
+});
+
+// A proposal as judgedApart reads it: each region's frozen hunk id (`r<id>`) and the live hunks it holds.
+const judgedOf = (id, verdict, live) => ({ id, verdict, accepted: [], regions: [{ hunkId: `r${id}`, liveHunkIds: live }] });
+
+test('judgedApart: a chain of entangled proposals is one group however its members are placed', () => {
+  // Invariant: proposals linked through shared live hunks form one ENTANGLED_VERDICTS group, whichever member the
+  // traversal starts from: here the chain p1–p2–p3 is placed p1, p3, p2, so p2 (the middle) is no hunk's first holder
+  // and p3 is reachable from p1 only through an edge back from a later holder.
+  const ps = [judgedOf('p1', 'approved', ['h12']), judgedOf('p3', 'approved', ['h23']), judgedOf('p2', 'rejected', ['h12', 'h23'])];
+  assert.deepEqual(judgedApart(ps), { torn: [['p1', 'p2', 'p3']], joined: [] });
+});
+
+test('judgedApart: one live hunk three proposals hold makes one group of all three', () => {
+  // Invariant: every holder of a shared live hunk joins its group, not only the first two.
+  const ps = [judgedOf('p2', 'approved', ['h']), judgedOf('p1', 'rejected', ['h']), judgedOf('p3', 'approved', ['h'])];
+  assert.deepEqual(judgedApart(ps), { torn: [['p1', 'p2', 'p3']], joined: [] });
 });

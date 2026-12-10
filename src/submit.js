@@ -73,7 +73,7 @@ export function changePlaces(hunks) {
  * one hunk have different effective verdicts (`regionJudge`); `joined`, proposals where one hunk is held by an
  * accepted and an unaccepted region of their own.
  */
-function judgedApart(ps) {
+export function judgedApart(ps) {
   const holders = new Map(); // live hunk id → proposal id → the verdicts of its regions holding it
   for (const x of ps) {
     const verdictOf = regionJudge(x);
