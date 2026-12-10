@@ -21,11 +21,12 @@ const attributionOf = (a) => a && { live: a.live, regions: a.regions, liveHunks:
 
 /**
  * A proposal with its state, flags and attribution: live in review (null outside it or without a snapshot), or a
- * submitted round's frozen record entry. `outcome`: what the worker reported doing with it.
+ * submitted round's frozen record entry. `accepted`: its hunks accepted one by one (empty unless partly accepted).
+ * `outcome`: what the worker reported doing with it.
  */
 const proposalView = (session, p, live) => ({
   id: p.id, round: p.round, title: p.title, why: p.why, specRef: p.specRef, proposedBy: p.proposedBy, createdAt: p.createdAt,
-  hunks: p.hunks, verdict: p.verdict?.value ?? null, ...proposalState(p, live), commented: commented(session, p.id),
+  hunks: p.hunks, verdict: p.verdict?.value ?? null, accepted: p.accepted, ...proposalState(p, live), commented: commented(session, p.id),
   outcome: p.outcome && { value: p.outcome.value, sha: p.outcome.sha }, attribution: attributionOf(live) ?? null,
 });
 

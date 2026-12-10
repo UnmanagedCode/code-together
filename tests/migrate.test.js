@@ -67,12 +67,12 @@ test('STEPS bring a session stored before proposals to the current shape, once',
   // Invariant: application code reads the current shape only: an older session gains `proposals`, `nextProposal` and each round's `record`.
   const rounds = [{ n: 1, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, commit: null }];
   seed('s-000000000a', { rounds, submissions: [], nextSubmission: 1 });
-  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null }], proposals: [{ id: 'p1' }], nextProposal: 2, threads: [], nextThread: 1, submissions: [], nextSubmission: 1 });
+  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null }], proposals: [{ id: 'p1', accepted: [] }], nextProposal: 2, threads: [], nextThread: 1, submissions: [], nextSubmission: 1 });
   await migrateStore(STEPS);
   const a = store.read('s-000000000a');
   assert.deepEqual([a.proposals, a.nextProposal, a.rounds[0].record, a.rev], [[], 1, null, 4]);
   const b = store.read('s-000000000b');
-  assert.deepEqual([b.proposals, b.nextProposal, b.rev], [[{ id: 'p1' }], 2, 3], 'a current session is not written');
+  assert.deepEqual([b.proposals, b.nextProposal, b.rev], [[{ id: 'p1', accepted: [] }], 2, 3], 'a current session is not written');
   await migrateStore(STEPS);
   assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
 });
@@ -117,6 +117,32 @@ test('STEPS give a submission stored before updates its kind `round`, once, keep
   await migrateStore(STEPS);
   const a = store.read('s-000000000a');
   assert.deepEqual([a.submissions.map((x) => x.kind), a.rev], [['round', 'update'], 4]);
+  await migrateStore(STEPS);
+  assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
+});
+
+test('STEPS give a session stored before per-hunk accepts every accepted list, live hunk list and frozen accept, once, keeping current ones', async () => {
+  // Invariant: application code reads `accepted` on every proposal, record entry and frozen submission, `liveHunkIds`
+  // on every record region, and `accepted`/`edited` on every frozen prompt input region; an old session gains them
+  // all (nothing accepted; a region edited where its record says so), and a second run writes nothing.
+  const region = (live) => ({ hunkId: 'h1', file: 'a.js', kind: 'lines', byFile: null, live, startLine: 1, endLine: 3, edit: null });
+  const record = () => ({ proposals: { p1: { verdict: 'approved', live: 'edited', edited: true, entangledWith: [], regions: [region('edited'), region('unchanged')], liveHunks: [] } }, userChanges: [], threads: [] });
+  const input = { round: 1, proposals: [{ id: 'p1', title: 'T', verdict: 'approved', edited: true, lost: false, regions: [{ file: 'a.js', startLine: 1, endLine: 3 }, { file: 'a.js', startLine: 5, endLine: 7 }] }] };
+  const sub = { id: 's1', kind: 'round', round: 1, status: 'delivered', gate: null, prompt: 'x', heldAt: null, frozen: { input, verdicts: { p1: 'approved' }, record: record(), choice: null } };
+  const update = { id: 's2', kind: 'update', round: 1, status: 'delivered', gate: null, prompt: 'x', heldAt: null, frozen: { threads: [] } };
+  const base = { proposals: [{ id: 'p1', round: 1, verdict: null }], nextProposal: 2, threads: [], nextThread: 1, nextSubmission: 3 };
+  seed('s-000000000a', { ...base, rounds: [{ n: 1, record: record() }], submissions: [sub, update] });
+  await migrateStore(STEPS);
+  const a = store.read('s-000000000a');
+  assert.deepEqual(a.proposals[0].accepted, []);
+  for (const rec of [a.rounds[0].record, a.submissions[0].frozen.record]) {
+    assert.deepEqual(rec.proposals.p1.accepted, []);
+    assert.deepEqual(rec.proposals.p1.regions.map((g) => g.liveHunkIds), [[], []]);
+  }
+  assert.deepEqual(a.submissions[0].frozen.accepted, { p1: [] });
+  assert.deepEqual(a.submissions[0].frozen.input.proposals[0].regions.map((g) => [g.accepted, g.edited]), [[false, true], [false, false]]);
+  assert.deepEqual(a.submissions[1].frozen, { threads: [] }, 'an update is left as it is');
+  assert.equal(a.rev, 4);
   await migrateStore(STEPS);
   assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
 });

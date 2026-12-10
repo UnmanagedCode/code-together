@@ -27,6 +27,30 @@ export const STEPS = [
   },
   // A submission's kind: every one stored before updates is a round's.
   (s) => { for (const sub of s.submissions ?? []) if (sub.kind === undefined) sub.kind = 'round'; },
+  // Per-hunk accepts: a proposal's and a record entry's `accepted`, a record region's `liveHunkIds`, a round
+  // submission's `frozen.accepted` and its prompt input regions' `accepted` and `edited` (from its record's regions).
+  (s) => {
+    for (const p of s.proposals ?? []) if (p.accepted === undefined) p.accepted = [];
+    const fillRecord = (record) => {
+      for (const e of Object.values(record?.proposals ?? {})) {
+        if (e.accepted === undefined) e.accepted = [];
+        for (const g of e.regions ?? []) if (g.liveHunkIds === undefined) g.liveHunkIds = [];
+      }
+    };
+    for (const r of s.rounds ?? []) fillRecord(r.record);
+    for (const sub of s.submissions ?? []) {
+      const f = sub.kind === 'round' ? sub.frozen : null;
+      if (!f) continue;
+      if (f.accepted === undefined) f.accepted = Object.fromEntries(Object.keys(f.verdicts ?? {}).map((pid) => [pid, []]));
+      for (const p of f.input?.proposals ?? []) {
+        p.regions.forEach((g, k) => {
+          if (g.accepted === undefined) g.accepted = false;
+          if (g.edited === undefined) g.edited = f.record?.proposals[p.id]?.regions[k]?.live === 'edited';
+        });
+      }
+      fillRecord(f.record);
+    }
+  },
 ];
 
 /** Upgrades every stored session through `STEPS`; `server.js` `start()` runs it before listening. */

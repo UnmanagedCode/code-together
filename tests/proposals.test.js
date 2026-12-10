@@ -1,10 +1,10 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { world, worker, conductor } from './_world.js';
-import { mcp, ok, openPair, roundHunks, draft, reviewRound, world40, a40 } from './_pair.js';
+import { mcp, ok, openPair, roundHunks, draft, reviewRound, threeHunkRound, world40, a40 } from './_pair.js';
 import { lines } from './_git.js';
 import { getSession } from '../src/detail.js';
-import { proposalState, setVerdict, MAX_WHY_CHARS } from '../src/proposals.js';
+import { proposalState, regionVerdict, setAccepted, setVerdict, MAX_WHY_CHARS } from '../src/proposals.js';
 import * as store from '../src/core/store.js';
 import { MAX_FILE_BYTES } from '../src/core/git.js';
 import { MAX_ATTRIBUTED_LINES, readyLines } from '../src/rounds.js';
@@ -129,7 +129,7 @@ test('verdicts are the human\'s, on the current round in review only; a lost pro
   await ok('ready_round', { session: id }, worker());
   assert.equal((await setVerdict(id, 'p9', 'approved')).code, 'PROPOSAL_UNKNOWN');
   assert.equal((await setVerdict(id, 'p1', 'maybe')).code, 'INVALID_ARGUMENT');
-  assert.deepEqual(await setVerdict(id, 'p1', 'approved'), { ok: true, proposal: { id: 'p1', verdict: 'approved' } });
+  assert.deepEqual(await setVerdict(id, 'p1', 'approved'), { ok: true, proposal: { id: 'p1', verdict: 'approved', accepted: [] } });
   const { rev, humanSeq } = store.read(id);
   await setVerdict(id, 'p1', 'approved');
   assert.equal(store.read(id).rev, rev, 'unchanged');
@@ -224,4 +224,97 @@ test('proposalState: the outcome, else the verdict, else proposed; the flags com
     [p({ verdict: { value: 'approved' }, outcome: { value: 'committed' } }), null, { state: 'committed', edited: false, lost: false, entangled: false }],
   ];
   for (const [prop, att, want] of rows) assert.deepEqual(proposalState(prop, att), want);
+});
+
+test('hunks are accepted and un-accepted one at a time, each change bumping the human\'s seq and an unchanged one writing nothing', async () => {
+  // Invariant: `accepted` holds the accepted frozen hunk ids in the proposal's hunk order, while the verdict stays as
+  // it was; accepting what is already accepted (or un-accepting what is not) writes nothing.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  const [h10, h30] = h['a.js'];
+  const p1 = () => store.read(id).proposals.find((p) => p.id === 'p1');
+  assert.deepEqual(await setAccepted(id, 'p1', { hunks: [h30], accepted: true }), { ok: true, proposal: { id: 'p1', verdict: null, accepted: [h30] } });
+  const { rev, humanSeq } = store.read(id);
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: [h10], accepted: true })).proposal.accepted, [h10, h30], 'hunk order, not press order');
+  assert.ok(store.read(id).humanSeq > humanSeq);
+  const after = store.read(id).rev;
+  await setAccepted(id, 'p1', { hunks: [h10], accepted: true });
+  await setAccepted(id, 'p1', { hunks: h['b.js'], accepted: false });
+  assert.equal(store.read(id).rev, after, 'unchanged');
+  assert.ok(after > rev);
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: [h10], accepted: false })).proposal, { id: 'p1', verdict: null, accepted: [h30] });
+  assert.deepEqual([p1().verdict, p1().accepted], [null, [h30]]);
+  const detail = await getSession(id);
+  assert.deepEqual([detail.proposals.find((p) => p.id === 'p1').accepted, detail.proposals.find((p) => p.id === 'p1').state], [[h30], 'proposed']);
+});
+
+test('the normal form: accepting the last hunk is approval, un-accepting one of an approved proposal accepts the others, Approve clears the accepts', async () => {
+  // Invariant: whole approval is the one form of "every hunk accepted" (`accepted` empty), so every approved path is
+  // unchanged; the two forms convert into each other at the edges.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  const all = [...h['a.js'], ...h['b.js']];
+  await setAccepted(id, 'p1', { hunks: all.slice(0, 2), accepted: true });
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: [all[2]], accepted: true })).proposal, { id: 'p1', verdict: 'approved', accepted: [] });
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: [all[1]], accepted: false })).proposal, { id: 'p1', verdict: null, accepted: [all[0], all[2]] });
+  assert.deepEqual((await setVerdict(id, 'p1', 'approved')).proposal, { id: 'p1', verdict: 'approved', accepted: [] });
+  assert.deepEqual((await setVerdict(id, 'p1', null)).proposal, { id: 'p1', verdict: null, accepted: [] }, 'pressing Approve again reopens every hunk');
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: all, accepted: true })).proposal, { id: 'p1', verdict: 'approved', accepted: [] }, 'all at once too');
+});
+
+test('Reject with hunks accepted rejects the rest only: the accepts stay, and clearing the verdict keeps them too', async () => {
+  // Invariant: "Reject rest" never touches an accepted hunk: the verdict is `rejected` with `accepted` intact, and
+  // pressing Reject again clears the verdict alone.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  const [h10] = h['a.js'];
+  await setAccepted(id, 'p1', { hunks: [h10], accepted: true });
+  assert.deepEqual((await setVerdict(id, 'p1', 'rejected')).proposal, { id: 'p1', verdict: 'rejected', accepted: [h10] });
+  assert.deepEqual((await setVerdict(id, 'p1', null)).proposal, { id: 'p1', verdict: null, accepted: [h10] });
+  await setVerdict(id, 'p1', 'rejected');
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: h['b.js'], accepted: true })).proposal, { id: 'p1', verdict: 'rejected', accepted: [h10, ...h['b.js']] }, 'accepting more keeps the rest rejected');
+});
+
+test('accepts refuse a malformed body, an unknown proposal or hunk, a round not in review, a lost proposal (accepting only) and a closed session, writing nothing', async () => {
+  // Invariant: only the current round in review takes accepts, of that proposal's own frozen hunks; a lost proposal
+  // can't gain an accepted hunk but can always lose one.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  draft(w.wt);
+  const h = await roundHunks(id);
+  await ok('propose', { session: id, proposals: [{ title: 'A', why: 'w', hunks: h['a.js'] }, { title: 'Rest', why: 'w', hunks: [...h['b.js'], ...h['n.txt']] }] }, worker());
+  const [h10, h30] = h['a.js'];
+  assert.equal((await setAccepted(id, 'p1', { hunks: [h10], accepted: true })).code, 'ROUND_NOT_IN_REVIEW');
+  await ok('ready_round', { session: id }, worker());
+  const rev = store.read(id).rev;
+  for (const bad of [{}, { hunks: [], accepted: true }, { hunks: [h10] }, { hunks: [1], accepted: true }, { hunks: h10, accepted: true }, { hunks: [h10], accepted: 'yes' }]) {
+    assert.equal((await setAccepted(id, 'p1', bad)).code, 'INVALID_ARGUMENT', JSON.stringify(bad));
+  }
+  assert.equal((await setAccepted(id, 'p9', { hunks: [h10], accepted: true })).code, 'PROPOSAL_UNKNOWN');
+  const unknown = await setAccepted(id, 'p1', { hunks: [h10, h['b.js'][0]], accepted: true });
+  assert.deepEqual([unknown.code, unknown.hunks], ['HUNK_UNKNOWN', [h['b.js'][0]]]);
+  assert.equal(store.read(id).rev, rev);
+
+  await setAccepted(id, 'p1', { hunks: [h30], accepted: true });
+  w.wt.write('a.js', a40({ ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [5 + i, `gone ${i}`])), 30: 'thirty' }));
+  assert.equal((await setAccepted(id, 'p1', { hunks: [h10], accepted: true })).code, 'PROPOSAL_LOST');
+  assert.deepEqual((await setAccepted(id, 'p1', { hunks: [h30], accepted: false })).proposal.accepted, [], 'un-accepting a lost proposal\'s hunk is allowed');
+  await ok('close_session', { session: id, outcome: 'abandoned' }, conductor());
+  assert.equal((await setAccepted(id, 'p1', { hunks: [h30], accepted: true })).code, 'SESSION_CLOSED');
+});
+
+test('regionVerdict: an approved proposal approves every region, an accepted hunk is approved, any other follows the verdict', () => {
+  // Invariant: one rule says what happens to each region: submit, patches, mark_staged and release all read it.
+  assert.equal(regionVerdict({ verdict: 'approved', accepted: [] }, 'h1'), 'approved');
+  assert.equal(regionVerdict({ verdict: 'rejected', accepted: ['h1'] }, 'h1'), 'approved');
+  assert.equal(regionVerdict({ verdict: 'rejected', accepted: ['h1'] }, 'h2'), 'rejected');
+  assert.equal(regionVerdict({ verdict: null, accepted: ['h1'] }, 'h2'), null);
+  assert.equal(regionVerdict({ verdict: null, accepted: [] }, 'h1'), null);
 });
