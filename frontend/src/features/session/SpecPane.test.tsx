@@ -188,6 +188,57 @@ test('below the desktop width a jump to an outdated spec thread leaves the store
   expect(stored('specCollapsed')).toBe('1');
 });
 
+const LIVE = thread({ id: 't6', messages: [{ id: 'm2', author: { kind: 'human' }, body: 'about t6', at: 'x', round: 1 }] });
+const jumpTo = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(screen.getByRole('tab', { name: /Threads/ }));
+  await user.click(within(await screen.findByRole('region', { name: 'Open threads' })).getByRole('button', { name }));
+};
+const paneCard = async () => within(await screen.findByRole('region', { name: 'Spec threads' })).findByRole('article', { name: 'Thread t5' });
+
+test('clicking the same outdated-thread jump again, after Hide, reopens the pane and lands on the card', async () => {
+  // Invariant: every jump to an outdated spec thread shows the pane and lands on its card, even when the route is unchanged.
+  const { user } = await start({ threads: [OUTDATED], stored: { specCollapsed: '1' } });
+  await jumpTo(user, 'Spec v1 · L1');
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Spec threads' }).querySelector('article')));
+  await user.click(hide()!);
+  expect(rail()).toBeTruthy();
+  await user.click(within(screen.getByRole('region', { name: 'Open threads' })).getByRole('button', { name: 'Spec v1 · L1' }));
+  expect(rail()).toBeNull();
+  expect(stored('specCollapsed')).toBe('0');
+  const card = await paneCard();
+  await waitFor(() => expect(document.activeElement).toBe(card));
+});
+
+test('a jump to an outdated thread expands the pane again after the route left it for a live thread and came back', async () => {
+  // Invariant: collapsed again after one jump, a later jump to an outdated thread (via a live one and the full window) expands and lands.
+  const { user } = await start({ threads: [OUTDATED, LIVE], search: 'thread=t5', stored: { specCollapsed: '1' } });
+  await paneCard();
+  await user.click(hide()!);
+  await jumpTo(user, 'Spec v2 · L1');
+  await waitFor(() => expect(screen.queryByRole('tablist')).toBeNull());
+  await user.click(within(screen.getByRole('region', { name: 'Spec' })).getByRole('button', { name: 'Source' }));
+  await screen.findByRole('tablist');
+  expect(rail()).toBeTruthy();
+  await jumpTo(user, 'Spec v1 · L1');
+  const card = await paneCard();
+  expect(rail()).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(card));
+});
+
+test('going back in history to an outdated spec thread expands a pane collapsed since', async () => {
+  // Invariant: arriving at an outdated spec thread by the route alone (history) expands the pane once per arrival,
+  // so leaving the thread re-arms it.
+  const { user } = await start({ threads: [OUTDATED], search: 'thread=t5', stored: { specCollapsed: '1' } });
+  await paneCard();
+  await user.click(hide()!);
+  history.pushState(null, '', `?session=s-0123456789`);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await waitFor(() => expect(new URLSearchParams(location.search).get('thread')).toBeNull());
+  history.back();
+  await waitFor(() => expect(rail()).toBeNull());
+  expect(specRegion()).toBeTruthy();
+});
+
 test('after a jump expanded the pane, Hide collapses it again while the thread stays routed', async () => {
   // Invariant: the jump's expand is one-shot: the user can still collapse the pane afterwards.
   const { user } = await start({ threads: [OUTDATED], search: 'thread=t5', stored: { specCollapsed: '1' } });

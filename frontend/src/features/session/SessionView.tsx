@@ -10,7 +10,7 @@ import { useMediaQuery } from '@/core/lib/useMediaQuery';
 import { useWidthObserver } from '@/core/lib/useWidthObserver';
 import { messageFor } from '@/core/lib/refusals';
 import { navigate, useRoute } from '@/lib/route';
-import type { SessionDetail, ViewName } from '@/lib/types';
+import type { SessionDetail, Thread, ViewName } from '@/lib/types';
 import { turnLabel } from '@/features/sessions/turn';
 import { useSessionDetail } from '@/state/session';
 import { fitSpecWidth, specMaxPx, SPEC_MIN_PX, useSpecPane } from '@/state/specPane';
@@ -113,6 +113,7 @@ export function SessionView({ id }: { id: string }) {
   // The pane shows in the very commit the jump arrives in (`paneCollapsed` below), so the card's landing finds it unhidden;
   // the effect remembers the expansion.
   const routedOutdatedSpec = !!detail?.threads.some((t) => t.id === route.thread && t.anchor.kind === 'spec' && !onLines(t));
+  const [landing, setLanding] = useState(0);
   const [jumped, setJumped] = useState<string | null>(null);
   const jumping = desktop && routedOutdatedSpec && jumped !== route.thread;
   const paneCollapsed = pane.collapsed && !jumping;
@@ -132,13 +133,17 @@ export function SessionView({ id }: { id: string }) {
   };
   const reload = () => res.reload();
   // A spec thread's place: the spec panel on a desktop, else the Spec tab.
-  const toSpec = () => { if (!desktop) setSpecTab(true); };
+  // A jump to an outdated spec thread (listed in the pane) shows the pane and has its card land again, whatever the route was.
+  const toSpec = (t: Thread) => {
+    if (!desktop) setSpecTab(true);
+    else if (!onLines(t)) { pane.setCollapsed(false); setLanding((n) => n + 1); }
+  };
   const full = desktop && wide && !sideBySide;
   const spec = (
     <SpecPanel
       sessionId={id} spec={detail.spec} editable={detail.session.status !== 'closed'} draft={specDraft} onDraft={setSpecDraft}
       view={specView} onView={setSpecView} layout={desktop && wide ? { full, onFull: (f) => { setSideBySide(!f); if (!f) pane.setCollapsed(false); } } : undefined}
-      pane={desktop && !full ? { controls: asideId, onCollapse: () => toggle(true) } : undefined} onChanged={reload}
+      landing={landing} pane={desktop && !full ? { controls: asideId, onCollapse: () => toggle(true) } : undefined} onChanged={reload}
     />
   );
   const centre = showSpec ? <div className="min-h-0 flex-1 overflow-auto">{spec}</div>
