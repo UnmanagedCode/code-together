@@ -183,3 +183,51 @@ test('two rounds and a Finish: the user edits in their editor, approves, comment
   assert.equal((await tool('close_session', { session: id, outcome: 'landed' }, C)).session.status, 'closed');
   assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
 });
+
+test('a partly accepted proposal: the worker stages its accepted hunks, must propose the rest again, and Staged holds exactly the accepted hunks', async () => {
+  // Invariant: accepting 2 of 3 hunks over HTTP and submitting Continue makes the worker stage `acceptedPatch` alone;
+  // mark_staged passes with the rest still unstaged, ready_round refuses UNPROPOSED_HUNKS until the rest is proposed
+  // again under a new id, and no plugin call touches the checkout.
+  w = await world();
+  world40(w);
+  const W = worker();
+  const id = (await tool('open_session', { project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  w.wt.write('a.js', a40({ 10: 'ten', 30: 'thirty' }));
+  w.wt.write('b.js', b10({ 5: 'five' }));
+  const files = (await tool('get_session', { session: id }, W)).views.round.files;
+  const h = Object.fromEntries(files.map((f) => [f.path, f.hunkIds]));
+  await tool('propose', { session: id, proposals: [{ title: 'Three', why: 'three places', hunks: [...h['a.js'], ...h['b.js']] }] }, W);
+  await tool('ready_round', { session: id }, W);
+
+  // 1. The user accepts a.js@10 and b.js, leaves a.js@30 undecided, and submits Continue.
+  const put = await rest('PUT', `/sessions/${id}/proposals/p1/accepted`, { hunks: [h['a.js'][0], ...h['b.js']], accepted: true });
+  assert.deepEqual(put.proposal, { id: 'p1', verdict: null, accepted: [h['a.js'][0], ...h['b.js']] });
+  const recap = (await rest('POST', `/sessions/${id}/submissions/preview`, { choice: { mode: 'continue', message: null, finish: false } })).recap;
+  assert.equal(recap.counts.partial, 1);
+  const sub = (await rest('POST', `/sessions/${id}/submissions`, { choice: { mode: 'continue', message: null, finish: false } })).submission;
+  assert.equal(sub.recipient, 'w1');
+  assert.match(sub.text, /^- Stage \(approved\): p1 "Three" \(accepted hunks only: acceptedPatch\) · a\.js L7-L13, b\.js L2-L8$/m);
+  assert.match(sub.text, /^- Keep or revise, then propose again \(no verdict\): p1 "Three" \(the rest of a partly accepted proposal\) · a\.js L27-L33$/m);
+  await rest('POST', `/sessions/${id}/submissions/${sub.id}/result`, { ok: true });
+
+  // 2. The worker stages acceptedPatch and marks p1 staged; the rest stays in the working tree.
+  const r1 = await tool('get_round', { session: id }, W);
+  apply(r1.proposals[0].acceptedPatch, '--cached');
+  assert.deepEqual((await tool('mark_staged', { session: id, proposals: ['p1'] }, W)).proposals, [{ id: 'p1', state: 'staged' }]);
+
+  // 3. ready_round refuses until the rest is proposed again, under a new id.
+  const refused = await rest('POST', '/mcp', { tool: 'ready_round', arguments: { session: id }, caller: W, format: 'json' });
+  assert.equal(refused.code, 'UNPROPOSED_HUNKS');
+  const left = (await tool('get_session', { session: id }, W)).views.round.files;
+  assert.deepEqual(left.map((f) => [f.path, f.hunkIds]), [['a.js', [h['a.js'][1]]]]);
+  const again = await tool('propose', { session: id, proposals: [{ title: 'Thirty', why: 'the rest', hunks: [h['a.js'][1]] }] }, W);
+  assert.deepEqual(again.proposals.map((p) => p.id), ['p2']);
+  await tool('ready_round', { session: id }, W);
+
+  // 4. Staged holds exactly the accepted hunks.
+  assert.equal(w.wt.git('show', ':a.js'), a40({ 10: 'ten' }).trimEnd());
+  assert.equal(w.wt.git('show', ':b.js'), b10({ 5: 'five' }).trimEnd());
+  assert.equal(read('a.js'), a40({ 10: 'ten', 30: 'thirty' }));
+  const history = await rest('GET', `/sessions/${id}/rounds/1`);
+  assert.deepEqual([history.round.tally.partial, history.proposals[0].accepted, history.proposals[0].state], [1, [h['a.js'][0], ...h['b.js']], 'staged']);
+});

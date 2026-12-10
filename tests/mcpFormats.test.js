@@ -2,12 +2,12 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { world, conductor, worker, editLines, SPEC } from './_world.js';
-import { draft, openPair, reviewRound, roundHunks, world40, a40 } from './_pair.js';
+import { draft, openPair, reviewRound, roundHunks, threeHunkRound, world40, a40 } from './_pair.js';
 import { handle, _toolNames } from '../src/mcpTools.js';
 import { validate } from './_schema.js';
 import { setThreadStatus, startThread } from '../src/threads.js';
 import { execFileSync } from 'node:child_process';
-import { setVerdict } from '../src/proposals.js';
+import { setAccepted, setVerdict } from '../src/proposals.js';
 import { composeSubmission, recordResult } from '../src/submit.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
@@ -204,4 +204,28 @@ test('release_round json validates its outputSchema', async () => {
   const out = await typed('release_round', { session: id }, conductor());
   assert.deepEqual([out.round, out.worker], [1, 'w1']);
   assert.equal(out.prompt, w.cc.state.sends[0].text);
+});
+
+test('get_round with a partly accepted proposal validates, in review and submitted; its text names the accepted hunks and fences acceptedPatch and restPatch', async () => {
+  // Invariant: the manifest describes `accepted`, `hunks[].accepted`, `regions[].accepted`, `acceptedPatch` and
+  // `restPatch`; the text gives each part in a fence an agent can feed to git apply as it stands.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  await setAccepted(id, 'p1', { hunks: [h['a.js'][0]], accepted: true });
+  await setVerdict(id, 'p1', 'rejected');
+  const live = await typed('get_round', { session: id }, worker());
+  assert.deepEqual(live.proposals.find((p) => p.id === 'p1').accepted, [h['a.js'][0]]);
+  assert.equal(live.proposals.find((p) => p.id === 'p2').acceptedPatch, null);
+  const sub = (await composeSubmission(id, { choice: { mode: 'continue', message: null, finish: false } })).submission;
+  await recordResult(id, sub.id, { ok: true });
+  const round = await typed('get_round', { session: id }, worker());
+  const p1 = round.proposals.find((p) => p.id === 'p1');
+  const text = (await handle({ tool: 'get_round', arguments: { session: id }, caller: worker(), format: 'text' })).body.text;
+  assert.match(text, new RegExp(`^ {2}p1 "Three" · rejected · partly accepted: hunks ${h['a.js'][0]} · hunks `, 'm'));
+  const fence = (label) => text.match(new RegExp(`^ {4}${label}:\\n\`\`\`diff\\n([\\s\\S]*?)\\n\`\`\`$`, 'm'))?.[1];
+  assert.equal(`${fence('acceptedPatch, its accepted hunks \\(git apply --cached stages it\\)')}\n`, p1.acceptedPatch);
+  assert.equal(`${fence('restPatch, the rest \\(git apply -R reverts it\\)')}\n`, p1.restPatch);
+  assert.equal(fence('patch \\(git apply --cached stages it; git apply -R reverts it\\)') !== undefined, true, 'p2 keeps its whole patch');
 });

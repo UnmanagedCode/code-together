@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { world, worker } from './_world.js';
-import { ok, mcp, openPair, reviewRound, roundHunks, world40, a40 } from './_pair.js';
+import { ok, mcp, openPair, reviewRound, roundHunks, threeHunkRound, world40, a40 } from './_pair.js';
 import * as store from '../src/core/store.js';
-import { setVerdict } from '../src/proposals.js';
+import { setAccepted, setVerdict } from '../src/proposals.js';
 import { composeSubmission, recordResult } from '../src/submit.js';
 import { getSession } from '../src/detail.js';
 
@@ -283,4 +283,79 @@ test('a commit holding staged proposals of several rounds is recorded on each of
   await ok('mark_committed', { session: id, sha }, worker());
   const commit = { sha, subject: 'Both rounds' };
   assert.deepEqual(store.read(id).rounds.map((r) => [r.n, r.commit]), [[1, commit], [2, commit]]);
+});
+
+/**
+ * Round 1 submitted with p1 "Three" (a.js@10 edited by the user to add `eleven`, a.js@30, b.js@5) partly accepted: its
+ * a.js@10 and b.js hunks accepted, the rest's verdict `rest`; p2 (n.txt) without a verdict.
+ */
+async function partlySubmitted(rest) {
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  const h = await threeHunkRound(w, id);
+  w.wt.write('a.js', a40({ 10: 'ten', 11: 'eleven', 30: 'thirty' }));
+  await setAccepted(id, 'p1', { hunks: [h['a.js'][0], ...h['b.js']], accepted: true });
+  if (rest) await setVerdict(id, 'p1', rest);
+  await deliver(id);
+  const round = await ok('get_round', { session: id }, worker());
+  return { id, h, p1: round.proposals.find((p) => p.id === 'p1') };
+}
+const staged = () => w.wt.git('diff', '--cached', '--no-color');
+
+test('a partly accepted proposal\'s acceptedPatch stages its accepted hunks, its restPatch reverts the rest, and the two together are its patch', async () => {
+  // Invariant: `acceptedPatch` and `restPatch` split `patch` by region (each live hunk in exactly one), and each
+  // applies on its own with real git: the accepted part with --cached (index coordinates), the rest with -R after it
+  // (working-tree coordinates); mark_staged then takes the proposal.
+  const { id, h, p1 } = await partlySubmitted('rejected');
+  assert.deepEqual(p1.accepted, [h['a.js'][0], ...h['b.js']]);
+  assert.deepEqual([p1.hunks.map((x) => x.accepted), p1.regions.map((g) => g.accepted)], [[true, false, true], [true, false, true]]);
+  assert.match(p1.acceptedPatch, /^\+eleven$/m);
+  assert.match(p1.acceptedPatch, /^\+five$/m);
+  assert.doesNotMatch(p1.acceptedPatch, /thirty/);
+  assert.match(p1.restPatch, /^\+thirty$/m);
+  assert.doesNotMatch(p1.restPatch, /ten|five/);
+
+  apply(p1.acceptedPatch, '--cached');
+  apply(p1.restPatch, '--cached');
+  const both = staged();
+  w.wt.git('reset', '-q');
+  apply(p1.patch, '--cached');
+  assert.equal(staged(), both, 'acceptedPatch then restPatch stage what patch stages');
+  w.wt.git('reset', '-q');
+
+  apply(p1.acceptedPatch, '--cached');
+  apply(p1.restPatch, '-R');
+  assert.match(staged(), /^\+eleven$/m);
+  assert.doesNotMatch(staged(), /thirty/);
+  assert.equal(fs.readFileSync(path.join(w.wt.dir, 'a.js'), 'utf8'), a40({ 10: 'ten', 11: 'eleven' }), 'the rest reverted in the working tree');
+  assert.deepEqual((await ok('mark_staged', { session: id, proposals: ['p1'] }, worker())).proposals, [{ id: 'p1', state: 'staged' }]);
+});
+
+test('mark_staged takes a partly accepted proposal once its accepted hunks are staged, the undecided rest still in the Round view (revised or not)', async () => {
+  // Invariant: STILL_UNSTAGED and NOT_AS_APPROVED judge the accepted regions only: the rest is the worker's to keep or
+  // revise and propose again; a proposal with neither approval nor accepts is NOT_APPROVED.
+  const { id, h, p1 } = await partlySubmitted(null);
+  assert.equal(p1.restPatch.includes('+thirty'), true);
+  const none = await mcp('mark_staged', { session: id, proposals: ['p1', 'p2'] }, worker());
+  assert.deepEqual([none.code, none.details], ['NOT_APPROVED', { proposals: ['p2'] }]);
+  assert.match(none.error, /approved or partly accepted/);
+  const still = await mcp('mark_staged', { session: id, proposals: ['p1'] }, worker());
+  assert.equal(still.code, 'STILL_UNSTAGED');
+  assert.equal(still.details.proposals[0].hunks.length, 2, 'the accepted hunks only');
+  assert.ok(!still.details.proposals[0].hunks.includes(h['a.js'][1]), 'the rest is not asked for');
+  apply(p1.acceptedPatch, '--cached');
+  w.wt.write('a.js', a40({ 10: 'ten', 11: 'eleven', 30: 'thirty, revised' }));
+  assert.deepEqual((await ok('mark_staged', { session: id, proposals: ['p1'] }, worker())).proposals, [{ id: 'p1', state: 'staged' }]);
+  assert.match(w.wt.git('diff', '--no-color'), /^\+thirty, revised$/m, 'the rest stays in the Round view');
+});
+
+test('NOT_AS_APPROVED for a partly accepted proposal names only its accepted regions that drifted', async () => {
+  // Invariant: the record's accepted lines are what must reach the index; an accepted region re-typed and staged is refused.
+  const { id } = await partlySubmitted(null);
+  w.wt.write('a.js', a40({ 10: 'Ten again', 11: 'eleven', 30: 'thirty, revised' }));
+  w.wt.git('add', '--', 'a.js');
+  const drift = await mcp('mark_staged', { session: id, proposals: ['p1'] }, worker());
+  assert.equal(drift.code, 'NOT_AS_APPROVED');
+  assert.deepEqual(drift.details.proposals, [{ id: 'p1', regions: [{ file: 'a.js', approved: a40({ 10: 'ten', 11: 'eleven' }).split('\n').slice(6, 13) }] }]);
 });

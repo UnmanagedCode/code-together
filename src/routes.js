@@ -7,7 +7,7 @@ import { getSession, roundHistory } from './detail.js';
 import { sessionDiff, sessionFile } from './views.js';
 import { HUMAN } from './actors.js';
 import { getSpecVersion, updateSpec } from './spec.js';
-import { setVerdict } from './proposals.js';
+import { setAccepted, setVerdict } from './proposals.js';
 import { reply, setThreadStatus, startThread } from './threads.js';
 import { checkResend, composeSubmission, previewSubmission, recordResult } from './submit.js';
 import { handle as handleMcp } from './mcpTools.js';
@@ -67,6 +67,7 @@ export function apiRouter() {
     if (!req.body || !('verdict' in req.body)) throw new Refusal('INVALID_ARGUMENT', 'verdict is required (approved, rejected or null)');
     return setVerdict(req.params.id, req.params.pid, req.body.verdict);
   }));
+  r.put('/sessions/:id/proposals/:pid/accepted', route((req) => setAccepted(req.params.id, req.params.pid, { hunks: req.body?.hunks, accepted: req.body?.accepted })));
   r.post('/sessions/:id/threads', route((req) => startThread(req.params.id, { anchor: req.body?.anchor, body: req.body?.body })));
   r.post('/sessions/:id/threads/:tid/messages', route((req) => reply(req.params.id, req.params.tid, { body: req.body?.body }, () => HUMAN)));
   r.patch('/sessions/:id/threads/:tid', route((req) => setThreadStatus(req.params.id, req.params.tid, { status: req.body?.status })));

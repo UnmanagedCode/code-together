@@ -17,7 +17,9 @@ export const renderSessionAck = (verb, s) => [`${verb} session ${clean(s.id)}`, 
 
 const files = (fs) => fs.map((f) => `  ${clean(f.path)}  ${f.status}  +${f.additions} -${f.deletions}  hunks ${f.hunkIds.length}`);
 
-const flags = (p) => [p.edited && 'edited by the user', p.lost && 'lost', p.entangled && 'entangled', p.commented && 'commented'].filter(Boolean);
+const flags = (p) => [
+  p.accepted.length && `partly accepted: hunks ${p.accepted.map(clean).join(', ')}`, p.edited && 'edited by the user', p.lost && 'lost', p.entangled && 'entangled', p.commented && 'commented',
+].filter(Boolean);
 const proposalLine = (p) => `  ${p.id} "${clean(p.title)}" · ${p.state}${flags(p).map((f) => ` · ${f}`).join('')} · hunks ${p.hunks.map((h) => clean(h.id)).join(', ')}`;
 const hunkLabel = (h) => `${clean(h.id)} ${clean(h.file)}${h.kind === 'text' ? ` ${clean(h.header)}` : ''}`;
 
@@ -79,8 +81,11 @@ export function renderRound(res) {
       out.push(`    ${place(g)} · ${g.live}${g.byFile ? ` (${BY_FILE_TEXT[g.byFile]}: attributed by file, the whole file is this proposal's)` : ''}`);
       if (g.edit) out.push('      proposed → yours:', ...rows(g.edit));
     }
-    // Unindented in a fence, so it can be fed to git apply as it stands.
-    if (p.patch) out.push('    patch (git apply --cached stages it; git apply -R reverts it):', '```diff', p.patch.replace(/\n$/, ''), '```');
+    // Unindented in a fence, so it can be fed to git apply as it stands. A partly accepted proposal's in its two parts.
+    const fence = (label, patch) => (patch ? [`    ${label}:`, '```diff', patch.replace(/\n$/, ''), '```'] : []);
+    if (p.accepted.length) {
+      out.push(...fence('acceptedPatch, its accepted hunks (git apply --cached stages it)', p.acceptedPatch), ...fence('restPatch, the rest (git apply -R reverts it)', p.restPatch));
+    } else out.push(...fence('patch (git apply --cached stages it; git apply -R reverts it)', p.patch));
   }
   if (res.userChanges.length) out.push(`the user's changes outside every proposal: ${res.userChanges.length}`, ...res.userChanges.flatMap(hunkBlock));
   if (res.unproposed.length) out.push(`unproposed hunks: ${res.unproposed.length}`, ...res.unproposed.flatMap(hunkBlock));

@@ -20,8 +20,25 @@ export function regionPlace({ file, startLine, endLine }) {
 
 const proposalItem = (p, extra = '') => {
   const places = [...new Set(p.regions.map(regionPlace))].join(', ');
-  return `${clean(p.id)} "${name(p.title)}"${places ? ` · ${places}` : ''}${p.edited ? " (with the user's edit)" : ''}${extra}`;
+  return `${clean(p.id)} "${name(p.title)}"${p.part ? ` (${p.part})` : ''}${places ? ` · ${places}` : ''}${p.edited ? " (with the user's edit)" : ''}${extra}`;
 };
+
+const partly = (x) => x.verdict !== 'approved' && x.regions.some((r) => r.accepted);
+
+/**
+ * The prompt's items: each proposal as it is, but a partly accepted one as two: its accepted regions, approved, and
+ * the rest under its own verdict; each part edited when one of its regions is.
+ */
+function promptItems(proposals) {
+  return proposals.flatMap((x) => {
+    if (!partly(x)) return [x];
+    const take = (regions, verdict, part) => ({ ...x, regions, verdict, part, edited: regions.some((r) => r.edited) });
+    return [
+      take(x.regions.filter((r) => r.accepted), 'approved', 'accepted hunks only: acceptedPatch'),
+      take(x.regions.filter((r) => !r.accepted), x.verdict, x.verdict === 'rejected' ? 'the rest: restPatch' : 'the rest of a partly accepted proposal'),
+    ];
+  });
+}
 
 /** The thread anchor kinds whose new human message holds a round (or an update) for the conductor. */
 export const HOLDING_ANCHORS = ['spec', 'proposal', 'session'];
@@ -38,7 +55,9 @@ export function threadSection(threads) {
 /**
  * The round prompt. `p` holds:
  * - `session` {id, project, worktree, worker}, `round` (its number);
- * - `proposals`: [{id, title, verdict, edited, lost, regions: [{file, startLine, endLine}]}], in place order;
+ * - `proposals`: [{id, title, verdict, edited, lost, regions: [{file, startLine, endLine, accepted, edited}]}], in
+ *   place order; a proposal with an `accepted` region (and not approved) is partly accepted: its accepted regions are
+ *   staged, the rest follows its verdict (`promptItems`);
  * - `userChanges`: [{file, place}], one per file, `place` its changed lines (`L20-L24, L40`) or what the file is (`new file`);
  * - `choice` {mode, message, finish}; `spec` {from, to} when the spec changed this round, else null;
  * - `threads`: [{id, place, outdated, status, line}] to answer, `place` where it sits (`on p3`, `on the session`,
@@ -48,7 +67,8 @@ export function threadSection(threads) {
 export function renderPrompt(p) {
   const { session: s, round: n, choice } = p;
   const sid = clean(s.id);
-  const by = (pred) => p.proposals.filter(pred);
+  const items = promptItems(p.proposals);
+  const by = (pred) => items.filter(pred);
   const list = (items, item = (x) => proposalItem(x)) => items.map(item).join('; ');
   const steps = [];
   const stage = by((x) => x.verdict === 'approved');
@@ -72,7 +92,7 @@ export function renderPrompt(p) {
     `code-together__get_round {session: "${sid}", round: ${n}} has each proposal's patch, edit and threads. Do these in order:`,
     ...steps,
   ];
-  if (stage.length) out.push('Then mark_staged every proposal you staged.');
+  if (stage.length) out.push(`Then mark_staged every proposal you staged${p.proposals.some(partly) ? ', the partly accepted ones included' : ''}.`);
   if (choice.mode === 'commit') {
     out.push(choice.message
       ? `Commit: commit the staged set with this message: "${choice.message}". Then mark_committed with the sha.`

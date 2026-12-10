@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { world, conductor, SPEC } from './_world.js';
-import { world40, reviewRound, a40 } from './_pair.js';
+import { world40, reviewRound, threeHunkRound, a40 } from './_pair.js';
 import { openSession } from '../src/sessions.js';
 import { start, CSP } from '../server.js';
 import { MAX_BODY_BYTES } from '../src/routes.js';
@@ -178,4 +178,22 @@ test('the submission routes: preview, compose and the bridge result as the human
   assert.deepEqual([hs, history.round.state, history.proposals.map((p) => p.state), history.submission.id], [200, 'submitted', ['approved', 'proposed', 'proposed', 'proposed'], sid]);
   const [, detail] = await send('GET', '');
   assert.deepEqual([detail.rounds.map((r) => r.state), detail.submissions.map((s) => s.status)], [['submitted', 'drafting'], ['delivered']]);
+});
+
+test('the accepted route takes {hunks, accepted} as the human and answers the proposal\'s verdict and accepts; a malformed body is 400, an unknown hunk 404', async () => {
+  // Invariant: PUT …/accepted is setAccepted over HTTP: its body fields reach it as sent, its refusals map to their statuses.
+  w = await world();
+  world40(w);
+  const id = (await openSession({ project: 'app', worktree: 'pair', worker: 'w1', spec: SPEC }, conductor())).session.id;
+  const h = await threeHunkRound(w, id);
+  const put = async (body) => {
+    const res = await fetch(`${base}/api/sessions/${id}/proposals/p1/accepted`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  assert.deepEqual(await put({ hunks: [h['a.js'][1]], accepted: true }), [200, { ok: true, proposal: { id: 'p1', verdict: null, accepted: [h['a.js'][1]] } }]);
+  assert.deepEqual((await put({ hunks: [h['a.js'][1]], accepted: false }))[1].proposal.accepted, []);
+  assert.deepEqual((await put({ hunks: [h['a.js'][1]] }))[0], 400);
+  assert.deepEqual((await put({}))[0], 400);
+  const [status, body] = await put({ hunks: ['nope'], accepted: true });
+  assert.deepEqual([status, body.code, body.hunks], [404, 'HUNK_UNKNOWN', ['nope']]);
 });

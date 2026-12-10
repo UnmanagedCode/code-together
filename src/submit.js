@@ -3,6 +3,7 @@ import { attempt, refuse, Refusal } from './core/refusals.js';
 import { recordResult as recordSent, storeSubmission, submissionView } from './core/submissions.js';
 import { bump, HUMAN, needNotClosed } from './actors.js';
 import { byProposalId } from './attribution.js';
+import { regionVerdict } from './proposals.js';
 import { currentSpec, specChange } from './spec.js';
 import { currentRound, liveRound, newRound, regionFiles, roundProposals } from './rounds.js';
 import { addThread, needBody, roundThreads } from './threads.js';
@@ -66,24 +67,49 @@ export function changePlaces(hunks) {
   }));
 }
 
-/** Groups of entangled proposals (joined by one of the user's edits), each in id order, from `attribute`'s `entangledWith`. */
-function entangledGroups(ids, att) {
-  const seen = new Set();
-  const groups = [];
-  for (const id of ids) {
-    if (seen.has(id) || !att[id].entangledWith.length) continue;
-    const group = [];
-    const todo = [id];
-    while (todo.length) {
-      const x = todo.pop();
-      if (seen.has(x)) continue;
-      seen.add(x);
-      group.push(x);
-      todo.push(...att[x].entangledWith);
+/**
+ * The live hunks whose holding regions (`liveHunkIds`, across the proposals `ps`: {id, verdict, accepted, regions}) are
+ * judged apart: `torn`, groups of entangled proposals (each in id order, the groups in `ps` order) where regions of different proposals holding
+ * one hunk have different effective verdicts (`regionVerdict`); `joined`, proposals where one hunk is held by an
+ * accepted and an unaccepted region of their own.
+ */
+function judgedApart(ps) {
+  const holders = new Map(); // live hunk id → [{id, verdict}] of each region holding it
+  for (const x of ps) {
+    for (const g of x.regions) {
+      const v = regionVerdict(x, g.hunkId);
+      for (const hid of g.liveHunkIds) {
+        if (!holders.has(hid)) holders.set(hid, []);
+        holders.get(hid).push({ id: x.id, v });
+      }
     }
-    groups.push(group.sort(byProposalId));
   }
-  return groups;
+  const links = new Map(ps.map((x) => [x.id, new Set()]));
+  const tornIds = new Set();
+  const joined = new Set();
+  for (const hs of holders.values()) {
+    const ids = [...new Set(hs.map((x) => x.id))];
+    for (const a of ids) for (const b of ids) if (a !== b) links.get(a).add(b);
+    for (const id of ids) if (new Set(hs.filter((x) => x.id === id).map((x) => x.v)).size > 1) joined.add(id);
+    if (ids.length > 1 && new Set(hs.map((x) => x.v)).size > 1) for (const id of ids) tornIds.add(id);
+  }
+  // The entangled groups (connected by shared hunks) holding a torn hunk.
+  const seen = new Set();
+  const torn = [];
+  for (const x of ps) {
+    if (seen.has(x.id) || !tornIds.has(x.id)) continue;
+    const group = [];
+    const todo = [x.id];
+    while (todo.length) {
+      const y = todo.pop();
+      if (seen.has(y)) continue;
+      seen.add(y);
+      group.push(y);
+      todo.push(...links.get(y));
+    }
+    torn.push(group.sort(byProposalId));
+  }
+  return { torn, joined: [...joined].sort(byProposalId) };
 }
 
 const snapshotOf = (snap) => ({
@@ -104,19 +130,23 @@ function draft(session, snap, choice) {
   const live = liveRound(session, snap);
   const proposals = roundProposals(session, round.n).map((p) => {
     const att = live.proposals[p.id];
-    return { id: p.id, title: p.title, verdict: p.verdict?.value ?? null, edited: att.live === 'edited', lost: att.live === 'lost', regions: att.regions, att };
+    return {
+      id: p.id, title: p.title, verdict: p.verdict?.value ?? null, accepted: p.accepted, edited: att.live === 'edited', lost: att.live === 'lost', regions: att.regions, att,
+    };
   });
-  const verdictOf = Object.fromEntries(proposals.map((x) => [x.id, x.verdict]));
   const blockers = [];
-  const lostApproved = proposals.filter((x) => x.verdict === 'approved' && x.lost).map((x) => x.id);
+  const lostApproved = proposals.filter((x) => (x.verdict === 'approved' || x.accepted.length) && x.lost).map((x) => x.id);
   if (lostApproved.length) {
-    blockers.push({ code: 'PROPOSAL_LOST', reason: `${lostApproved.join(', ')} can't be found after your edits, so can't be approved: reject them or clear their verdict`, proposals: lostApproved });
+    blockers.push({ code: 'PROPOSAL_LOST', reason: `${lostApproved.join(', ')} can't be found after your edits, so can't be approved: un-accept their hunks, and reject them or clear their verdict`, proposals: lostApproved });
   }
-  const torn = entangledGroups(proposals.map((x) => x.id), live.proposals).filter((g) => new Set(g.map((id) => verdictOf[id])).size > 1);
+  const { torn, joined } = judgedApart(proposals);
   if (torn.length) {
     blockers.push({ code: 'ENTANGLED_VERDICTS', reason: `your edits joined ${torn.map((g) => g.join(' and ')).join('; ')}: give each group one verdict`, groups: torn });
   }
-  const canCommit = snap.views.staged.files.length > 0 || proposals.some((x) => x.verdict === 'approved');
+  if (joined.length) {
+    blockers.push({ code: 'JOINED_HUNKS', reason: `your edits joined an accepted hunk of ${joined.join(', ')} with one that is not: accept or un-accept them together`, proposals: joined });
+  }
+  const canCommit = snap.views.staged.files.length > 0 || proposals.some((x) => x.verdict === 'approved' || x.accepted.length);
   if (choice.finish && choice.mode === 'continue' && canCommit) {
     blockers.push({ code: 'FINISH_NEEDS_COMMIT', reason: 'finishing lands the worktree: commit what is approved and staged (choose Commit)' });
   }
@@ -131,7 +161,7 @@ function draft(session, snap, choice) {
   };
   const record = {
     proposals: Object.fromEntries(proposals.map((x) => [x.id, {
-      verdict: x.verdict, live: x.att.live, edited: x.edited, entangledWith: x.att.entangledWith, regions: x.att.regions, liveHunks: x.att.liveHunks,
+      verdict: x.verdict, accepted: x.accepted, live: x.att.live, edited: x.edited, entangledWith: x.att.entangledWith, regions: x.att.regions, liveHunks: x.att.liveHunks,
     }])),
     userChanges: live.userChanges,
     threads: roundThreads(session, round.n).map((t) => t.id),
@@ -143,7 +173,10 @@ function draft(session, snap, choice) {
 const promptInput = (session, d) => ({
   session: { id: session.id, project: session.project, worktree: session.worktree, worker: session.worker },
   round: d.round.n,
-  proposals: d.proposals.map(({ id, title, verdict, edited, lost, regions }) => ({ id, title, verdict, edited, lost, regions: regions.map(({ file, startLine, endLine }) => ({ file, startLine, endLine })) })),
+  proposals: d.proposals.map(({ id, title, verdict, accepted, edited, lost, regions }) => ({
+    id, title, verdict, edited, lost,
+    regions: regions.map(({ hunkId, file, startLine, endLine, live }) => ({ file, startLine, endLine, accepted: accepted.includes(hunkId), edited: live === 'edited' })),
+  })),
   userChanges: d.userChanges, spec: d.spec, threads: d.threads,
 });
 
@@ -172,7 +205,8 @@ export const previewSubmission = (id, { choice } = {}) => attempt(() => viewSess
       round: d.round.n,
       counts: {
         approved: count((x) => x.verdict === 'approved'), approvedEdited: count((x) => x.verdict === 'approved' && x.edited),
-        rejected: count((x) => x.verdict === 'rejected'), noVerdict: count((x) => !x.verdict), lost: count((x) => x.lost),
+        rejected: count((x) => x.verdict === 'rejected' && !x.accepted.length), noVerdict: count((x) => !x.verdict && !x.accepted.length),
+        partial: count((x) => x.accepted.length > 0), lost: count((x) => x.lost),
         userChanges: d.record.userChanges.length,
       },
       userChanges: d.userChanges, threads: d.threads.length, spec: d.spec, holds: d.holds, staged: d.staged, canCommit: d.canCommit,
@@ -229,6 +263,7 @@ export const composeSubmission = (id, { choice, note } = {}) => attempt(() => in
   const frozen = {
     input,
     verdicts: Object.fromEntries(d.proposals.map((x) => [x.id, x.verdict])),
+    accepted: Object.fromEntries(d.proposals.map((x) => [x.id, x.accepted])),
     record: d.record, choice: c, specVersion: currentSpec(session).v, snapshot: snapshotOf(snap),
   };
   const sub = storeSubmission(session, { kind: 'round', round: d.round.n, ...(gate
@@ -253,6 +288,7 @@ export function settle(session, sub, by = HUMAN) {
   for (const p of roundProposals(session, round.n)) {
     const v = frozen.verdicts[p.id] ?? null;
     if ((p.verdict?.value ?? null) !== v) p.verdict = v ? { value: v, seq, at } : null;
+    p.accepted = frozen.accepted[p.id] ?? [];
   }
   if (frozen.choice.finish) session.status = 'finishing';
   else session.rounds.push(newRound(round.n + 1, at));

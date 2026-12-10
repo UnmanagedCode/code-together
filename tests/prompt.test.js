@@ -194,3 +194,31 @@ test('the update notice: what waits on the conductor and release_round; finishin
   assert.ok(renderUpdateNotice({ session: S, round: 2, gate, finishing: true })
     .endsWith('Settle these with the user, then code-together__release_round {session: "s-0123456789"}, before you land the session.'));
 });
+
+test('a partly accepted proposal is listed twice: its accepted hunks under Stage, the rest under Keep (or Keep the edit), or under Revert when rejected', () => {
+  // Invariant: the worker stages exactly the accepted hunks (`acceptedPatch`) and treats the rest by the proposal's own
+  // verdict: none keeps it to propose again, rejected reverts it (`restPatch`); each part's edited flag is its own regions'.
+  const R = (file, a, b, accepted, edited = false) => ({ ...at(file, a, b), accepted, edited });
+  const part = (verdict, restEdited) => P('p3', 'Three', verdict, [R('a.js', 7, 13, true), R('a.js', 27, 33, false, restEdited), R('b.js', 2, 8, true)]);
+  const steps = (proposals) => renderPrompt({ ...base, proposals }).split('\n').slice(2, -2);
+  assert.deepEqual(steps([part(null, false)]), [
+    '- Stage (approved): p3 "Three" (accepted hunks only: acceptedPatch) · a.js L7-L13, b.js L2-L8',
+    '- Keep or revise, then propose again (no verdict): p3 "Three" (the rest of a partly accepted proposal) · a.js L27-L33',
+    'Then mark_staged every proposal you staged, the partly accepted ones included.',
+  ]);
+  assert.deepEqual(steps([part('rejected', true)]), [
+    '- Stage (approved): p3 "Three" (accepted hunks only: acceptedPatch) · a.js L7-L13, b.js L2-L8',
+    '- Revert (rejected; this also discards any user edit there): p3 "Three" (the rest: restPatch) · a.js L27-L33 (with the user\'s edit)',
+    'Then mark_staged every proposal you staged, the partly accepted ones included.',
+  ]);
+  assert.deepEqual(steps([P('p1', 'One', 'approved', [at('c.js', 1, 3)]), part(null, true)]), [
+    '- Stage (approved): p1 "One" · c.js L1-L3; p3 "Three" (accepted hunks only: acceptedPatch) · a.js L7-L13, b.js L2-L8',
+    '- Keep the user\'s edit and propose it again, revising only where the spec or a thread asks (no verdict, edited): p3 "Three" (the rest of a partly accepted proposal) · a.js L27-L33 (with the user\'s edit)',
+    'Then mark_staged every proposal you staged, the partly accepted ones included.',
+  ]);
+  const editedAccepted = P('p3', 'Three', null, [R('a.js', 7, 13, true, true), R('a.js', 27, 33, false)]);
+  assert.deepEqual(steps([editedAccepted]).slice(0, 2), [
+    '- Stage (approved): p3 "Three" (accepted hunks only: acceptedPatch) · a.js L7-L13 (with the user\'s edit)',
+    '- Keep or revise, then propose again (no verdict): p3 "Three" (the rest of a partly accepted proposal) · a.js L27-L33',
+  ]);
+});

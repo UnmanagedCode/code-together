@@ -4,7 +4,7 @@ import { changeView, currentSpec, specChange, specView } from './spec.js';
 import * as store from './core/store.js';
 import { submissionView } from './core/submissions.js';
 import { attributeRound, currentRound, lastSubmitted, liveRound, regionFiles, roundProposals, unproposedHunks, workRegionFiles, workRound } from './rounds.js';
-import { proposalState } from './proposals.js';
+import { proposalState, regionVerdict } from './proposals.js';
 import { patchOf } from './patch.js';
 import { fileEntry, viewSession, VIEWS } from './views.js';
 import { proposalThreads, roundThreads, threadView } from './threads.js';
@@ -30,12 +30,16 @@ const proposalView = (session, p, live) => ({
   outcome: p.outcome && { value: p.outcome.value, sha: p.outcome.sha }, attribution: attributionOf(live) ?? null,
 });
 
-/** A round's tally from its frozen record: verdicts, edited proposals and the user's changes outside them. */
+/**
+ * A round's tally from its frozen record: verdicts (a partly accepted proposal counts as `partial` only), edited
+ * proposals and the user's changes outside them.
+ */
 function tallyOf(record) {
   const ps = Object.values(record.proposals);
+  const whole = ps.filter((x) => !x.accepted.length);
   return {
-    approved: ps.filter((x) => x.verdict === 'approved').length, rejected: ps.filter((x) => x.verdict === 'rejected').length,
-    noVerdict: ps.filter((x) => !x.verdict).length, edited: ps.filter((x) => x.edited).length, userChanges: record.userChanges.length,
+    approved: whole.filter((x) => x.verdict === 'approved').length, rejected: whole.filter((x) => x.verdict === 'rejected').length,
+    noVerdict: whole.filter((x) => !x.verdict).length, partial: ps.length - whole.length, edited: ps.filter((x) => x.edited).length, userChanges: record.userChanges.length,
   };
 }
 
@@ -106,6 +110,20 @@ function patchHunks(live) {
   return out;
 }
 
+/**
+ * A partly accepted proposal's patch hunks (`patchHunks`'s) split by its live `regions` (`liveHunkIds`): `acceptedPatch`,
+ * the hunks every region holding them is approved for (`regionVerdict` of `judged`, {verdict, accepted}), and
+ * `restPatch`, the others; both null unless it has accepted hunks.
+ */
+function splitPatches(hunks, regions, judged, files) {
+  if (!judged.accepted.length || !hunks) return { acceptedPatch: null, restPatch: null };
+  const accepted = (h) => {
+    const holding = regions.filter((g) => g.liveHunkIds.includes(h.id));
+    return holding.length > 0 && holding.every((g) => regionVerdict(judged, g.hunkId) === 'approved');
+  };
+  return { acceptedPatch: patchOf(hunks.filter(accepted), files), restPatch: patchOf(hunks.filter((h) => !accepted(h)), files) };
+}
+
 const MARK = { ctx: ' ', add: '+', del: '-' };
 const hunkText = ({ id, file, header, kind, lines }) => ({ id, file, header: kind === 'text' ? header : null, lines: lines.map((l) => MARK[l.t] + l.text) });
 
@@ -119,7 +137,8 @@ const defaultRound = (session) => (currentRound(session).state === 'drafting' &&
  * its attributed hunks as they are in the Round view now (the user's edits included), for the round the working tree
  * is attributed to (`workRound`: in review, or the last submitted one while the worker works it), a hunk an entangled
  * group shares in its lowest-id member's only (`patchHunks`); null otherwise, when it is lost, or when nothing of it
- * is left to patch. The spec part is the current version and the round's own spec change (`specChange`, with its
+ * is left to patch. A partly accepted proposal (`accepted`: its hunks accepted one by one, the record's for a submitted
+ * round) also splits it into `acceptedPatch` and `restPatch` (`splitPatches`). The spec part is the current version and the round's own spec change (`specChange`, with its
  * diff), null when the round wrote none. Each proposal names its threads (`threads`, `commented` when one is open);
  * `threads` are the round's (`roundThreads`). The checkout must be readable (its refusal otherwise).
  */
@@ -136,13 +155,20 @@ export const getRound = (id, { round: n } = {}) => attempt(() => viewSession(id,
     round: { n: round.n, state: round.state, choice: round.choice, specVersion: round.specVersion },
     spec: { version: currentSpec(session).v, change: changeView(session, specChange(session, round.n)) },
     proposals: roundProposals(session, round.n).map((p) => {
-      const att = round.record?.proposals[p.id] ?? live?.proposals[p.id];
+      const entry = round.record?.proposals[p.id];
+      const att = entry ?? live?.proposals[p.id];
+      const judged = entry ? { verdict: entry.verdict, accepted: entry.accepted } : { verdict: p.verdict?.value ?? null, accepted: p.accepted };
       const { state, edited, lost } = proposalState(p, att);
+      const files = snap.views.round.files;
       return {
         id: p.id, title: p.title, why: p.why, specRef: p.specRef, state, edited, lost, entangledWith: att?.entangledWith ?? [], commented: commented(session, p.id),
-        hunks: p.hunks.map(({ id: hid, file, kind, header }) => ({ id: hid, file, header: kind === 'text' ? header : null })),
-        regions: (att?.regions ?? []).map(({ file, startLine, endLine, byFile, live: where, edit }) => ({ file, startLine, endLine, byFile, live: where, edit })),
-        patch: toPatch.has(p.id) ? patchOf(toPatch.get(p.id), snap.views.round.files) : null,
+        accepted: judged.accepted,
+        hunks: p.hunks.map(({ id: hid, file, kind, header }) => ({ id: hid, file, header: kind === 'text' ? header : null, accepted: judged.accepted.includes(hid) })),
+        regions: (att?.regions ?? []).map(({ hunkId, file, startLine, endLine, byFile, live: where, edit }) => ({
+          file, startLine, endLine, byFile, live: where, edit, accepted: judged.accepted.includes(hunkId),
+        })),
+        patch: toPatch.has(p.id) ? patchOf(toPatch.get(p.id), files) : null,
+        ...splitPatches(toPatch.get(p.id), live?.proposals[p.id].regions ?? [], judged, files),
         threads: proposalThreads(session, p.id).map((t) => t.id),
       };
     }),

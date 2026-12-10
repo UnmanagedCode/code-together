@@ -20,7 +20,7 @@ const now = () => new Date().toISOString();
 /**
  * Conductor only. Sends the held round (the last round submission, gated, not yet delivered, its round still in review)
  * to the worker and settles it; with no held round, the held updates while the worker works, in one prompt.
- * ROUND_NOT_HELD when there is neither; ROUND_MOVED when the Round view or a proposal's verdict changed since compose;
+ * ROUND_NOT_HELD when there is neither; ROUND_MOVED when the Round view or a proposal's verdict or accepted hunks changed since compose;
  * DELIVERY_FAILED (`cause`: cc's code) when the send failed, with nothing written: it stays held.
  * A pending or failed gated submission is accepted: the conductor holding the notice proves it arrived.
  */
@@ -48,7 +48,8 @@ async function release(session, env, actor) {
 }
 
 async function releaseHeldRound(session, env, actor, sub) {
-  const changed = roundProposals(session, sub.round).some((p) => (p.verdict?.value ?? null) !== (sub.frozen.verdicts[p.id] ?? null));
+  const changed = roundProposals(session, sub.round).some((p) => (p.verdict?.value ?? null) !== (sub.frozen.verdicts[p.id] ?? null)
+    || p.accepted.join('\n') !== (sub.frozen.accepted[p.id] ?? []).join('\n'));
   if (changed || (await env.snapshot()).views.round.fingerprint !== sub.frozen.snapshot.views.round.fingerprint) {
     return refuse('ROUND_MOVED', `the user changed round ${sub.round} after submitting it: they submit it again`);
   }
