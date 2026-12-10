@@ -1,4 +1,4 @@
-import { Columns2Icon, Maximize2Icon } from 'lucide-react';
+import { Columns2Icon, Maximize2Icon, PanelLeftCloseIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -35,10 +35,12 @@ export type SpecView = 'rendered' | 'source' | 'changes';
  * start a new one. The current version lists the spec threads that have no line to sit on (all of them, Rendered).
  * The view (`view`) is the caller's too: it decides the page layout and outlives a remount. Starting an edit shows the
  * rendered spec. `layout`, when given, offers the button that moves the spec between the full window and the left pane.
+ * `pane`, when given (the resizable left pane), adds the button that collapses it; `controls` is the id of the element it hides. A new `landing` remounts the listed spec threads, so a repeated jump to one lands on its card again.
  */
-export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, view, onView, layout, onChanged }: {
+export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, view, onView, layout, pane, landing = 0, onChanged }: {
   sessionId: string; spec: SpecVersion; editable: boolean; draft: SpecDraft | null; onDraft: (d: SpecDraft | null) => void;
-  view: SpecView; onView: (v: SpecView) => void; layout?: { full: boolean; onFull: (full: boolean) => void }; onChanged: () => void;
+  view: SpecView; onView: (v: SpecView) => void; layout?: { full: boolean; onFull: (full: boolean) => void };
+  pane?: { controls: string; onCollapse: () => void }; landing?: number; onChanged: () => void;
 }) {
   const [picked, setPicked] = useState<number | null>(null);
   const changes = view === 'changes';
@@ -109,6 +111,11 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, vie
               {layout.full ? 'Side by side' : 'Full window'}
             </Button>
           )}
+          {pane && (
+            <Button size="icon-sm" variant="ghost" aria-label="Hide spec panel" aria-expanded aria-controls={pane.controls} onClick={pane.onCollapse}>
+              <PanelLeftCloseIcon aria-hidden />
+            </Button>
+          )}
         </div>
       </div>
       {shown && !editing && (
@@ -142,7 +149,7 @@ export function SpecPanel({ sessionId, spec, editable, draft: edit, onDraft, vie
           : source ? <SpecSource key={shown.version} spec={shown} threads={current ? specThreads : []} commentable={current && writable} />
             : <div className="text-sm wrap-anywhere"><Markdown body={shown.text} /></div>}
       {current && !editing && listed.length > 0 && (
-        <section aria-label="Spec threads" className="flex flex-col gap-2">
+        <section key={landing} aria-label="Spec threads" className="flex flex-col gap-2">
           <h4 className="text-xs font-medium text-muted-foreground">{source ? 'Spec threads without a line' : 'Spec threads'}</h4>
           {/* A live thread routed here lands on its line in Source, so its copy in this list leaves the focus to that one. */}
           {listed.map((t) => <ThreadCard key={t.id} thread={t} showLocation takesFocus={!onLines(t)} />)}

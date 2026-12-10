@@ -7,6 +7,7 @@ import { resetDiffPrefs } from '@/core/state/diffPrefs';
 import { resetResources } from '@/core/state/resource';
 import { resetDrafts } from '@/core/state/drafts';
 import { resetInFlight } from '@/core/state/submit';
+import { resetSpecPane } from '@/state/specPane';
 import { resetUpdateChains } from '@/state/updates';
 
 afterEach(() => {
@@ -18,6 +19,7 @@ afterEach(() => {
   delete window.ccBridge;
   localStorage.clear();
   resetDiffPrefs();
+  resetSpecPane();
   resetDrafts();
   resetInFlight();
   resetUpdateChains();

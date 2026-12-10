@@ -22,7 +22,7 @@ const FILTERS: { value: Filter; label: string; empty: string }[] = [
  * worktree, where it is listed apart from the lines. Else, like a session thread, it has no place to go. The card the
  * jump lands on takes focus.
  */
-function jumpFor(t: Thread, detail: SessionDetail, onSpec: () => void): (() => void) | undefined {
+function jumpFor(t: Thread, detail: SessionDetail, onSpec: (t: Thread) => void): (() => void) | undefined {
   const a = t.anchor;
   const go = (fn: () => void) => () => { fn(); focusOnArrival(t.id); };
   const s = detail.session;
@@ -30,13 +30,13 @@ function jumpFor(t: Thread, detail: SessionDetail, onSpec: () => void): (() => v
   const listed = (v: 'round' | 'whole') => a.kind === 'lines' && !!detail.views?.[v].files.some((f) => f.path === a.file);
   if (a.kind === 'lines' && listed('whole')) return go(() => navigate({ view: 'whole', file: a.file, commit: undefined, thread: t.id }));
   if (a.kind === 'lines' && !t.outdated && review && listed('round')) return go(() => navigate({ view: 'round', file: undefined, commit: undefined, thread: t.id }));
-  if (a.kind === 'spec') return go(() => { navigate({ thread: t.id }); onSpec(); });
+  if (a.kind === 'spec') return go(() => { navigate({ thread: t.id }); onSpec(t); });
   if (a.kind === 'proposal' && detail.proposals.some((p) => p.id === a.proposalId)) return go(() => navigate({ view: 'round', file: undefined, commit: undefined, thread: t.id }));
   return undefined;
 }
 
 /** The Threads tab: every thread of the session, open or resolved, each with its place; a new comment on the session. */
-export function ThreadsPane({ detail, onSpec }: { detail: SessionDetail; onSpec: () => void }) {
+export function ThreadsPane({ detail, onSpec }: { detail: SessionDetail; onSpec: (t: Thread) => void }) {
   const { threads, writable, session } = useThreads();
   const [filter, setFilter] = useState<Filter>('open');
   const [composing, setComposing] = useState(false);

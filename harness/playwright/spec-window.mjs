@@ -26,6 +26,9 @@ const EMBEDDED = [[1280, 800], [1024, 300], [375, 667]];
 /** `DESKTOP_QUERY` (64rem) and the page's short breakpoint (30rem), in px. */
 const DESKTOP = 1024;
 const SHORT = 480;
+// Mirrors SPEC_MIN_PX and specMaxPx in frontend/src/state/specPane.ts (VIEWS_MIN_PX is 512).
+const SPEC_MIN = 288;
+const specMax = (row) => Math.max(SPEC_MIN, row - 512);
 
 const world = await seed();
 const id = world.session.id;
@@ -71,7 +74,7 @@ async function measure(frame, where, state, base) {
       if (m.tablist && (m.tablist.width > 0 || m.tablist.height > 0)) fail(`tab list has a ${m.tablist.width}×${m.tablist.height} box`);
       if (!m.buttons.includes('Side by side')) fail(`no Side by side button (${JSON.stringify(m.buttons)})`);
     } else {
-      if (m.aside.width < 288 - 0.5 || m.aside.width > 512 + 0.5) fail(`spec pane width ${m.aside.width} outside [288, 512]`);
+      if (m.aside.width < SPEC_MIN - 0.5 || m.aside.width > specMax(m.cw) + 0.5) fail(`spec pane width ${m.aside.width} outside [${SPEC_MIN}, ${specMax(m.cw)}]`);
       if (m.columnDisplay === 'none' || !m.column || m.column.width === 0) fail('views column not visible');
       else if (m.column.left < m.aside.right - 0.5) fail(`views column left ${m.column.left} < spec right ${m.aside.right}`);
       if (!m.tablist || m.tablist.width === 0) fail('tab list not visible');
