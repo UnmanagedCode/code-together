@@ -668,8 +668,8 @@ test('Accept on a whitespace-only hunk sends the same frozen id, its collapsed r
 
 const REINDENT: DiffRow[] = [{ kind: 'del', oldN: 2, newN: null, text: '  ten' }, { kind: 'add', oldN: null, newN: 2, text: '    ten' }];
 
-test('RowDiff folds a re-indent only when asked: the spec panel, which asks for nothing, stays exact', () => {
-  // Invariant: Ignore whitespace is opt-in per caller; spec version changes (markdown, where indentation matters) never pass it.
+test('RowDiff folds a re-indent only when its caller passes ignoreWhitespace', () => {
+  // Invariant: the fold is opt-in per RowDiff caller (the spec panel's own test is in SharedSetting.test.tsx).
   const rows = (ignoring?: boolean) => {
     const v = render(<RowDiff rows={REINDENT} label="r" ignoreWhitespace={ignoring} />);
     const n = within(v.container).getAllByRole('row').length;
