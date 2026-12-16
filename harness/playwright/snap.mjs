@@ -107,6 +107,18 @@ try {
         await card('Name three lines').getByRole('button', { name: /^✓ Accepted/ }).click();
         await card('Name three lines').getByRole('button', { name: /^Collapse / }).waitFor();
         await element('card-partial-expanded', card('Name three lines'));
+        // Ignore whitespace (per browser, in localStorage): a re-indent-only hunk shows as unchanged with a note, off and on.
+        const setIgnore = async (on) => { await page.evaluate((v) => localStorage.setItem('code-together:ignoreWhitespace', v), on ? '1' : '0'); };
+        for (const on of [false, true]) {
+          await setIgnore(on);
+          await open(q({ session: world.space.session.id }), card('Indent one line, name another'));
+          const opts = page.getByRole('button', { name: /^Diff options/ });
+          if (!(await opts.isVisible())) errors.push(`diff options not visible in Round ${scheme} ${vp}`);
+          const note = await card('Indent one line, name another').getByText('Only whitespace changed here').count();
+          if (note !== (on ? 1 : 0)) errors.push(`whitespace note ${on ? 'on' : 'off'} ${scheme} ${vp}: ${note}`);
+          await element(on ? 'card-whitespace-on' : 'card-whitespace', card('Indent one line, name another'));
+        }
+        await setIgnore(false);
         await open(q({ session: id }), card('Say which ports are valid'));
         if (phone) {
           await page.getByRole('tab', { name: /Spec/ }).click();

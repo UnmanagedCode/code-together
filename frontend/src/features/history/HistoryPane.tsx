@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { DiffOptions } from '@/core/diff/DiffOptions';
 import { Empty, ErrorState, Loading } from '@/core/common/States';
 import { ThreadCard } from '@/core/threads/ThreadCard';
 import { navigate, type Route } from '@/lib/route';
@@ -104,6 +105,7 @@ export function HistoryPane({ detail, route }: { detail: SessionDetail; route: R
   if (!rounds.some((r) => r.state === 'submitted')) return <div className="min-h-0 flex-1 overflow-auto"><Empty title="No submitted rounds yet" /></div>;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+      <div className="flex justify-end"><DiffOptions context={false} /></div>
       {rounds.map((r) => {
         const expanded = open === r.n && r.state === 'submitted';
         const id = `history-round-${r.n}`;

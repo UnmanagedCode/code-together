@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { DiffOptions } from '@/core/diff/DiffOptions';
 import { Empty } from '@/core/common/States';
 import { errorText } from '@/core/lib/refusals';
 import * as ep from '@/lib/endpoints';
@@ -58,7 +59,10 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
           <AlertDescription>Leave the files alone until it is ready.</AlertDescription>
         </Alert>
       )}
-      {review && <p className="text-sm text-muted-foreground">Edit the files in your own editor; changes show here within seconds.</p>}
+      <div className="flex items-center gap-2">
+        {review && <p className="min-w-0 flex-1 text-sm text-muted-foreground">Edit the files in your own editor; changes show here within seconds.</p>}
+        <div className="ml-auto shrink-0"><DiffOptions context={false} /></div>
+      </div>
       {detail.proposals.length > 0 && (
         <section aria-label="Proposals" className="flex flex-col gap-3">
           {detail.proposals.map((p) => (
