@@ -7,6 +7,8 @@ import { decorateRows } from '@/core/lib/decorate';
 import { buildRows, type Row } from '@/core/lib/diffRows';
 import { gutterWidth } from '@/core/lib/gutter';
 import { languageFor } from '@/core/lib/highlight';
+import { ignoreWhitespace, ignoreWhitespaceLines, isWhitespaceOnly } from '@/core/lib/whitespace';
+import { useDiffPrefs } from '@/core/state/diffPrefs';
 import type { DiffFile, DiffLine } from '@/core/lib/types';
 import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
 import { cn } from '@/core/lib/utils';
@@ -38,20 +40,25 @@ export interface HunkDecor { id?: string; collapsed?: ReactNode; extra?: ReactNo
  * the file's path and status. `editor`: the rows are working-tree lines, so each hunk gets an Open link to its lines;
  * `threads`: the file's line threads, each under its last line when that line shows here (only where the rows are
  * working-tree lines); `commentable`: their working-tree lines can be selected to start one; `decor`: how each hunk
- * shows (`HunkDecor`): a collapsed hunk's lines take no selection and show no thread.
+ * shows (`HunkDecor`): a collapsed hunk's lines take no selection and show no thread. With Ignore whitespace on, only the
+ * rows are folded: `decor` and the Open link still get the hunk as it came, so what is accepted or staged never depends on the mode.
  */
 export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable = false, decor }: {
   file: string; hunks: FileHunk[]; editor?: Editor; threads?: Thread[]; commentable?: boolean; decor?: (h: FileHunk) => HunkDecor | undefined;
 }) {
   const tokenize = useTokenizer(true);
   const wrap = !useMediaQuery(WIDE_QUERY);
-  const rows = useMemo(() => buildRows({ hunks, expansions: {}, texts: {}, total: null }).filter((r) => r.kind !== 'gap'), [hunks]);
-  const decos = useMemo(() => decorateRows(rows, languageFor(file), tokenize, { side: 'new', ignoreWhitespace: false }), [rows, file, tokenize]);
+  const { ignoreWhitespace: ignoring } = useDiffPrefs();
+  const folded = useMemo(() => (ignoring ? (ignoreWhitespace(hunks) as FileHunk[]) : hunks), [hunks, ignoring]);
+  const original = useMemo(() => new Map(hunks.map((h) => [h.id, h])), [hunks]);
+  const rows = useMemo(() => buildRows({ hunks: folded, expansions: {}, texts: {}, total: null }).filter((r) => r.kind !== 'gap'), [folded]);
+  const decos = useMemo(() => decorateRows(rows, languageFor(file), tokenize, { side: 'new', ignoreWhitespace: ignoring }), [rows, file, tokenize, ignoring]);
   const gutterW = gutterWidth({ hunks, lineCount: null } as unknown as DiffFile, wrap);
   // One block per hunk, scrolling sideways as one (a narrow screen wraps instead).
   const blocks: Row[][] = [];
   for (const r of rows) if (r.kind === 'hunk' || !blocks.length) blocks.push([r]); else blocks[blocks.length - 1].push(r);
-  const shown = blocks.map((block) => ({ block, decor: block[0].kind === 'hunk' ? decor?.(block[0].hunk as FileHunk) : undefined }));
+  const rawOf = (r: Row) => { const h = (r as Extract<Row, { kind: 'hunk' }>).hunk as FileHunk; return original.get(h.id) ?? h; };
+  const shown = blocks.map((block) => ({ block, decor: block[0].kind === 'hunk' ? decor?.(rawOf(block[0])) : undefined }));
   const collapsedKey = shown.map((x) => (x.decor?.collapsed ? '1' : '0')).join('');
   const openRows = useMemo(() => shown.filter((x) => !x.decor?.collapsed).flatMap((x) => x.block), [rows, collapsedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const enabled = commentable && hunks.some((h) => h.kind === 'text' && h.fileStatus !== 'deleted');
@@ -72,7 +79,7 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
             {d?.collapsed ?? block.map((r) => {
               if (r.kind === 'hunk') {
                 const h = r.hunk as FileHunk;
-                const link = editor && <HunkLink editor={editor} file={file} status={h.fileStatus} hunk={h} />;
+                const link = editor && <HunkLink editor={editor} file={file} status={h.fileStatus} hunk={rawOf(r)} />;
                 const extra = d?.extra ? <>{link}{d.extra}</> : link;
                 return (
                   <Fragment key={r.key}>
@@ -83,6 +90,7 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
                           {extra}
                         </div>
                       )}
+                    {isWhitespaceOnly(h) && <p className="px-3 py-1 font-sans text-xs text-muted-foreground">Only whitespace changed here</p>}
                     {d?.note}
                   </Fragment>
                 );
@@ -105,11 +113,12 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
 const asLine = (r: DiffRow): DiffLine => ({ t: r.kind, old: r.oldN, new: r.newN, text: r.text });
 
 /** Rows of the backend's line diff (spec versions, proposed → yours), with each side's line numbers; `wrap` (prose) always wraps. */
-export function RowDiff({ rows, label, wrap: prose = false }: { rows: DiffRow[]; label: string; wrap?: boolean }) {
+export function RowDiff({ rows, label, wrap: prose = false, ignoreWhitespace: ignoring = false }: { rows: DiffRow[]; label: string; wrap?: boolean; ignoreWhitespace?: boolean }) {
   const wrap = !useMediaQuery(WIDE_QUERY) || prose;
+  const lines = useMemo(() => { const l = rows.map(asLine); return ignoring ? ignoreWhitespaceLines(l) : l; }, [rows, ignoring]);
   return (
     <div role="grid" aria-label={label} className="overflow-x-auto rounded-md border font-mono text-xs leading-5">
-      {rows.map((r, i) => <InlineRow key={i} line={asLine(r)} wrap={wrap} />)}
+      {lines.map((l, i) => <InlineRow key={i} line={l} wrap={wrap} />)}
     </div>
   );
 }

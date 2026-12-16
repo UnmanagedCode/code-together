@@ -13,6 +13,7 @@ import { openFileLink } from '@/lib/openLink';
 import { useRoute } from '@/lib/route';
 import type { ByFile, FileHunk, Proposal, SessionSummary, Thread } from '@/lib/types';
 import { useThreads } from '@/state/threads';
+import { useDiffPrefs } from '@/core/state/diffPrefs';
 import { byFile, Hunks, RowDiff, type HunkDecor } from './Hunks';
 import { hunkSpan } from './HunkLink';
 import { acceptUnits, lineCounts, onHunk, type HunkAccept } from './accepts';
@@ -100,6 +101,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
   const article = useRef<HTMLElement>(null);
   const uid = useId();
   const { threads, writable } = useThreads();
+  const { ignoreWhitespace } = useDiffPrefs();
   const routed = useRoute().thread;
   const mine = threads.filter((t) => t.anchor.kind === 'proposal' && t.anchor.proposalId === p.id && (!past || past.threads.includes(t.id)));
   const chip = chipOf(p, review, !!past);
@@ -269,7 +271,7 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
       {edits.map((r) => (
         <section key={r.hunkId} aria-label={`Your edit in ${r.file}`} className="flex flex-col gap-1">
           <h4 className="text-xs font-medium text-muted-foreground">Your edit in {r.file} (proposed → yours)</h4>
-          <RowDiff rows={r.edit!} label={`Proposed → yours in ${r.file}`} />
+          <RowDiff rows={r.edit!} label={`Proposed → yours in ${r.file}`} ignoreWhitespace={ignoreWhitespace} />
         </section>
       ))}
       {uncompared.map(([file, why]) => (

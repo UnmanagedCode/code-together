@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/lib/whitespace.ts; adapted: none
+// Copied from code-review frontend/src/lib/whitespace.ts; adapted: exports the line fold `ignoreWhitespaceLines`
 import type { DiffLine, Hunk, TextHunk } from './types';
 
 /** A change run with more deleted × added lines than this is left as it is (the pairing is quadratic). */
@@ -43,6 +43,18 @@ function foldRun(run: DiffLine[]): DiffLine[] {
   return out;
 }
 
+/** One hunk's lines with each whitespace-only del/add pair folded (see `ignoreWhitespace`); the same array when nothing folds. */
+export function ignoreWhitespaceLines(src: DiffLine[]): DiffLine[] {
+  const lines: DiffLine[] = [];
+  let run: DiffLine[] = [];
+  const flush = () => { lines.push(...foldRun(run)); run = []; };
+  for (const l of src) {
+    if (l.t === 'ctx') { flush(); lines.push(l); } else run.push(l);
+  }
+  flush();
+  return lines.every((l, i) => l === src[i]) ? src : lines;
+}
+
 /**
  * The hunks as shown with Ignore whitespace on: in each change run (the deletions and additions between context
  * lines), a deleted and an added line that differ only in whitespace become one context line carrying both numbers
@@ -53,14 +65,8 @@ export function ignoreWhitespace(hunks: Hunk[]): Hunk[] {
   let changed = false;
   const out = hunks.map((h) => {
     if (h.kind !== 'text') return h;
-    const lines: DiffLine[] = [];
-    let run: DiffLine[] = [];
-    const flush = () => { lines.push(...foldRun(run)); run = []; };
-    for (const l of h.lines) {
-      if (l.t === 'ctx') { flush(); lines.push(l); } else run.push(l);
-    }
-    flush();
-    if (lines.every((l, i) => l === h.lines[i])) return h;
+    const lines = ignoreWhitespaceLines(h.lines);
+    if (lines === h.lines) return h;
     changed = true;
     return { ...h, lines } satisfies TextHunk;
   });

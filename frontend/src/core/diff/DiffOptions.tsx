@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/DiffOptions.tsx; adapted: no tooltip (the button's name carries the label); imports point into `core/`
+// Copied from code-review frontend/src/features/diff/DiffOptions.tsx; adapted: no tooltip (the button's name carries the label); imports point into `core/`; `context={false}` shows Ignore whitespace alone
 import { SlidersHorizontalIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -7,9 +7,9 @@ import {
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, useDiffPrefs } from '@/core/state/diffPrefs';
 
 /** The display-only Diff options (Ignore whitespace, Context lines) behind one labelled button; non-default settings show as a dot and in its name. */
-export function DiffOptions() {
+export function DiffOptions({ context: withContext = true }: { context?: boolean } = {}) {
   const { context, ignoreWhitespace, setPrefs } = useDiffPrefs();
-  const changed = [ignoreWhitespace && 'ignoring whitespace', context !== DEFAULT_CONTEXT && `${context} context ${context === 1 ? 'line' : 'lines'}`].filter(Boolean);
+  const changed = [ignoreWhitespace && 'ignoring whitespace', withContext && context !== DEFAULT_CONTEXT && `${context} context ${context === 1 ? 'line' : 'lines'}`].filter(Boolean);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -22,11 +22,15 @@ export function DiffOptions() {
         <DropdownMenuCheckboxItem checked={ignoreWhitespace} onCheckedChange={(on) => setPrefs({ ignoreWhitespace: on === true })}>
           Ignore whitespace
         </DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Context lines</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={String(context)} onValueChange={(v) => setPrefs({ context: Number(v) })}>
-          {CONTEXT_CHOICES.map((n) => <DropdownMenuRadioItem key={n} value={String(n)}>{n}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup>
+        {withContext && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>Context lines</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={String(context)} onValueChange={(v) => setPrefs({ context: Number(v) })}>
+              {CONTEXT_CHOICES.map((n) => <DropdownMenuRadioItem key={n} value={String(n)}>{n}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

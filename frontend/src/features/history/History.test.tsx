@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { parseRoute } from '@/lib/route';
-import type { DiffRow, RoundHistory, RoundSummary, Thread } from '@/lib/types';
+import type { DiffRow, FileHunk, RoundHistory, RoundSummary, Thread } from '@/lib/types';
 import { installBridge } from '@/core/test/fakeBridge';
 import { backend, detail, hunk, ID, openSession, proposal } from '@/test/session';
 
@@ -158,4 +158,20 @@ test('a past partly accepted card shows its accepted hunk collapsed and expandab
   expect(grid.textContent).toContain('kept');
   expect(within(c).getByRole('button', { name: 'Collapse L4 of a.js' })).toBeTruthy();
   expect(within(c).queryByRole('button', { name: /^(Accept|Un-accept) / })).toBeNull();
+});
+
+test('History has the Ignore whitespace option, and with it on a frozen card folds a whitespace-only hunk', async () => {
+  // Invariant: frozen cards honour the same per-browser setting as the Round tab; the control offers no Context lines.
+  const ws = { ...hunk('c.js', 'u2', '    x', 4), lines: [{ t: 'del' as const, old: 4, new: null, text: '  x' }, { t: 'add' as const, old: null, new: 4, text: '    x' }] } as FileHunk;
+  backend(() => detail({ rounds: [submitted, current], threads: THREADS, proposals: [] }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }), [
+    [new RegExp(`^GET api/sessions/${ID}/rounds/1$`), { ...record, userChanges: [ws] }],
+  ]);
+  openSession('view=history&round=1');
+  const user = userEvent.setup();
+  const section = await screen.findByRole('region', { name: /Your changes outside any proposal in round 1/ });
+  expect(section.textContent).not.toContain('Only whitespace changed here');
+  await user.click(screen.getByRole('button', { name: 'Diff options' }));
+  expect(screen.queryByText('Context lines')).toBeNull();
+  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Ignore whitespace' }));
+  await waitFor(() => expect(section.textContent).toContain('Only whitespace changed here'));
 });

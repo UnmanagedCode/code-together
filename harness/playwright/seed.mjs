@@ -12,7 +12,8 @@
 // An eighth, on worktree `held`, is in review with a comment on the spec, submitted: its notice reached
 // the conductor, so the round is held for it. (`hist` was held too, by its note; the conductor released it.) A ninth,
 // on worktree `partial`, is in review with one proposal of three hunks, the first of them accepted over REST. The long
-// session's deep-path change is approved, so its hunk shows collapsed.
+// session's deep-path change is approved, so its hunk shows collapsed. A tenth, on worktree `space`, is in review with one
+// proposal of a hunk that only re-indents a line and one that really changes another.
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
 // user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
 // long session, threads with max-length unbroken bodies on its deep path.
@@ -399,6 +400,21 @@ async function partialSession(call, w, mcp) {
   return { session, hunks: { a: hunks('a.js'), b: hunks('b.js') } };
 }
 
+/** Worktree `space`: one proposal of two hunks in review: b.js L3 only re-indented, a.js L15 really changed. */
+async function spaceSession(w, mcp) {
+  const wt = w.addWorktree('space');
+  const me = worker('w-space');
+  w.session('w-space', { worktree: 'space' });
+  wt.write('a.js', editLines({ 15: 'fifteen' }));
+  wt.write('b.js', 'b1\nb2\n  b3\nb4\nb5\nb6\nb7\nb8\nb9\nb10\n');
+  const { session } = await mcp('open_session', { project: 'app', worktree: 'space', worker: 'w-space', spec: SPEC, title: 'Indent one line' }, conductor());
+  const files = (await mcp('get_session', { session: session.id }, me)).views.round.files;
+  const hunks = (p) => files.find((f) => f.path === p).hunkIds;
+  await mcp('propose', { session: session.id, proposals: [{ title: 'Indent one line, name another', why: 'One line only moves; one is renamed.', hunks: [...hunks('a.js'), ...hunks('b.js')] }] }, me);
+  await mcp('ready_round', { session: session.id }, me);
+  return { session };
+}
+
 export async function seed() {
   const w = await world();
   let srv;
@@ -443,8 +459,9 @@ try {
     const landed = await landedSession(call, w, mcp);
     const held = await heldSession(call, w, mcp);
     const partial = await partialSession(call, w, mcp);
+    const space = await spaceSession(w, mcp);
     return {
-      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, held, partial, sends: () => w.cc.state.sends, worktrees: { pair: w.wt },
+      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, held, partial, space, sends: () => w.cc.state.sends, worktrees: { pair: w.wt },
       async cleanup() {
         await srv.close();
         w.cleanup();

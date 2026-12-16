@@ -1,7 +1,9 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { App } from '@/App';
+import { resetDiffPrefs } from '@/core/state/diffPrefs';
+import { RowDiff } from './Hunks';
 import { installBridge } from '@/core/test/fakeBridge';
 import { FakeEventSource, installFakeEventSource } from '@/core/test/fakeEventSource';
 import type { FileEntry } from '@/core/lib/types';
@@ -604,4 +606,92 @@ test('an expanded hunk keeps its expansion and focus when an edit removes a sibl
   await waitFor(() => expect(within(qCard()).queryByRole('button', { name: /^✓ Accepted · L4/ })).toBeNull());
   expect(grid('big.js').textContent).toContain('second');
   expect(document.activeElement).toBe(within(qCard()).getByRole('button', { name: 'Collapse L30 of big.js' }));
+});
+
+// Ignore whitespace: a hunk that only re-indents a line (a.js L4) beside one that changes it (a.js L30).
+const WS = { ...hunk('a.js', 'w-1', '    x', 4), lines: [{ t: 'del' as const, old: 4, new: null, text: '  x' }, { t: 'add' as const, old: null, new: 4, text: '    x' }] } as FileHunk;
+const REAL = hunk('a.js', 'w-2', 'real', 30);
+const wsCard = () => proposal('q1', { hunks: [WS, REAL], attribution: { live: 'unchanged', regions: [WS, REAL].map((h) => region(h)), liveHunks: [WS, REAL], entangledWith: [] } });
+const rowsWith = (g: HTMLElement, cell: string) => within(g).getAllByRole('row').filter((r) => within(r).queryByLabelText(cell));
+const turnOn = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: /^Diff options/ }));
+  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Ignore whitespace' }));
+  await user.keyboard('{Escape}');
+};
+
+test('Ignore whitespace is off by default: a re-indent shows as a deleted and an added row', async () => {
+  // Invariant: the Round pane's options button is plain "Diff options" and nothing is folded until asked.
+  judging(wsCard());
+  open();
+  await card('q1');
+  expect(screen.getByRole('button', { name: 'Diff options' })).toBeTruthy();
+  expect(rowsWith(grid('a.js'), 'old line 4')[0]).not.toBe(rowsWith(grid('a.js'), 'new line 4')[0]);
+  expect(qCard().textContent).not.toContain('Only whitespace changed here');
+});
+
+test('turning Ignore whitespace on folds a re-indent to one row with a note, keeps real changes, offers no Context lines, and writes nothing', async () => {
+  // Invariant: the mode is display-only: whitespace-only changes are hidden, real ones stay, no PUT goes out and no Accept changes state.
+  const { api } = judging(wsCard());
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  const pressed = () => within(qCard()).getAllByRole('button', { name: /^Accept / }).map((b) => b.getAttribute('aria-pressed'));
+  const before = pressed();
+  await user.click(screen.getByRole('button', { name: 'Diff options' }));
+  expect(screen.queryByText('Context lines')).toBeNull();
+  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Ignore whitespace' }));
+  await user.keyboard('{Escape}');
+  const g = grid('a.js');
+  expect(rowsWith(g, 'old line 4')).toHaveLength(1);
+  expect(rowsWith(g, 'old line 4')[0]).toBe(rowsWith(g, 'new line 4')[0]);
+  expect(qCard().textContent).toContain('Only whitespace changed here');
+  expect(rowsWith(g, 'old line 30')[0]).not.toBe(rowsWith(g, 'new line 30')[0]);
+  expect(screen.getByRole('button', { name: 'Diff options · ignoring whitespace' })).toBeTruthy();
+  expect(pressed()).toEqual(before);
+  expect(api.calls.filter((c) => c.method === 'PUT')).toEqual([]);
+});
+
+test('Accept on a whitespace-only hunk sends the same frozen id, its collapsed row keeps the raw counts and its Open link the same lines', async () => {
+  // Invariant: accept units, counts and the Open link are computed on the hunk as it came, not the folded one.
+  installBridge();
+  localStorage.setItem('code-together:ignoreWhitespace', '1');
+  const { puts } = judging(wsCard());
+  open();
+  const user = userEvent.setup();
+  await card('q1');
+  await user.click(within(qCard()).getByRole('button', { name: 'Accept L4 of a.js' }));
+  const expand = await within(grid('a.js')).findByRole('button', { name: /^✓ Accepted · L4 · \+1 −1$/ });
+  expect(puts()).toEqual([['accepted', { hunks: ['w-1'], accepted: true }]]);
+  await user.click(expand);
+  expect(within(grid('a.js')).getByRole('link', { name: /^Open L4 / }).getAttribute('href')).toBe('http://cc.internal/#open/file/?project=app&worktree=pair&path=a.js&line=4');
+});
+
+const REINDENT: DiffRow[] = [{ kind: 'del', oldN: 2, newN: null, text: '  ten' }, { kind: 'add', oldN: null, newN: 2, text: '    ten' }];
+
+test('RowDiff folds a re-indent only when its caller passes ignoreWhitespace', () => {
+  // Invariant: the fold is opt-in per RowDiff caller (the spec panel's own test is in SharedSetting.test.tsx).
+  const rows = (ignoring?: boolean) => {
+    const v = render(<RowDiff rows={REINDENT} label="r" ignoreWhitespace={ignoring} />);
+    const n = within(v.container).getAllByRole('row').length;
+    v.unmount();
+    return n;
+  };
+  expect(rows()).toBe(2);
+  expect(rows(true)).toBe(1);
+});
+
+test('Ignore whitespace folds a re-indent-only proposed → yours edit, and the setting persists across a remount', async () => {
+  // Invariant: edit rows honour the setting, and it is remembered in the browser (localStorage), so a fresh page starts with it on.
+  const p = { ...edited, attribution: { ...edited.attribution!, regions: [{ ...edited.attribution!.regions[0], edit: REINDENT }] } };
+  backend(() => detail('review', { proposals: [p] }));
+  open();
+  const user = userEvent.setup();
+  const rowCount = async () => within(within(await card('p1')).getByRole('grid', { name: 'Proposed → yours in a.js' })).getAllByRole('row').length;
+  expect(await rowCount()).toBe(2);
+  await turnOn(user);
+  expect(await rowCount()).toBe(1);
+  cleanup();
+  resetDiffPrefs();
+  open();
+  expect(await rowCount()).toBe(1);
 });
