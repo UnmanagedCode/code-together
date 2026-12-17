@@ -4,15 +4,17 @@ import { bump, needNotClosed, needWorker } from './actors.js';
 import { inSession } from './views.js';
 import { sessionLink } from './links.js';
 import { supersedeLive } from './core/submissions.js';
+import { applyCarry } from './carry.js';
 
 // The round machine: a round opens `drafting` (the worker writes the working tree and proposes), `ready_round` moves it
 // to `review` (the worker's turn ends; every working-tree change is now the user's), recording each proposal's regions
 // so the reads can attribute the user's edits, and a delivered submission (src/submit.js) moves it to `submitted`.
+// `reopen_round` (src/reopen.js) moves a round in review back to `drafting`, recording what its next `ready_round` carries.
 
 export const currentRound = (session) => session.rounds[session.rounds.length - 1];
 
 /** A new round `n`, drafting. */
-export const newRound = (n, at) => ({ n, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null });
+export const newRound = (n, at) => ({ n, state: 'drafting', openedAt: at, readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null, reopens: [] });
 
 /** The last submitted round, or null before the first delivery. */
 export const lastSubmitted = (session) => session.rounds.findLast((r) => r.state === 'submitted') ?? null;
@@ -112,6 +114,7 @@ const draftFiles = (session) => unique(roundProposals(session, currentRound(sess
  * (UNPROPOSED_HUNKS, `hunks`) and every proposed hunk still live (STALE_PROPOSALS, `proposals`). An empty round (nothing
  * proposed, nothing live) is readied too: the worker has nothing left, and the user commits or finishes from it.
  * Every live update is superseded: what the user wrote while the worker drafted now rides their submission.
+ * A reopened round's proposals get the judgements its latest reopen carries (`applyCarry`): its first ready since then.
  */
 export const readyRound = (id, caller) => attempt(() => inSession(id, async (session, env) => {
   const author = needWorker(session, caller);
@@ -137,6 +140,8 @@ export const readyRound = (id, caller) => attempt(() => inSession(id, async (ses
   supersedeLive(session, 'update');
   round.state = 'review';
   round.readyAt = new Date().toISOString();
-  bump(session, author);
+  const seq = bump(session, author);
+  const reopen = round.reopens.at(-1);
+  if (reopen) for (const p of proposals) applyCarry(p, reopen.carry, seq, round.readyAt);
   return { ok: true, round: { n: round.n, state: round.state }, link: sessionLink(session.id) };
 }, { prefetch: draftFiles }));

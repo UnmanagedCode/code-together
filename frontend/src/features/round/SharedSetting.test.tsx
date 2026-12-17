@@ -20,9 +20,9 @@ const stagedDiff = (): DiffFile => ({
 const round1: RoundSummary = {
   n: 1, state: 'submitted', openedAt: 'x', readyAt: 'x', submittedAt: 'x', specVersion: 1,
   choice: { mode: 'continue', message: null, finish: false }, commit: null,
-  tally: { approved: 0, rejected: 0, noVerdict: 0, partial: 0, edited: 0, userChanges: 1 },
+  tally: { approved: 0, rejected: 0, noVerdict: 0, partial: 0, edited: 0, userChanges: 1 }, reopens: [],
 };
-const round2: RoundSummary = { n: 2, state: 'review', openedAt: 'x', readyAt: 'x', submittedAt: null, specVersion: null, choice: null, commit: null, tally: null };
+const round2: RoundSummary = { n: 2, state: 'review', openedAt: 'x', readyAt: 'x', submittedAt: null, specVersion: null, choice: null, commit: null, tally: null, reopens: [] };
 const record: RoundHistory = {
   ok: true, round: round1, proposals: [], userChanges: [reindent('h.js', 'u-hist')], threads: [],
   snapshot: { headSha: 'a'.repeat(40), mergeBase: 'a'.repeat(40), views: { round: [], staged: [], whole: [] } }, submission: null,

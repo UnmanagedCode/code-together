@@ -5,10 +5,11 @@ import { needAgent, needConductor } from './actors.js';
 import { updateSpec } from './spec.js';
 import { propose } from './proposals.js';
 import { readyRound } from './rounds.js';
+import { reopenRound } from './reopen.js';
 import { reply } from './threads.js';
 import { releaseRound } from './release.js';
 import { markCommitted, markStaged } from './outcomes.js';
-import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderRound, renderReply, renderStaged, renderCommitted, renderRelease } from './render.js';
+import { renderSessionAck, renderSession, renderSpecAck, renderPropose, renderReady, renderReopen, renderRound, renderReply, renderStaged, renderCommitted, renderRelease } from './render.js';
 
 // Every handler returns a service result or a refusal; `views` turns a success into json (validated against the tool's
 // `outputSchema` in conductor.plugin.json) or text. Neither view carries `ok`; json drops the UI-only file `sig`.
@@ -18,6 +19,7 @@ const handlers = {
   update_spec: (a, caller) => updateSpec(a.session, { text: a.spec, base: a.base, note: a.note }, () => needConductor(caller)),
   propose: (a, caller) => propose(a.session, a.proposals, caller),
   ready_round: (a, caller) => readyRound(a.session, caller),
+  reopen_round: (a, caller) => reopenRound(a.session, a.reason, caller),
   get_round: (a) => getRound(a.session, { round: a.round }),
   reply: (a, caller) => reply(a.session, a.thread, { body: a.body }, (s) => needAgent(s, caller)),
   mark_staged: (a, caller) => markStaged(a.session, a.proposals, caller),
@@ -45,6 +47,7 @@ const views = {
   update_spec: { json: (res) => ({ spec: res.spec }), text: renderSpecAck },
   propose: { json: ({ ok, ...rest }) => rest, text: renderPropose },
   ready_round: { json: ({ ok, ...rest }) => rest, text: renderReady },
+  reopen_round: { json: ({ ok, ...rest }) => rest, text: renderReopen },
   get_round: { json: ({ ok, ...rest }) => rest, text: renderRound },
   reply: { json: (res) => ({ thread: res.thread }), text: renderReply },
   mark_staged: { json: ({ ok, ...rest }) => rest, text: renderStaged },

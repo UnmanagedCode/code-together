@@ -98,6 +98,19 @@ test('propose and ready_round are the session worker\'s alone', async () => {
   assert.ok((await call('propose', { session: id, proposals: [] }, worker())).structured);
 });
 
+test('reopen_round is the session worker\'s alone, checked before anything else', async () => {
+  // Invariant: only the worker takes a round back from review; a conductor or a stranger is refused before the
+  // reason or the round state is looked at, and a session-less call is CALLER_UNKNOWN.
+  w = await world();
+  world40(w);
+  const id = await openPair();
+  await reviewRound(w, id);
+  for (const caller of [conductor(), worker('stranger')]) assert.equal((await call('reopen_round', { session: id, reason: '' }, caller)).code, 'NOT_SESSION_WORKER');
+  assert.equal((await call('reopen_round', { session: id, reason: 'r' }, undefined)).code, 'CALLER_UNKNOWN');
+  assert.equal(store.read(id).rounds[0].state, 'review');
+  assert.equal((await call('reopen_round', { session: id, reason: 'r' }, worker())).structured.round.state, 'drafting');
+});
+
 test('update_spec is the conductor\'s alone', async () => {
   // Invariant: only a conductor writes the spec over MCP, and the manifest offers the tool to conductors only.
   w = await world();

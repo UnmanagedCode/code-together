@@ -103,6 +103,25 @@ test('the round tools\' json replies validate while drafting and in review with 
   assert.deepEqual((await typed('get_round', { session: id2 }, worker())).proposals.find((p) => p.id === 'p1').entangledWith, ['p2']);
 });
 
+test('reopen_round validates its outputSchema in json, and its text names the round, the reason, what to propose and the threads', async () => {
+  // Invariant: cc checks every typed reply against the tool's outputSchema; the text tells the worker its next steps.
+  w = await world();
+  world40(w);
+  const text = async (tool, args, caller) => (await handle({ tool, arguments: args, caller, format: 'text' })).body.text;
+  const id = await openPair();
+  await reviewRound(w, id);
+  await startThread(id, { anchor: { kind: 'lines', file: 'a.js', startLine: 12 }, body: 'why this?' });
+  w.wt.write('c.txt', 'mine\n');
+  const json = await typed('reopen_round', { session: id, reason: 'rename five' }, worker());
+  assert.deepEqual([json.round, json.unproposed.length, json.threads.length], [{ n: 1, state: 'drafting' }, 1, 1]);
+  await typed('propose', { session: id, proposals: [{ title: 'All', why: 'w', hunks: Object.values(await roundHunks(id)).flat() }] }, worker());
+  await typed('ready_round', { session: id }, worker());
+  const out = await text('reopen_round', { session: id, reason: 'again' }, worker());
+  assert.match(out, /^round 1 reopened, drafting: again\nPropose the round's whole list again .*ready_round/);
+  assert.match(out, /^every live hunk is proposed$/m);
+  assert.match(out, /^threads the user spoke last on: 1\n {2}\[t1\] a\.js#L12 · open: why this\?$/m);
+});
+
 test('the round tools\' text replies name the proposals, the regions and what is left over', async () => {
   w = await world();
   world40(w);

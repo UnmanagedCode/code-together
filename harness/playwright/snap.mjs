@@ -1,12 +1,12 @@
 // Visual check of the UI: seeds one world (seed.mjs), then screenshots each screen in light and dark at desktop and
-// phone width — the submit dialog's states, History, a partly accepted card, the comment hints and the update banners included — measures the layout with max-length names and at
+// phone width — the submit dialog's states, History, a reopened round, a partly accepted card, the comment hints and the update banners included — measures the layout with max-length names and at
 // 200 px tall, and fails on a layout breach or a console error other than the two host URLs that 404 outside cc.
 // Run: npm run prepare && node harness/playwright/snap.mjs   (shots land in harness/playwright/out/)
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
-import { HIST_MESSAGE, LONG, seed } from './seed.mjs';
+import { HIST_MESSAGE, LONG, REOPEN_REASONS, seed } from './seed.mjs';
 
 const { withPage } = await import(BROWSER);
 
@@ -368,6 +368,27 @@ try {
         if (!(await r1.textContent()).includes('committed in round 2 · ')) errors.push(`history-landed ${scheme} ${vp}: round 1 does not name round 2`);
         if ((await page.getByRole('region', { name: /^Round 2/ }).textContent()).includes('committed in round')) errors.push(`history-landed ${scheme} ${vp}: round 2 is labelled`);
         await dialogShot('history-landed', scheme, vp);
+      }
+    }
+    // `reopen`: round 2 drafting after its worker reopened it (the banner with the latest reason); History lists each round's reopens.
+    const overflow = () => document.documentElement.scrollWidth - document.documentElement.clientWidth;
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, size] of Object.entries(VIEWPORTS)) {
+        await page.setViewportSize(size);
+        await page.goto(q({ session: world.reopen.session.id }));
+        const banner = page.getByRole('alert').filter({ hasText: 'Worker reopened round 2' });
+        await banner.waitFor();
+        if (!(await banner.textContent()).includes(REOPEN_REASONS[1])) errors.push(`round-reopened ${scheme} ${vp}: the banner lacks the reason`);
+        if (await page.evaluate(overflow) > 0) errors.push(`layout round-reopened ${scheme} ${vp}: the page overflows`);
+        await dialogShot('round-reopened', scheme, vp);
+        await page.goto(q({ session: world.reopen.session.id, view: 'history' }));
+        const r1 = page.getByRole('region', { name: /^Round 1/ });
+        await r1.waitFor();
+        if (!(await r1.textContent()).includes(`Reopened: ${REOPEN_REASONS[0]}`)) errors.push(`history-reopened ${scheme} ${vp}: round 1 lacks its reopen`);
+        if (!(await page.getByRole('region', { name: /^Round 2/ }).textContent()).includes(`Reopened: ${REOPEN_REASONS[1]}`)) errors.push(`history-reopened ${scheme} ${vp}: round 2 lacks its reopen`);
+        if (await page.evaluate(overflow) > 0) errors.push(`layout history-reopened ${scheme} ${vp}: the page overflows`);
+        await dialogShot('history-reopened', scheme, vp);
       }
     }
     // A round held for the conductor (`held`): the header's banner and the list's chip; and the submit dialog on `pair`,

@@ -96,7 +96,8 @@ function RoundBody({ detail, n }: { detail: SessionDetail; n: number }) {
 }
 
 /**
- * The History tab: every round, newest first, with its state, choice, commit, spec version and tally. A submitted round
+ * The History tab: every round, newest first, with its state, choice, commit, spec version, tally and the worker's
+ * reopens (each with its reason). A submitted round
  * expands (the route's `round`) into what its frozen record holds — nothing is re-read from git.
  */
 export function HistoryPane({ detail, route }: { detail: SessionDetail; route: Route }) {
@@ -129,6 +130,7 @@ export function HistoryPane({ detail, route }: { detail: SessionDetail; route: R
                 {head}
               </button>
             ) : <div id={`${id}-head`} className="flex min-w-0 items-start gap-2 pl-6">{head}</div>}
+            {r.reopens.map((x) => <p key={x.at} className="pl-6 text-xs whitespace-pre-wrap text-muted-foreground wrap-anywhere">Reopened: {x.reason}</p>)}
             {expanded && <div id={id}><RoundBody detail={detail} n={r.n} /></div>}
           </section>
         );

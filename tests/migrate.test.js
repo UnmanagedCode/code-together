@@ -67,7 +67,7 @@ test('STEPS bring a session stored before proposals to the current shape, once',
   // Invariant: application code reads the current shape only: an older session gains `proposals`, `nextProposal` and each round's `record`.
   const rounds = [{ n: 1, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, snapshot: null, commit: null }];
   seed('s-000000000a', { rounds, submissions: [], nextSubmission: 1 });
-  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null }], proposals: [{ id: 'p1', accepted: [] }], nextProposal: 2, threads: [], nextThread: 1, submissions: [], nextSubmission: 1 });
+  seed('s-000000000b', { rounds: [{ ...rounds[0], record: null, reopens: [] }], proposals: [{ id: 'p1', accepted: [] }], nextProposal: 2, threads: [], nextThread: 1, submissions: [], nextSubmission: 1 });
   await migrateStore(STEPS);
   const a = store.read('s-000000000a');
   assert.deepEqual([a.proposals, a.nextProposal, a.rounds[0].record, a.rev], [[], 1, null, 4]);
@@ -82,7 +82,7 @@ test('STEPS bring a session stored before threads to the current shape, once, ke
   const rounds = [{ n: 1, state: 'review', openedAt: 'x', readyAt: 'y', submittedAt: null, specVersion: null, choice: null, snapshot: null, record: null, commit: null }];
   seed('s-000000000a', { rounds, proposals: [], nextProposal: 1, submissions: [], nextSubmission: 1 });
   const kept = [{ id: 't1', anchor: { kind: 'session' }, status: 'open', outdated: null, messages: [] }];
-  seed('s-000000000b', { rounds, proposals: [], nextProposal: 1, threads: kept, nextThread: 2, submissions: [], nextSubmission: 1 });
+  seed('s-000000000b', { rounds: [{ ...rounds[0], reopens: [] }], proposals: [], nextProposal: 1, threads: kept, nextThread: 2, submissions: [], nextSubmission: 1 });
   await migrateStore(STEPS);
   const a = store.read('s-000000000a');
   assert.deepEqual([a.threads, a.nextThread, a.rev], [[], 1, 4]);
@@ -96,7 +96,7 @@ test('STEPS give a submission stored before the gate its gate, worker prompt and
   // Invariant: an older submission gains `gate: null`, `prompt` (its text) and `heldAt: null`; a current one is not written.
   const old = { id: 's1', round: 1, recipient: 'c1', text: 'relay text', status: 'delivered', code: null };
   const current = { ...old, gate: { spec: null, note: null, threads: [] }, prompt: 'worker text', heldAt: 'x', kind: 'round' };
-  const base = { rounds: [{ n: 1, record: null }], proposals: [], nextProposal: 1, threads: [], nextThread: 1, nextSubmission: 2 };
+  const base = { rounds: [{ n: 1, record: null, reopens: [] }], proposals: [], nextProposal: 1, threads: [], nextThread: 1, nextSubmission: 2 };
   seed('s-000000000a', { ...base, submissions: [old] });
   seed('s-000000000b', { ...base, submissions: [current] });
   await migrateStore(STEPS);
@@ -157,4 +157,17 @@ test('STEPS migrate a session whose frozen prompt input lists a proposal without
   await migrateStore(STEPS);
   const a = store.read('s-000000000a');
   assert.deepEqual([a.proposals[0].accepted, a.submissions.map((x) => x.frozen.accepted), a.rev], [[], [{ p1: [] }, { p1: [] }], 4]);
+});
+
+test('STEPS give every round stored before reopen_round an empty reopens list, once, keeping a round\'s reopens', async () => {
+  // Invariant: application code reads `reopens` on every round (`readyRound`, `roundSummary`); an old round gains `[]`,
+  // one that has reopens keeps them, and a second run writes nothing.
+  const kept = [{ at: 'x', seq: 4, by: { kind: 'session', sessionId: 'w1', role: 'worker' }, reason: 'r', carry: [] }];
+  const base = { proposals: [], nextProposal: 1, threads: [], nextThread: 1, submissions: [], nextSubmission: 1 };
+  seed('s-000000000a', { ...base, rounds: [{ n: 1, record: null }, { n: 2, record: null, reopens: kept }] });
+  await migrateStore(STEPS);
+  const a = store.read('s-000000000a');
+  assert.deepEqual([a.rounds.map((r) => r.reopens), a.rev], [[[], kept], 4]);
+  await migrateStore(STEPS);
+  assert.equal(store.read('s-000000000a').rev, 4, 'idempotent');
 });

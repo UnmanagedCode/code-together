@@ -7,7 +7,7 @@ A code-conductor (cc) plugin for pair-programming with an agent on a small code 
 1. You shape a spec in chat with the conductor.
 2. The conductor creates a dedicated worktree and a worker, and opens a **session** on it (`open_session`).
 3. The worker drafts changes into the working tree, uncommitted, and proposes them, each with a **where** and a **why**; then it ends its turn.
-4. You approve (the worker stages approved changes when the round is submitted) or reject each proposal, edit the files directly in your own editor (code-together recognises your edits: inside a proposal, outside every one), and may reshape the pinned spec.
+4. You approve (the worker stages approved changes when the round is submitted) or reject each proposal, edit the files directly in your own editor (code-together recognises your edits: inside a proposal, outside every one), and may reshape the pinned spec; ask the worker in chat for a change and it reopens the round to drafting (`reopen_round`), keeping your verdicts on what comes back unchanged.
 5. You **Submit round**, choosing **Continue** (keep staged) or **Commit**. A round of verdicts, edits and comments on code lines goes straight to the worker; one carrying your spec change, a note, or a new comment on the spec, a proposal or the session is held for the conductor, who settles it with you in chat and releases it (`release_round`). The worker stages, reverts and commits through git (`git apply` of each proposal's patch) and reports it (`mark_staged`, `mark_committed`).
 6. **Finish session** submits the last round; when the worker is done, the conductor lands the worktree and closes the session (`close_session`).
 
@@ -27,6 +27,7 @@ The plugin itself never writes git or the working tree; all git writes are done 
 - **Delivery is recorded by the page that sent it**: a prompt sent while that page closes stays pending, and **Re-send** could then deliver it twice (the banner warns).
 - **Comments written while the worker works are sent by the page you wrote them in**: with two pages open, two sent in the same instant may reach the worker out of order. Outside cc they can't be sent at once and ride your next submission.
 - **Edits made while the worker is drafting are read as the worker's**: only a round in review attributes working-tree changes to you.
+- **A round with a pending, failed or held submission can't be reopened** (Re-send or release it first); after a reopen your review-time edits are part of the worker's draft, and a file too large to diff or a rename- or mode-only change comes back without its verdict even when unchanged.
 - **An edit that destroys a proposal's surrounding lines makes it `lost`**: it can be rejected or left without a verdict, not approved.
 - **`-U3` hunks can merge nearby edits into one unit**: your edit within a few lines of a proposed change joins that proposal's live hunk.
 - **Large files are attributed by file, not by line**: a region file over `MAX_FILE_BYTES` (`src/core/git.js`) or `MAX_ATTRIBUTED_LINES` (`src/rounds.js`), or past its locating budget `MAX_LOCATE_STEPS` (`src/attribution.js`), each per file, or one past the read's byte total over the round's files, follows its hunk id, every edit in it belongs to its proposals, and its card reads edited with no proposed → yours comparison, saying why.

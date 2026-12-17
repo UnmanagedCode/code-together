@@ -11,9 +11,9 @@ const EDIT: DiffRow[] = [{ kind: 'del', oldN: 1, newN: null, text: 'ten' }, { ki
 const submitted: RoundSummary = {
   n: 1, state: 'submitted', openedAt: 'x', readyAt: 'x', submittedAt: 'x', specVersion: 2,
   choice: { mode: 'commit', message: 'Validate the port', finish: false }, commit: { sha: SHA, subject: 'Validate the port' },
-  tally: { approved: 1, rejected: 1, noVerdict: 0, partial: 0, edited: 1, userChanges: 1 },
+  tally: { approved: 1, rejected: 1, noVerdict: 0, partial: 0, edited: 1, userChanges: 1 }, reopens: [],
 };
-const current: RoundSummary = { n: 2, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, commit: null, tally: null };
+const current: RoundSummary = { n: 2, state: 'drafting', openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, commit: null, tally: null, reopens: [] };
 const thread = (id: string, anchor: Thread['anchor'], body: string): Thread => ({
   id, anchor, quote: null, status: 'open', outdated: null, openedBy: { kind: 'human' }, createdAt: 'x',
   messages: [{ id: 'm1', author: { kind: 'human' }, body, at: 'x', round: 1 }],
@@ -174,4 +174,17 @@ test('History has the Ignore whitespace option, and with it on a frozen card fol
   expect(screen.queryByText('Context lines')).toBeNull();
   await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Ignore whitespace' }));
   await waitFor(() => expect(section.textContent).toContain('Only whitespace changed here'));
+});
+
+test('History shows each reopen under its round\'s head with its reason, submitted or not', async () => {
+  // Invariant: the user can see, per round, every time the worker took it back from review and why (`reopens`).
+  backend(() => detail({
+    rounds: [{ ...submitted, reopens: [{ at: 'a1', reason: 'rename five' }] }, { ...current, reopens: [{ at: 'a2', reason: 'split the check' }, { at: 'a3', reason: 'and the docs' }] }],
+    proposals: [],
+  }, { round: { n: 2, state: 'drafting' }, turn: 'worker' }));
+  openSession('view=history');
+  const r1 = await screen.findByRole('region', { name: /^Round 1/ });
+  const r2 = screen.getByRole('region', { name: /^Round 2/ });
+  expect(within(r1).getByText('Reopened: rename five')).toBeTruthy();
+  expect(within(r2).getAllByText(/^Reopened: /).map((e) => e.textContent)).toEqual(['Reopened: split the check', 'Reopened: and the docs']);
 });

@@ -61,6 +61,12 @@ test('neither the worker skill, the round prompt nor the update prompt names a c
   }
 });
 
+test('the worker skill names reopen_round, a tool offered to the worker', () => {
+  // Invariant: the hands-off rule's one exit (changing a round in review on the user's request) is a tool the worker has.
+  assert.match(skillText, /`reopen_round`/);
+  assert.equal(manifest.mcp.tools.find((t) => t.name === 'reopen_round').audience, 'worker');
+});
+
 test('the convention is a conductor convention whose skill part parses: one marker line at column 0, named as its inline line says', () => {
   // Invariant: cc splits the fragment at its `<!-- cc:skill … -->` line and names the skill cc-<scope>-<plugin id>:<slug>.
   assert.equal(convention.scope, 'conductor');

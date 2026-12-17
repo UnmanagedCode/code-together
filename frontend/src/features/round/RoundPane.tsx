@@ -34,6 +34,8 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
   const review = s.round.state === 'review' && s.status !== 'closed';
   const { threads } = useThreads();
   const staged = detail.views?.staged.files.length;
+  // The current round's latest reopen: the worker took it back from review to change it.
+  const reopen = detail.rounds.at(-1)?.reopens.at(-1);
   const linesOf = review ? (file: string) => threads.filter((t) => t.anchor.kind === 'lines' && t.anchor.file === file) : undefined;
   // One write on proposal `pid` at a time; answers whether it landed (a refusal is a toast).
   const write = async (pid: string, put: () => Promise<unknown>) => {
@@ -53,12 +55,20 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
   const accept = (pid: string, hunks: string[], accepted: boolean) => write(pid, () => ep.putAccepted(s.id, pid, { hunks, accepted }));
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
-      {s.round.state === 'drafting' && s.status === 'active' && (
+      {s.round.state === 'drafting' && s.status === 'active' && (reopen ? (
+        <Alert>
+          <AlertTitle>Worker reopened round {s.round.n}</AlertTitle>
+          <AlertDescription>
+            <p className="whitespace-pre-wrap break-words">{reopen.reason}</p>
+            <p>Leave the files alone until it is ready; your verdicts on changes that come back unchanged return then.</p>
+          </AlertDescription>
+        </Alert>
+      ) : (
         <Alert>
           <AlertTitle>Worker is drafting round {s.round.n}</AlertTitle>
           <AlertDescription>Leave the files alone until it is ready.</AlertDescription>
         </Alert>
-      )}
+      ))}
       <div className="flex items-center gap-2">
         {review && <p className="min-w-0 flex-1 text-sm text-muted-foreground">Edit the files in your own editor; changes show here within seconds.</p>}
         <div className="ml-auto shrink-0"><DiffOptions context={false} /></div>

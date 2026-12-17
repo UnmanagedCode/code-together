@@ -56,6 +56,14 @@ export const renderPropose = (res) => [
 /** `ready_round`. */
 export const renderReady = (res) => [`round ${res.round.n} is in review: leave the working tree alone until the next submitted round`, `link: ${res.link}`].join('\n');
 
+/** `reopen_round`: the round drafting again, what to propose, then the threads the user spoke last on. */
+export const renderReopen = (res) => [
+  `round ${res.round.n} reopened, ${res.round.state}: ${clean(res.reopen.reason)}`,
+  `Propose the round's whole list again (the user's edits are in unproposed: keep them, never revert them), then ready_round. Hunks that come back unchanged keep the user's verdicts.`,
+  res.unproposed.length ? `unproposed hunks: ${res.unproposed.map(clean).join(', ')}` : 'every live hunk is proposed',
+  ...(res.threads.length ? [`threads the user spoke last on: ${res.threads.length}`, ...res.threads.map((t) => `  [${clean(t.id)}] ${t.place}${t.outdated ? ' · outdated' : ''} · ${t.status}: ${clean(t.line)}`)] : []),
+].join('\n');
+
 const MARK = { ctx: ' ', add: '+', del: '-' };
 const rows = (diff) => diff.map((r) => `      ${MARK[r.kind]}${r.text}`);
 const place = (r) => (r.startLine === null ? clean(r.file) : r.endLine < r.startLine ? `${clean(r.file)} (emptied, before L${r.startLine})` : `${clean(r.file)} L${r.startLine}-L${r.endLine}`);
