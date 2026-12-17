@@ -42,7 +42,7 @@ function OpenFile({ session, view, commit, entry, onBack }: { session: SessionSu
       {link && <Button asChild variant="ghost" size="sm"><a href={link}>Open in editor</a></Button>}
     </>
   );
-  return <FileDiff diff={diff} onBack={onBack} extra={extra} hunkExtra={hunkLink} threads={mine} commentable={worktree && writable} />;
+  return <FileDiff diff={diff} onBack={onBack} extra={extra} hunkExtra={hunkLink} threads={mine} commentable={worktree && writable} chipPlace={worktree ? {} : undefined} />;
 }
 
 /**

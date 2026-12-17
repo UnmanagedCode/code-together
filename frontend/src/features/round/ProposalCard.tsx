@@ -265,7 +265,8 @@ export function ProposalCard({ proposal: p, session, review, busy, onVerdict, on
       )}
       {shown.length ? byFile(shown).map((g) => (
         <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={review ? { project: session.project, worktree: session.worktree } : undefined} threads={linesOf?.(g.file)}
-          commentable={!!linesOf && writable} decor={p.attribution ? decor : undefined} />
+          commentable={!!linesOf && writable} decor={p.attribution ? decor : undefined}
+          chipPlace={review ? { round: p.round, proposal: p.id } : undefined} />
       ))
         : <p className="text-sm text-muted-foreground">{past ? 'No changes were left here when the round was submitted.' : 'No changes left here in the working tree.'}</p>}
       {edits.map((r) => (

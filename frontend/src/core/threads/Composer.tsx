@@ -1,5 +1,5 @@
-// Copied from code-review frontend/src/features/threads/Composer.tsx; adapted: comment only (no kinds or severities); drafts keyed by session and anchor; posts through `useThreads`; no spinner; an optional `hint` under the textarea, its description; imports point into `core/`
-import { useId } from 'react';
+// Copied from code-review frontend/src/features/threads/Composer.tsx; adapted: comment only (no kinds or severities); drafts keyed by session and anchor; posts through `useThreads`; no spinner; an optional `hint` under the textarea, its description; an optional `actions` slot before Cancel; imports point into `core/`
+import { useId, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { clearDraft, useDraft } from '@/core/state/drafts';
@@ -12,9 +12,9 @@ export const MAX_BODY_CHARS = 20_000;
 
 /**
  * A new thread's form. The unsent draft lives in the draft store, keyed by session and anchor; Cancel and Post clear it.
- * `hint`: where the comment goes, under the textarea and as its description.
+ * `hint`: where the comment goes, under the textarea and as its description; `actions`: extra buttons before Cancel.
  */
-export function Composer({ anchor, label, onClose, hint }: { anchor: ThreadAnchorInput; label: string; onClose: () => void; hint?: string }) {
+export function Composer({ anchor, label, onClose, hint, actions }: { anchor: ThreadAnchorInput; label: string; onClose: () => void; hint?: string; actions?: ReactNode }) {
   const threads = useThreads();
   const hintId = useId();
   const key = `new:${threads.session.id}:${JSON.stringify(anchor)}`;
@@ -38,6 +38,7 @@ export function Composer({ anchor, label, onClose, hint }: { anchor: ThreadAncho
       {hint && <p id={hintId} className="text-xs text-muted-foreground">{hint}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className={tooLong ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{body.length} / {MAX_BODY_CHARS}</span>
+        {actions}
         <Button type="button" variant="ghost" size="sm" onClick={close}>Cancel</Button>
         <Button type="submit" size="sm" disabled={blocked}>Post</Button>
       </div>

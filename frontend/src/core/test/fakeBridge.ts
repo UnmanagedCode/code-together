@@ -1,10 +1,11 @@
-// Copied from code-review frontend/src/test/fakeBridge.ts; adapted: imports point into `core/`
+// Copied from code-review frontend/src/test/fakeBridge.ts; adapted: imports point into `core/`; `setChip`
 import { vi } from 'vitest';
-import type { BridgeResult, BridgeSession, CcBridge } from '@/core/lib/bridge';
+import type { BridgeResult, BridgeSession, CcBridge, ChipContent } from '@/core/lib/bridge';
 
 export interface FakeBridge extends CcBridge {
   emit(s: BridgeSession | null): void;
   sendPrompt: ReturnType<typeof vi.fn<(sid: string, text: string) => Promise<BridgeResult>>>;
+  setChip: ReturnType<typeof vi.fn<(sid: string, chip: ChipContent) => Promise<BridgeResult>>>;
   openSession: ReturnType<typeof vi.fn<(sid: string) => Promise<BridgeResult>>>;
 }
 
@@ -21,6 +22,7 @@ export function installBridge(session?: BridgeSession | null): FakeBridge {
     emit(s) { bridge.session = s; fns.forEach((f) => f(s)); },
     openSession: vi.fn(async () => ({ ok: true as const })),
     sendPrompt: vi.fn(async () => ({ ok: true as const })),
+    setChip: vi.fn(async () => ({ ok: true as const })),
   };
   window.ccBridge = bridge;
   return bridge;

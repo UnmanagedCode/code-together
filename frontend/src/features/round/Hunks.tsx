@@ -14,7 +14,10 @@ import { useMediaQuery, WIDE_QUERY } from '@/core/lib/useMediaQuery';
 import { cn } from '@/core/lib/utils';
 import type { DiffRow, FileHunk, Thread } from '@/lib/types';
 import { useLineThreads } from '@/features/threads/LineThreads';
-import { HunkLink, type Editor } from './HunkLink';
+import { AddToPromptButton } from '@/features/prompt/AddToPrompt';
+import { buildHunkChip } from '@/lib/chip';
+import { useThreads } from '@/state/threads';
+import { HunkLink, hunkSpan, type Editor } from './HunkLink';
 
 /** Hunks grouped by file, in the order they come. */
 export function byFile(hunks: FileHunk[]): { file: string; fileStatus: FileHunk['fileStatus']; hunks: FileHunk[] }[] {
@@ -38,14 +41,17 @@ export interface HunkDecor { id?: string; collapsed?: ReactNode; extra?: ReactNo
 /**
  * One file's hunks without the unchanged lines between them: a proposal's, or the user's own changes, under a label with
  * the file's path and status. `editor`: the rows are working-tree lines, so each hunk gets an Open link to its lines;
+ * `chipPlace`: each hunk header, and the selected lines, can be added to the worker's prompt as that round's (and proposal's) code;
  * `threads`: the file's line threads, each under its last line when that line shows here (only where the rows are
  * working-tree lines); `commentable`: their working-tree lines can be selected to start one; `decor`: how each hunk
  * shows (`HunkDecor`): a collapsed hunk's lines take no selection and show no thread. With Ignore whitespace on, only the
  * rows are folded: `decor` and the Open link still get the hunk as it came, so what is accepted or staged never depends on the mode.
  */
-export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable = false, decor }: {
+export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable = false, decor, chipPlace }: {
   file: string; hunks: FileHunk[]; editor?: Editor; threads?: Thread[]; commentable?: boolean; decor?: (h: FileHunk) => HunkDecor | undefined;
+  chipPlace?: { round: number; proposal?: string };
 }) {
+  const { session } = useThreads();
   const tokenize = useTokenizer(true);
   const wrap = !useMediaQuery(WIDE_QUERY);
   const { ignoreWhitespace: ignoring } = useDiffPrefs();
@@ -63,7 +69,7 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
   const openRows = useMemo(() => shown.filter((x) => !x.decor?.collapsed).flatMap((x) => x.block), [rows, collapsedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const enabled = commentable && hunks.some((h) => h.kind === 'text' && h.fileStatus !== 'deleted');
   const lt = useLineThreads({
-    rows: openRows, threads, enabled, resetKey: file, what: file,
+    rows: openRows, threads, enabled, resetKey: file, what: file, chip: chipPlace && { path: file, ...chipPlace },
     anchorFor: (s) => ({ kind: 'lines', file, startLine: s.start, endLine: s.end }),
   });
   const threaded = enabled || lt.placed.length > 0;
@@ -80,7 +86,14 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
               if (r.kind === 'hunk') {
                 const h = r.hunk as FileHunk;
                 const link = editor && <HunkLink editor={editor} file={file} status={h.fileStatus} hunk={rawOf(r)} />;
-                const extra = d?.extra ? <>{link}{d.extra}</> : link;
+                const place = chipPlace && { path: file, ...chipPlace };
+                const span = hunkSpan(h);
+                const chip = place && h.fileStatus !== 'deleted' && (
+                  <AddToPromptButton variant="link" label={span ? `L${span.line}${span.endLine > span.line ? `–${span.endLine}` : ''} of ${file}` : file}
+                    build={() => buildHunkChip({ session, place, hunk: rawOf(r) })} />
+                );
+                const linked = editor && <>{link}{chip}</>;
+                const extra = d?.extra ? <>{linked}{d.extra}</> : linked;
                 return (
                   <Fragment key={r.key}>
                     {h.kind === 'text' ? <HunkHeader row={r} extra={extra} />
