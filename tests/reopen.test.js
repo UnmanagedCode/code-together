@@ -12,6 +12,7 @@ import { startThread } from '../src/threads.js';
 import { composeSubmission, previewSubmission, recordResult } from '../src/submit.js';
 import { MAX_REOPEN_REASON_CHARS } from '../src/reopen.js';
 import { LIVE } from '../src/core/submissions.js';
+import { MAX_FILE_BYTES } from '../src/core/git.js';
 
 let w;
 afterEach(() => { w?.cleanup(); w = null; });
@@ -201,6 +202,25 @@ test('carry: two identical changes judged differently both come back unjudged', 
   await reopened(id);
   await ready(id);
   assert.deepEqual(await judged(id), { First: ['proposed', []], Second: ['proposed', []] });
+});
+
+test('carry: an approved file too large to diff, rewritten after the reopen, comes back unjudged', async () => {
+  // Invariant: a changed hunk never keeps a verdict, even when its id does not change: an untracked file over
+  // MAX_FILE_BYTES is a synthesized file-level hunk whose id hashes only its path and status.
+  const id = await fresh();
+  const big = (c) => `${c.repeat(MAX_FILE_BYTES + 100_000)}\n`;
+  w.wt.write('big.txt', big('a'));
+  const before = (await roundHunks(id))['big.txt'];
+  await propose(id, [{ title: 'Big', why: 'w', hunks: before }]);
+  await ready(id);
+  await setVerdict(id, 'p1', 'approved');
+  await reopened(id);
+  w.wt.write('big.txt', big('b'));
+  const after = (await roundHunks(id))['big.txt'];
+  assert.deepEqual(after, before, 'the id does not see the rewrite');
+  await propose(id, [{ title: 'Big', why: 'w', hunks: after }]);
+  await ready(id);
+  assert.deepEqual((await judged(id)).Big, ['proposed', []]);
 });
 
 test('carry: a second reopen carries the verdicts as they were at that reopen', async () => {

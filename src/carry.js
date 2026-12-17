@@ -9,7 +9,8 @@ const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 /**
  * A live hunk's content key: its file, its kind and its changed lines (`+text`/`-text`, a `\` line after one without
- * a final newline), without its occurrence among identical changes; a file-level hunk's id is its content already.
+ * a final newline), without its occurrence among identical changes; a file-level hunk keys by its id, a content hash
+ * only when its file entry names its blobs (`contentHashed`).
  */
 export function carryKey(file, h) {
   const body = h.kind === 'text'
@@ -19,9 +20,17 @@ export function carryKey(file, h) {
 }
 
 /**
+ * Whether hunk `h` of file entry `f` keys by its content: a text hunk always; a file-level hunk only when its file names
+ * a blob and is not `tooLarge`. A synthesized entry (`tooLargeFile`, `src/views.js`: over the size or count cap) has
+ * no blobs, so its id hashes only path and status and stays the same when the file is rewritten.
+ */
+const contentHashed = (f, h) => h.kind === 'text' || (!f.tooLarge && Boolean(f.oldBlob || f.newBlob));
+
+/**
  * The judgements to carry, `[{key, verdict}]`: each live Round hunk (of `files`) is judged by every region holding it
  * (`attribution`'s `liveHunkIds`, judged by its proposal's verdict and accepted hunks, `regionJudge`), a hunk no region
- * holds is unjudged. A key is kept only when all its hunks are judged alike, `approved` or `rejected`.
+ * holds is unjudged. A key is kept only when all its hunks are judged alike, `approved` or `rejected`. A hunk whose
+ * content is not hashed (`contentHashed`) carries nothing: its key could match a rewrite the user never saw.
  */
 export function carryOf(attribution, files, proposals) {
   const judged = new Map(); // live hunk id → the judgements of the regions holding it
@@ -36,7 +45,7 @@ export function carryOf(attribution, files, proposals) {
   }
   const byKey = new Map(); // key → the set of judgements its hunks got
   for (const f of files) {
-    for (const h of f.hunks) {
+    for (const h of f.hunks.filter((x) => contentHashed(f, x))) {
       const key = carryKey(f.path, h);
       if (!byKey.has(key)) byKey.set(key, new Set());
       for (const v of judged.get(h.id) ?? [null]) byKey.get(key).add(v);
@@ -48,7 +57,8 @@ export function carryOf(attribution, files, proposals) {
 /**
  * Judges proposal `p` (its `hunks` the re-read live ones, with their file) by `carry`: its hunks carried `approved`
  * are accepted; it is `rejected` when every hunk carried a judgement and one is `rejected` (Reject rest, with some
- * accepted), else without a verdict. Written in `normalizeVerdict`'s form, the verdict stamped `seq` and `at`.
+ * accepted), else without a verdict; a hunk whose key the carry lacks (new, changed, or not content-hashed) is
+ * unjudged. Written in `normalizeVerdict`'s form, the verdict stamped `seq` and `at`.
  */
 export function applyCarry(p, carry, seq, at) {
   const of = new Map(carry.map((c) => [c.key, c.verdict]));

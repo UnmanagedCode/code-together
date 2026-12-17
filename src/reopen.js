@@ -15,9 +15,10 @@ export const MAX_REOPEN_REASON_CHARS = 500;
  * in chat: its proposals lose their verdicts, accepted hunks and regions, and the round records the reopen
  * (`reopens`: {at, seq, by, reason, carry}), `carry` being the user's judgements its next `ready_round` gives back to
  * changes that return unchanged (`carryOf`). Refuses a finishing session (SESSION_FINISHING), a round not in review
- * (ROUND_NOT_IN_REVIEW), and a round whose submission is still live: held for the conductor (ROUND_HELD), else pending
- * or failed (ROUND_SUBMITTING), since it may still reach the worker. Answers the live hunks no proposal lists
- * (`unproposed`: the user's changes and edited hunks) and the round's threads the user spoke last on (`threadRow`s).
+ * (ROUND_NOT_IN_REVIEW), and a round whose submission is still live: gated for the conductor (ROUND_HELD), whatever
+ * its status, else pending or failed (ROUND_SUBMITTING), since it may still reach the worker. Answers the live hunks no
+ * proposal lists (`unproposed`: the user's changes and edited hunks) and the round's threads the user spoke last on
+ * (`threadRow`s).
  */
 export const reopenRound = (id, reason, caller) => attempt(() => inSession(id, async (session, env) => {
   const author = needWorker(session, caller);
@@ -29,7 +30,7 @@ export const reopenRound = (id, reason, caller) => attempt(() => inSession(id, a
   const last = lastRoundSubmission(session);
   if (last?.round === round.n && LIVE.includes(last.status)) {
     return last.gate
-      ? refuse('ROUND_HELD', `round ${round.n}'s submission is held for the conductor's release_round`)
+      ? refuse('ROUND_HELD', `round ${round.n}'s submission is gated for the conductor's release_round (${last.status})`)
       : refuse('ROUND_SUBMITTING', `round ${round.n}'s submission is ${last.status}; it may still reach you`);
   }
   const snap = await env.snapshot();

@@ -92,6 +92,16 @@ test('carryOf: a live hunk joining an accepted and a not-accepted region of one 
   assert.deepEqual(got, []);
 });
 
+test('carryOf: a file-level hunk whose content is not hashed (tooLarge, or no blob) carries nothing; one with its blobs carries', () => {
+  // Invariant: a verdict never carries onto content the user may not have reviewed: a synthesized file-level hunk's id
+  // hashes only its path and status, so a rewrite of the file keeps the id.
+  const judge = (f) => carryOf(attribution({ p1: [['f1', ['f1']]] }), [{ path: f.path, ...f, hunks: [fileHunk('f1')] }], [proposal('p1', 'approved')]);
+  assert.deepEqual(judge({ path: 'big.bin', tooLarge: true }), [], 'tooLarge');
+  assert.deepEqual(judge({ path: 'big.bin', tooLarge: true, newBlob: 'abc1234' }), [], 'tooLarge with a blob');
+  assert.deepEqual(judge({ path: 'moved.bin' }), [], 'no blob named');
+  assert.deepEqual(asMap(judge({ path: 'n.bin', newBlob: 'abc1234' })), { [carryKey('n.bin', fileHunk('f1'))]: 'approved' }, 'hashed by its blobs');
+});
+
 /** A proposal as ready_round re-reads it: its live hunks, with their file. */
 const ready = (hunks) => ({ id: 'p9', verdict: null, accepted: [], hunks: hunks.map((h) => ({ ...h, file: 'a.js' })) });
 const carryOfAll = (pairs) => pairs.map(([h, v]) => ({ key: key(h), verdict: v }));

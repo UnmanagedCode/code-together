@@ -1129,7 +1129,7 @@
       {
         "name": "reopen_round",
         "audience": "worker",
-        "description": "Worker only, and the only way to change a round in review: when the user asks you in chat to change it, call this before touching a file. Moves the round back to drafting; its proposals lose their verdicts until your next ready_round, which gives back the user's verdicts to changes that come back unchanged. Then propose the round's whole list again (the user's edits are in `unproposed`: keep them, never revert them) and ready_round. Refuses ROUND_NOT_IN_REVIEW (the round is drafting), SESSION_FINISHING (the user finished the session), ROUND_SUBMITTING (the user's submission is pending or failed: it may still reach you) and ROUND_HELD (it is held for the conductor's release_round). Answers the live hunks in no proposal and the round's threads the user spoke last on.",
+        "description": "Worker only, and the only way to change a round in review. Moves the round back to drafting; its proposals lose their verdicts until your next ready_round, which gives back the user's verdicts to changes that come back unchanged. Refuses ROUND_NOT_IN_REVIEW (the round is drafting), SESSION_FINISHING (the user finished the session), ROUND_HELD (the round's submission is gated for the conductor's release_round, whatever its status) and ROUND_SUBMITTING (its ungated submission is pending or failed: it may still reach you). Answers the live hunks in no proposal and the round's threads the user spoke last on.",
         "inputSchema": {
           "type": "object",
           "properties": {
