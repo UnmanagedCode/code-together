@@ -1,4 +1,4 @@
-// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only, outdated ones listed above the lines; exports `FilePath` (with a `className`); `hunkExtra` fills each hunk header's `extra`; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
+// Copied from code-review frontend/src/features/diff/FileDiff.tsx; adapted: takes its `FileDiffState` and its line `threads` as props; line threads and new-side selection (`commentable`) through `useLineThreads`, threads on the working-tree side only, outdated ones listed above the lines; exports `FilePath` (with a `className`); `hunkExtra` fills each hunk header's `extra`; `chipPlace` turns on Add to prompt for selected lines; no file threads, verdicts, collapse, jump nav, viewed marks, tombstones, citations or line targets; imports point into `core/`
 import { ArrowLeftIcon } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { lineOn } from '@/core/lib/selection';
 import { pairLine } from '@/core/lib/splitRows';
 import type { Thread } from '@/lib/types';
 import { useRoute } from '@/lib/route';
+import type { ChipPlace } from '@/lib/chip';
 import { useLineThreads } from '@/features/threads/LineThreads';
 import { ThreadCard } from '@/core/threads/ThreadCard';
 import { useDiffPrefs } from '@/core/state/diffPrefs';
@@ -80,9 +81,9 @@ function FileHeader({ file, onBack, extra, view, options }: { file: DiffFile; on
  * One file's diff: header, hunks with expandable context, inline or split. `extra` sits in the header (e.g. an Open in
  * editor link). `threads`: the file's line threads, shown under their last line (their context opened when collapsed),
  * the outdated ones (no line to sit on) listed above the lines;
- * `commentable`: its working-tree lines can be selected to start one; `hunkExtra(hunk)`: what sits at the right of each text hunk's header.
+ * `commentable`: its working-tree lines can be selected to start one; `chipPlace`: they can also be added to the worker's prompt; `hunkExtra(hunk)`: what sits at the right of each text hunk's header.
  */
-export function FileDiff({ diff, onBack, extra, hunkExtra, threads = [], commentable = false }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode; hunkExtra?: (hunk: Hunk) => ReactNode; threads?: Thread[]; commentable?: boolean }) {
+export function FileDiff({ diff, onBack, extra, hunkExtra, threads = [], commentable = false, chipPlace }: { diff: FileDiffState; onBack?: () => void; extra?: ReactNode; hunkExtra?: (hunk: Hunk) => ReactNode; threads?: Thread[]; commentable?: boolean; chipPlace?: Omit<ChipPlace, 'path'> }) {
   const { file, rows, side, loading, switching, error, expand, reveal, reload } = diff;
   const prefs = useDiffPrefs();
   const textFile = !!file && !file.binary && !file.tooLarge;
@@ -96,7 +97,7 @@ export function FileDiff({ diff, onBack, extra, hunkExtra, threads = [], comment
   const path = file?.path ?? '';
   const enabled = commentable && textFile && file.status !== 'deleted';
   const lt = useLineThreads({
-    rows, threads, enabled, resetKey: path, what: path,
+    rows, threads, enabled, resetKey: path, what: path, chip: chipPlace && { path, ...chipPlace },
     anchorFor: (s) => ({ kind: 'lines', file: path, startLine: s.start, endLine: s.end }),
   });
   // Open the context hiding any line of a thread's range or of the selection.

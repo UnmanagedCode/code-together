@@ -12,13 +12,14 @@ import { ProposalCard, type Verdict } from './ProposalCard';
 
 /**
  * Hunks outside the proposals, each file under its label; with `editable`, each hunk opens its lines in the editor;
- * `linesOf(file)`: the line threads they show, their lines then selectable to start one.
+ * `linesOf(file)`: the line threads they show, their lines then selectable to start one; `chipPlace`: they can be added to
+ * the worker's prompt.
  */
-export function LooseHunks({ hunks, detail, editable, linesOf }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean; linesOf?: (file: string) => Thread[] }) {
+export function LooseHunks({ hunks, detail, editable, linesOf, chipPlace }: { hunks: FileHunk[]; detail: SessionDetail; editable: boolean; linesOf?: (file: string) => Thread[]; chipPlace?: { round: number } }) {
   const { writable } = useThreads();
   const { project, worktree } = detail.session;
   return byFile(hunks).map((g) => (
-    <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={editable ? { project, worktree } : undefined} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} />
+    <Hunks key={g.file} file={g.file} hunks={g.hunks} editor={editable ? { project, worktree } : undefined} threads={linesOf?.(g.file)} commentable={!!linesOf && writable} chipPlace={chipPlace} />
   ));
 }
 
@@ -96,7 +97,7 @@ export function RoundPane({ detail, onChanged }: { detail: SessionDetail; onChan
         <section aria-labelledby="user-changes" className="flex flex-col gap-2">
           <h3 id="user-changes" className="text-sm font-semibold">Your changes outside any proposal</h3>
           <p className="text-sm text-muted-foreground">The worker keeps these and proposes them next round.</p>
-          <LooseHunks hunks={detail.userChanges} detail={detail} editable linesOf={linesOf} />
+          <LooseHunks hunks={detail.userChanges} detail={detail} editable linesOf={linesOf} chipPlace={{ round: detail.session.round.n }} />
         </section>
       )}
       {detail.unproposed.length > 0 && (

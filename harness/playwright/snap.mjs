@@ -727,6 +727,97 @@ try {
       await page.keyboard.press('Escape');
       console.log(`layout checked: ${size}`);
     }
+    // Add to prompt (a stand-in bridge with `setChip`, recording to `window.__chips`; `chipMode` refuse: cc says
+    // SESSION_NOT_LIVE): the selection toolbar, the composer a mouse release opens, and a hunk's header, each beside its
+    // neighbours without overflowing the card or the page, at the widths that matter; a click lands one chip and a toast.
+    await page.addInitScript(() => {
+      const mode = sessionStorage.getItem('chipMode');
+      if (!mode) return;
+      window.__chips = [];
+      window.ccBridge = {
+        session: null, onSession: () => () => {}, openSession: async () => ({ ok: true }), sendPrompt: async () => ({ ok: true }),
+        setChip: async (sid, chip) => { window.__chips.push({ sid, chip }); return mode === 'refuse' ? { ok: false, code: 'SESSION_NOT_LIVE' } : { ok: true }; },
+      };
+    });
+    const CHIP_SIZES = [['desktop', 1280, 800], ['phone', 390, 844], ['narrow', 320, 568]];
+    // The hunk header's own row (the div holding the `@@` paragraph): its text box must not overlap any control, nor overflow
+    // its own box, and the Add to prompt control must sit inside the viewport.
+    const headerFit = (btn) => {
+      const row = btn.closest('div:has(> p)');
+      const pr = row.querySelector(':scope > p').getBoundingClientRect();
+      const t = btn.getBoundingClientRect();
+      const hit = (c) => c.left < pr.right - 0.5 && c.right > pr.left + 0.5 && c.top < pr.bottom - 0.5 && c.bottom > pr.top + 0.5;
+      return {
+        overlaps: [...row.querySelectorAll('button, a')].filter((c) => hit(c.getBoundingClientRect())).length,
+        textOverflow: row.querySelector(':scope > p').scrollWidth - row.querySelector(':scope > p').clientWidth,
+        rowOverflow: row.scrollWidth - row.clientWidth,
+        targetInView: t.left >= 0 && t.right <= document.documentElement.clientWidth && t.top >= 0 && t.bottom <= innerHeight,
+      };
+    };
+    const inViewport = (el) => { const t = el.getBoundingClientRect(); return t.left >= 0 && t.right <= document.documentElement.clientWidth && t.top >= 0 && t.bottom <= innerHeight; };
+    const rowFit = (el) => { const r = el.getBoundingClientRect(); return { right: r.right, vw: document.documentElement.clientWidth, over: document.documentElement.scrollWidth - document.documentElement.clientWidth, kids: [...el.querySelectorAll('button, a')].filter((b) => { const c = b.getBoundingClientRect(); return c.right > r.right + 0.5 || c.left < r.left - 0.5; }).length }; };
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const [vp, width, height] of CHIP_SIZES) {
+        await page.setViewportSize({ width, height });
+        const chipShot = (name, locator) => (locator ?? page).screenshot({ path: path.join(outDir, `chip-${name}-${scheme}-${vp}.png`), animations: 'disabled' });
+        const check = async (what, locator) => {
+          const m = await locator.evaluate(rowFit);
+          if (m.over > 0 || m.kids) errors.push(`layout chip ${what} ${scheme} ${vp}: ${JSON.stringify(m)}`);
+        };
+        for (const mode of ['ok', 'refuse']) {
+          await page.goto(q({ session: id }));
+          await page.evaluate((m) => sessionStorage.setItem('chipMode', m), mode);
+          await page.reload();
+          const portCard = page.getByRole('article', { name: 'Say which ports are valid' });
+          await portCard.waitFor();
+          const grid = portCard.getByRole('grid', { name: 'Changes in src/port.js' });
+          const first = grid.locator('[data-cell^="new:"]').first();
+          const header = portCard.getByRole('button', { name: /^Add .* to prompt$/ });
+          await header.waitFor();
+          await header.scrollIntoViewIfNeeded();
+          const hunkHead = header.locator('xpath=ancestor::div[./p][1]');
+          const hf = await header.evaluate(headerFit);
+          if (hf.overlaps || hf.textOverflow > 0 || hf.rowOverflow > 0 || !hf.targetInView) errors.push(`layout chip hunk header ${scheme} ${vp}: ${JSON.stringify(hf)}`);
+          await check('hunk header', hunkHead);
+          await check('card', portCard);
+          if (mode === 'ok') {
+            await chipShot('hunk', hunkHead);
+            await first.focus();
+            await page.keyboard.press('Enter');
+            const bar = page.getByRole('toolbar', { name: 'Selection' });
+            await bar.waitFor();
+            await check('toolbar', bar);
+            const names = await bar.getByRole('button').allTextContents();
+            if (names.join('|') !== 'Comment|Add to prompt|Clear') errors.push(`chip toolbar ${scheme} ${vp}: buttons ${names.join('|')}`);
+            await bar.scrollIntoViewIfNeeded();
+            if (!(await bar.getByRole('button', { name: 'Add to prompt' }).evaluate(inViewport))) errors.push(`layout chip toolbar target ${scheme} ${vp}: Add to prompt outside the viewport`);
+            await chipShot('toolbar', bar);
+            await bar.getByRole('button', { name: 'Clear' }).click();
+            const box = await first.boundingBox();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await page.mouse.up();
+            const form = page.getByRole('form', { name: /^Comment on src\/port\.js/ });
+            await form.waitFor();
+            await check('composer', form);
+            await form.scrollIntoViewIfNeeded();
+            if (!(await form.getByRole('button', { name: 'Add to prompt' }).evaluate(inViewport))) errors.push(`layout chip composer target ${scheme} ${vp}: Add to prompt outside the viewport`);
+            await chipShot('composer', form);
+            await form.getByRole('button', { name: 'Add to prompt' }).click();
+          } else {
+            await header.click();
+          }
+          await page.getByText(mode === 'ok' ? "Added to the worker's prompt" : "The worker's session isn't running").waitFor();
+          const chips = await page.evaluate(() => window.__chips);
+          if (chips.length !== 1 || chips[0].sid !== world.session.worker) errors.push(`chip ${mode} ${scheme} ${vp}: ${JSON.stringify(chips).slice(0, 300)}`);
+          else if (mode === 'ok' && !/^port\.js:\d+/.test(chips[0].chip.title)) errors.push(`chip title ${scheme} ${vp}: ${chips[0].chip.title}`);
+          await chipShot(mode === 'ok' ? 'added' : 'refused');
+          await page.evaluate(() => sessionStorage.removeItem('chipMode'));
+        }
+      }
+    }
+    console.log('chip layout checked');
     if (errors.length) throw new Error(`console/network errors:\n${errors.join('\n')}`);
   }, { headless: true });
 } finally {
