@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { installBridge } from '@/core/test/fakeBridge';
+import { FakeEventSource } from '@/core/test/fakeEventSource';
 import { json } from '@/core/test/stubFetch';
 import { parseRoute } from '@/lib/route';
 import type { Blocker, Recap, SessionDetail, Submission } from '@/lib/types';
@@ -290,6 +291,56 @@ test('a compose refusal stays in the dialog with its message', async () => {
   await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
   expect((await within(dlg).findByRole('alert')).textContent).toContain('Finishing lands the worktree');
   expect(bridge.sendPrompt).not.toHaveBeenCalled();
+});
+
+/** The session's round 1, reopened by the worker while the user had the recap open (`reopened()`), then readied again (`readied()`). */
+function reopening() {
+  let reopened = false;
+  const round = { n: 1, openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, commit: null, tally: null, reopens: [{ at: 'a1', reason: 'rename five' }] };
+  const d = () => (reopened
+    ? detail({ rounds: [{ ...round, state: 'drafting' }] }, { round: { n: 1, state: 'drafting' }, turn: 'worker' })
+    : detail({ rounds: [{ ...round, state: 'review', readyAt: 'x' }] }));
+  const n = net({}, d);
+  let rev = 1;
+  const flip = (to: boolean) => { reopened = to; act(() => FakeEventSource.last!.emit({ id: ID, rev: ++rev })); };
+  return { n, reopened: () => flip(true), readied: () => flip(false) };
+}
+
+test('the worker reopening the round closes an open recap as Cancel does, and the note typed returns with the next Submit', async () => {
+  // Invariant: nothing is left to submit once the round is drafting, and the user's drafts (session-keyed) survive the reopen.
+  const r = reopening();
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Submit round'));
+  await recapReady();
+  await user.type(within(await dialog()).getByLabelText('Note (optional)'), 'keep this');
+  r.reopened();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(((await button('Submit round')) as HTMLButtonElement).disabled).toBe(true);
+  r.readied();
+  await waitFor(async () => expect(((await button('Submit round')) as HTMLButtonElement).disabled).toBe(false));
+  await user.click(await button('Submit round'));
+  expect((within(await dialog()).getByLabelText('Note (optional)') as HTMLTextAreaElement).value).toBe('keep this');
+  expect(composes(r.n)).toEqual([]);
+});
+
+test('a compose the reopen beat is refused ROUND_NOT_IN_REVIEW with its message, and keeps the note', async () => {
+  // Invariant: a lost race sends nothing and loses nothing the user wrote; drafts clear only on a successful compose.
+  const bridge = installBridge();
+  net({}, undefined, json({ ok: false, code: 'ROUND_NOT_IN_REVIEW', reason: 'round 1 is drafting' }, 409));
+  openSession();
+  const user = userEvent.setup();
+  await user.click(await button('Submit round'));
+  const dlg = await dialog();
+  await recapReady();
+  await user.type(within(dlg).getByLabelText('Note (optional)'), 'keep this');
+  await user.click(within(dlg).getByRole('button', { name: 'Submit round' }));
+  await within(dlg).findByRole('alert');
+  expect(bridge.sendPrompt).not.toHaveBeenCalled();
+  await user.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await user.click(await button('Submit round'));
+  expect((within(await dialog()).getByLabelText('Note (optional)') as HTMLTextAreaElement).value).toBe('keep this');
 });
 
 test('a failed send is recorded and offers Retry on the same submission; without a bridge the prompt is handed over', async () => {

@@ -87,6 +87,8 @@ export interface RoundSummary {
   n: number; state: 'drafting' | 'review' | 'submitted'; openedAt: string; readyAt: string | null; submittedAt: string | null;
   specVersion: number | null; choice: Choice | null; commit: { sha: string; subject: string } | null;
   tally: { approved: number; rejected: number; noVerdict: number; partial: number; edited: number; userChanges: number } | null;
+  /** Each time the worker reopened the round from review (`reopen_round`), oldest first. */
+  reopens: { at: string; reason: string }[];
 }
 
 /**

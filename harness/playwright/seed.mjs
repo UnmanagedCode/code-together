@@ -13,7 +13,9 @@
 // the conductor, so the round is held for it. (`hist` was held too, by its note; the conductor released it.) A ninth,
 // on worktree `partial`, is in review with one proposal of three hunks, the first of them accepted over REST. The long
 // session's deep-path change is approved, so its hunk shows collapsed. A tenth, on worktree `space`, is in review with one
-// proposal of a hunk that only re-indents a line and one that really changes another.
+// proposal of a hunk that only re-indents a line and one that really changes another. An eleventh, on worktree `reopen`,
+// has round 1 approved, reopened by its worker with a reason, readied again (its approval carried back), submitted with
+// Continue and staged; and round 2 approved, then reopened: drafting under the reopened banner.
 // Threads (seeded over REST and MCP as the user and worker would): on the pair session, a replied line thread, one the
 // user's later edit re-anchored, one it outdated, a spec thread, one a later spec version outdated, a proposal thread and a resolved session thread; on the
 // long session, threads with max-length unbroken bodies on its deep path.
@@ -415,6 +417,43 @@ async function spaceSession(w, mcp) {
   return { session };
 }
 
+/** The reasons the `reopen` session's worker gave, round 1's then round 2's. */
+export const REOPEN_REASONS = [
+  'You asked in chat to name the upper bound MAX_PORT.',
+  'You asked in chat for a named 404 as well, so I am splitting the server change into loopback and not-found.',
+];
+
+/**
+ * Worktree `reopen`: round 1 approved, reopened with a reason, readied again (the approval carried back), submitted with
+ * Continue and staged; round 2 approved, then reopened: drafting.
+ */
+async function reopenSession(call, w, mcp) {
+  const wt = w.addWorktree('reopen');
+  const me = worker('w-reopen');
+  w.session('w-reopen', { worktree: 'reopen' });
+  wt.write('src/port.js', PORT_V2);
+  const { session } = await mcp('open_session', { project: 'app', worktree: 'reopen', worker: 'w-reopen', spec: SPEC, title: 'Redo on request' }, conductor());
+  const id = session.id;
+  const hunks = async (p) => (await mcp('get_session', { session: id }, me)).views.round.files.find((f) => f.path === p).hunkIds;
+  await mcp('propose', { session: id, proposals: [{ title: 'Check the port range', why: 'The range the spec names.', hunks: await hunks('src/port.js') }] }, me);
+  await mcp('ready_round', { session: id }, me);
+  await call('PUT', `sessions/${id}/proposals/p1/verdict`, { verdict: 'approved' });
+  await mcp('reopen_round', { session: id, reason: REOPEN_REASONS[0] }, me);
+  await mcp('ready_round', { session: id }, me);
+  if ((await call('GET', `sessions/${id}`)).proposals[0].verdict !== 'approved') throw new Error('seed: the reopen session\'s approval did not carry');
+  const { submission } = await call('POST', `sessions/${id}/submissions`, { choice: { mode: 'continue', message: null, finish: false } });
+  await call('POST', `sessions/${id}/submissions/${submission.id}/result`, { ok: true });
+  const round = await mcp('get_round', { session: id }, me);
+  execFileSync('git', ['-C', wt.dir, 'apply', '--cached'], { input: round.proposals[0].patch });
+  await mcp('mark_staged', { session: id, proposals: ['p1'] }, me);
+  wt.write('src/serve.js', SERVE(...SERVE_DRAFT));
+  await mcp('propose', { session: id, proposals: [{ title: 'Loopback and a named 404', why: 'Two small server changes.', hunks: await hunks('src/serve.js') }] }, me);
+  await mcp('ready_round', { session: id }, me);
+  await call('PUT', `sessions/${id}/proposals/p2/verdict`, { verdict: 'approved' });
+  await mcp('reopen_round', { session: id, reason: REOPEN_REASONS[1] }, me);
+  return { session };
+}
+
 export async function seed() {
   const w = await world();
   let srv;
@@ -460,8 +499,9 @@ try {
     const held = await heldSession(call, w, mcp);
     const partial = await partialSession(call, w, mcp);
     const space = await spaceSession(w, mcp);
+    const reopen = await reopenSession(call, w, mcp);
     return {
-      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, held, partial, space, sends: () => w.cc.state.sends, worktrees: { pair: w.wt },
+      url: srv.url, call, mcp, session, commits, drafting, long, threads, hist, tangle, empty, landed, held, partial, space, reopen, sends: () => w.cc.state.sends, worktrees: { pair: w.wt },
       async cleanup() {
         await srv.close();
         w.cleanup();

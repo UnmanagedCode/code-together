@@ -1127,6 +1127,126 @@
         }
       },
       {
+        "name": "reopen_round",
+        "audience": "worker",
+        "description": "Worker only, and the only way to change a round in review: when the user asks you in chat to change it, call this before touching a file. Moves the round back to drafting; its proposals lose their verdicts until your next ready_round, which gives back the user's verdicts to changes that come back unchanged. Then propose the round's whole list again (the user's edits are in `unproposed`: keep them, never revert them) and ready_round. Refuses ROUND_NOT_IN_REVIEW (the round is drafting), SESSION_FINISHING (the user finished the session), ROUND_SUBMITTING (the user's submission is pending or failed: it may still reach you) and ROUND_HELD (it is held for the conductor's release_round). Answers the live hunks in no proposal and the round's threads the user spoke last on.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Session id (s-…)."
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What the user asked you to change; the user sees it on the round and in History (clipped to 500 characters)."
+            }
+          },
+          "required": [
+            "session",
+            "reason"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "drafting",
+                    "review",
+                    "submitted"
+                  ]
+                }
+              },
+              "required": [
+                "n",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            "reopen": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "description": "When it was reopened (ISO 8601)."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "The reason as stored (trimmed, clipped)."
+                }
+              },
+              "required": [
+                "at",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "unproposed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Ids of live Round hunks no proposal lists: the user's own changes and the hunks they edited. Propose them again; never revert them."
+            },
+            "threads": {
+              "type": "array",
+              "description": "The round's threads (open, or written in this round) whose newest message is the user's.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "place": {
+                    "type": "string",
+                    "description": "Where it sits: `on p3`, `on the session`, else its anchor label."
+                  },
+                  "outdated": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "resolved"
+                    ]
+                  },
+                  "line": {
+                    "type": "string",
+                    "description": "The first line of the user's newest message."
+                  }
+                },
+                "required": [
+                  "id",
+                  "place",
+                  "outdated",
+                  "status",
+                  "line"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "round",
+            "reopen",
+            "unproposed",
+            "threads"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
         "name": "get_round",
         "description": "One round (default: the last submitted one while you draft the next, else the current one): each proposal's state (proposed, approved, rejected, staged, committed), whether the user edited it (`edited`, with each region's proposed → yours rows), lost it (its lines can't be found after the user's edits) or joined it to another with one edit (`entangledWith`), its `patch`, and, when the user accepted some of its hunks one by one (`accepted`), that patch split into `acceptedPatch` and `restPatch`; the user's own changes outside every proposal (`userChanges`); and, while drafting, the live hunks no proposal lists (`unproposed`). A submitted round's flags, regions and user changes are as the user submitted them. Each proposal names its threads (`commented`: one of them is open); `threads` are every thread still open and every one written in that round, each with its messages: answer them with reply.",
         "inputSchema": {

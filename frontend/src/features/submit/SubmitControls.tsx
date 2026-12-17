@@ -57,6 +57,10 @@ export function SubmitControls({ detail, onRecorded }: { detail: SessionDetail; 
   const finishSession = () => { sentFinish.current = true; navigate({ finish: '1' }); };
   const close = () => { sub.close(); if (finish) navigate({ finish: undefined }, { replace: true }); };
   const why = review ? undefined : 'Available once the worker’s round is ready for review';
+  // The worker reopened the round under an open recap: nothing is left to submit, so it closes as Cancel does (the drafts stay).
+  useEffect(() => {
+    if (!review && phase === 'recap') close();
+  }, [review]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const last = s.lastSubmission;
   const delivering = useInFlight(last?.id);

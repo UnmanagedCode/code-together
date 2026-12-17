@@ -49,10 +49,18 @@ Who may change the working tree depends on the round's state:
 
 | State | The working tree is | The Round tab shows |
 |---|---|---|
-| `drafting` | the worker's: it writes the draft and proposes it | the banner "Worker is drafting round n — leave the files alone until it is ready."; the proposals so far, read-only (chip **Proposed**); **Not proposed**: live hunks no proposal lists yet |
+| `drafting` | the worker's: it writes the draft and proposes it | the banner "Worker is drafting round n — leave the files alone until it is ready." (a reopened round: "Worker reopened round n", the worker's latest reason, then "Leave the files alone until it is ready; your verdicts on changes that come back unchanged return then."); the proposals so far, read-only (chip **Proposed**); **Not proposed**: live hunks no proposal lists yet |
 | `review` (after the worker's `ready_round`) | yours: every change in it is read as your edit | the hint "Edit the files in your own editor; changes show here within seconds."; the proposals to judge; **Your changes outside any proposal**; with no proposals, **Nothing left to review** (what to do next, by whether Staged holds files: Submit round to commit it, Finish session, or submit with a note for more) |
 
 Proposals are in file → line order of their first hunk.
+
+### A round the worker reopens
+
+When you ask the worker in chat to change the round you are reviewing, it reopens it (`reopen_round`, with a reason saying what you asked): the round goes back to `drafting`, so the files are the worker's again, and your verdicts and accepted hunks are put aside. When it readies the round again, every change that comes back unchanged has your verdict back (a proposal whose changes you all judged, one rejected, comes back rejected; one with a new or changed change comes back without a verdict, its unchanged approved hunks accepted). Two identical changes you judged differently come back without a verdict. Your edits made in review are part of the worker's draft from then on.
+
+- An open Submit dialog closes as Cancel does; your note and commit message stay in the page and are there at your next Submit.
+- A comment you wrote in review stays on its thread and rides the round's submission; one you write after the reopen is sent while the worker works (below).
+- The worker can't reopen a round whose submission is on its way (pending or failed: Re-send it first) or held for the conductor, nor once you finished the session.
 
 ### Proposal card
 
@@ -115,6 +123,8 @@ Every round, newest first: its number, state, choice ("Continue", "Commit: “me
 - **When submitted**: HEAD and base, and each view's files and +/− at the time;
 - **The prompt sent**: the prompt the worker received.
 
+Each time the worker reopened a round shows under its head as "Reopened: <reason>", for any state.
+
 ## Threads
 
 A thread is a conversation that the user opens on one of these places:
@@ -162,6 +172,7 @@ The manifest (`conductor.plugin.json`) owns each tool's input and output schema;
 | `update_spec` | the conductor | Writes a new spec version, once the user agreed the change, from `base` (the version edited), with an optional `note`. A stale `base` refuses `SPEC_CONFLICT`; an identical text writes nothing. |
 | `propose` | the session's worker, while drafting | Replaces the round's proposals: each `{title, why, hunks, spec?}`, every live Round hunk in at most one. The same hunk set keeps its id. Answers the hunks still unproposed. |
 | `ready_round` | the session's worker | Ends the worker's turn: the round goes to review and each proposal's regions are recorded; with nothing proposed and nothing live in Round it readies an empty round. Refuses while a live hunk is unproposed or a proposed one is gone. Answers the session link. |
+| `reopen_round` | the session's worker | Moves the round in review back to drafting when the user asked in chat for a change, with a `reason` the user sees; the next `ready_round` gives back the user's verdicts on changes that come back unchanged. Refuses a drafting round, a finishing session and a round whose submission is pending, failed or held. Answers the live hunks to propose again (the user's edits) and the round's threads the user spoke last on. |
 | `get_round` | any | A round (default: the last submitted one while the worker drafts the next, else the current one): each proposal's state and flags (`edited`, `lost`, `entangledWith`, `commented`), the hunks you accepted one by one (`accepted`, on the proposal, its hunks and its regions), its threads' ids, where its regions are with proposed → yours rows (a submitted round's as its record froze them), its `patch` and, partly accepted, `acceptedPatch`/`restPatch` (below), the user's changes outside them, (drafting) the unproposed hunks, and the round's threads (each one still open or written in that round) with their messages, and the spec change that round made (none when it made none). |
 | `reply` | the session's worker, or the conductor | Adds a message to a thread. Agents never open, resolve or reopen threads. |
 | `mark_staged` | the session's worker | Reports approved or partly accepted proposals of the last submitted round staged; what you approved (all of it, or the accepted hunks) must read in the working tree as you approved it, your edits included, with nothing of it left in the Round view (a partly accepted proposal's rest may stay). |

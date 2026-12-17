@@ -51,6 +51,8 @@ export const STEPS = [
       fillRecord(f.record);
     }
   },
+  // A round's reopens (`reopen_round`).
+  (s) => { for (const r of s.rounds ?? []) if (r.reopens === undefined) r.reopens = []; },
 ];
 
 /** Upgrades every stored session through `STEPS`; `server.js` `start()` runs it before listening. */

@@ -62,6 +62,18 @@ function backend(d: () => SessionDetail, write: (url: URL, init?: RequestInit) =
 const open = () => { history.replaceState(null, '', `?session=${ID}`); render(<App />); };
 const card = (id: string) => screen.findByRole('article', { name: new RegExp(`Title ${id}`) });
 
+test('a reopened drafting round says the worker reopened it, with its latest reason, and that unchanged verdicts return', async () => {
+  // Invariant: while the worker redoes a round it took back from review, the user sees why and that it is the worker's turn.
+  const round = { n: 1, state: 'drafting' as const, openedAt: 'x', readyAt: null, submittedAt: null, specVersion: null, choice: null, commit: null, tally: null };
+  backend(() => detail('drafting', { rounds: [{ ...round, reopens: [{ at: 'a1', reason: 'old reason' }, { at: 'a2', reason: 'rename five to FIVE' }] }] }));
+  open();
+  const alert = await screen.findByRole('alert');
+  expect(within(alert).getByText('Worker reopened round 1')).toBeTruthy();
+  expect(within(alert).getByText('rename five to FIVE')).toBeTruthy();
+  expect(within(alert).queryByText('old reason')).toBeNull();
+  expect(alert.textContent).toContain('your verdicts on changes that come back unchanged return');
+});
+
 test('a verdict button records the verdict, shows it pressed, and pressing it again clears it', async () => {
   // Invariant: the card writes the human's verdict through PUT …/verdict and reflects the stored one (aria-pressed).
   let current = detail('review', { proposals: [proposal('p3')] });

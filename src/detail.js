@@ -43,9 +43,13 @@ function tallyOf(record) {
   };
 }
 
-/** A round as the session detail lists it: its state and times, what was chosen and committed, and (submitted) its tally. */
-const roundSummary = ({ n, state, openedAt, readyAt, submittedAt, specVersion, choice, commit, record }) => ({
+/**
+ * A round as the session detail lists it: its state and times, what was chosen and committed, (submitted) its tally,
+ * and each time the worker reopened it (`reopens`: {at, reason}).
+ */
+const roundSummary = ({ n, state, openedAt, readyAt, submittedAt, specVersion, choice, commit, record, reopens }) => ({
   n, state, openedAt, readyAt, submittedAt, specVersion, choice, commit, tally: record ? tallyOf(record) : null,
+  reopens: reopens.map(({ at, reason }) => ({ at, reason })),
 });
 
 /**
