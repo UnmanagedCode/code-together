@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { canSetChip, getBridge, SET_CHIP_TIMEOUT_MS, setChipWithin, type ChipContent } from '@/core/lib/bridge';
 import { useThreads } from './threads';
@@ -14,20 +14,24 @@ const CHIP_REFUSALS: Record<string, string> = {
 export const chipRefusal = (code: string): string => CHIP_REFUSALS[code] ?? `cc refused the context (${code}).`;
 const TIMED_OUT = "cc didn't answer in time; the context may or may not have been added. Check the worker's composer before adding again.";
 
+/** Whether a chip call is in flight: shared by every Add to prompt button, since cc holds one chip per session. */
+let inFlight = false;
+const watchers = new Set<() => void>();
+const setInFlight = (v: boolean) => { inFlight = v; watchers.forEach((w) => w()); };
+const watch = (w: () => void) => { watchers.add(w); return () => { watchers.delete(w); }; };
+
 /**
  * "Add to prompt": puts a chip on the worker's cc session composer. `available`: cc takes chips and the session is
- * open; `add(build)` sends what `build` returns, one call at a time (`busy`), and always toasts the outcome.
+ * open; `add(build)` sends what `build` returns, one call at a time across every button (`busy`), and always toasts the outcome.
  */
 export function useAddToPrompt() {
   const { session } = useThreads();
-  const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  const busy = useSyncExternalStore(watch, () => inFlight);
   const available = canSetChip() && session.status !== 'closed';
   const add = async (build: () => ChipContent) => {
     const bridge = getBridge();
-    if (pending.current || !bridge || !canSetChip()) return;
-    pending.current = true;
-    setBusy(true);
+    if (inFlight || !bridge || !canSetChip()) return;
+    setInFlight(true);
     try {
       const r = await setChipWithin(bridge, session.worker, build(), SET_CHIP_TIMEOUT_MS);
       if ('timedOut' in r) toast.warning(TIMED_OUT);
@@ -36,8 +40,7 @@ export function useAddToPrompt() {
     } catch (e) {
       toast.error(`Could not build the context: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      pending.current = false;
-      setBusy(false);
+      setInFlight(false);
     }
   };
   return { available, busy, add };

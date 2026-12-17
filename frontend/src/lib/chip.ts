@@ -70,19 +70,20 @@ function head(session: ChipSession, place: ChipPlace, range: Range | null): stri
 }
 
 /** `groups` of lines cut to `max` characters in all, at a line boundary (an overlong first line is cut inside it). */
-function fit(groups: string[][], max: number): { kept: string[][]; shown: number; total: number; cut: boolean } {
+function fit(groups: string[][], max: number): { kept: string[][]; shown: number; total: number; cut: boolean; inLine: { chars: number; of: number } | null } {
   const total = groups.reduce((n, g) => n + g.length, 0);
   const kept: string[][] = [];
   let used = 0;
   let shown = 0;
   let full = false;
+  let inLine: { chars: number; of: number } | null = null;
   for (const g of groups) {
     const out: string[] = [];
     for (const line of g) {
       const add = (shown ? 1 : 0) + line.length;
       if (!full && used + add > max) {
         full = true;
-        if (shown === 0) { out.push(line.slice(0, max)); shown = 1; }
+        if (shown === 0) { out.push(line.slice(0, max)); shown = 1; inLine = { chars: max, of: line.length }; }
       }
       if (full) break;
       out.push(line);
@@ -92,11 +93,14 @@ function fit(groups: string[][], max: number): { kept: string[][]; shown: number
     if (out.length) kept.push(out);
     if (full) break;
   }
-  return { kept, shown, total, cut: full };
+  return { kept, shown, total, cut: full, inLine };
 }
 
 const fenced = (lang: string, text: string) => { const f = fenceFor(text); return [`${f}${lang}`, text, f]; };
-const marker = (shown: number, total: number, cut: boolean) => (cut ? [`[truncated: first ${shown} of ${total} lines shown]`] : []);
+const marker = ({ shown, total, cut, inLine }: ReturnType<typeof fit>) => {
+  if (!cut) return [];
+  return [inLine ? `[truncated: line 1 cut at ${inLine.chars} of ${inLine.of} characters; ${total - 1} more lines not shown]` : `[truncated: first ${shown} of ${total} lines shown]`];
+};
 
 /** The new-side lines of `rows` inside `sel`, in row order, once each. */
 export function selectedLines(rows: Row[], sel: Selection): { n: number; text: string }[] {
@@ -119,7 +123,8 @@ export function buildSelectionChip({ session, place, sel, lines }: { session: Ch
     const run = runs[runs.length - 1];
     if (run && run[run.length - 1].n + 1 === l.n) run.push(l); else runs.push([l]);
   }
-  const { kept, shown, total, cut } = fit(runs.map((r) => r.map((l) => l.text)), MAX_CHIP_CODE_CHARS);
+  const fitted = fit(runs.map((r) => r.map((l) => l.text)), MAX_CHIP_CODE_CHARS);
+  const { kept } = fitted;
   const lang = languageFor(place.path) ?? '';
   const body: string[] = [];
   kept.forEach((text, i) => {
@@ -127,7 +132,7 @@ export function buildSelectionChip({ session, place, sel, lines }: { session: Ch
     if (runs.length > 1) body.push(...(i ? [''] : []), `Lines ${run[0].n}–${run[0].n + text.length - 1}:`);
     body.push(...fenced(lang, text.join('\n')));
   });
-  return { title: chipTitle(place.path, range), data: [...head(session, place, range), ...body, ...marker(shown, total, cut)].join('\n') };
+  return { title: chipTitle(place.path, range), data: [...head(session, place, range), ...body, ...marker(fitted)].join('\n') };
 }
 
 /** The chip for one hunk, as the raw diff, linked to the working-tree lines it covers (the file alone when it has none). */
@@ -138,6 +143,7 @@ export function buildHunkChip({ session, place, hunk }: { session: ChipSession; 
   const title = chipTitle(place.path, range);
   if (hunk.kind !== 'text') return { title, data: [...top, 'No lines to show (binary, too large, or a mode or name change).'].join('\n') };
   const diff = [hunk.header, ...hunk.lines.map((l) => (l.t === 'add' ? '+' : l.t === 'del' ? '-' : ' ') + l.text)];
-  const { kept, shown, total, cut } = fit([diff], MAX_CHIP_CODE_CHARS);
-  return { title, data: [...top, ...fenced('diff', kept[0].join('\n')), ...marker(shown, total, cut)].join('\n') };
+  const fitted = fit([diff], MAX_CHIP_CODE_CHARS);
+  const { kept } = fitted;
+  return { title, data: [...top, ...fenced('diff', kept[0].join('\n')), ...marker(fitted)].join('\n') };
 }

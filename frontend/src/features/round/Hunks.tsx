@@ -87,7 +87,7 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
                 const h = r.hunk as FileHunk;
                 const link = editor && <HunkLink editor={editor} file={file} status={h.fileStatus} hunk={rawOf(r)} />;
                 const place = chipPlace && { path: file, ...chipPlace };
-                const span = hunkSpan(h);
+                const span = hunkSpan(rawOf(r));
                 const chip = place && h.fileStatus !== 'deleted' && (
                   <AddToPromptButton variant="link" label={span ? `L${span.line}${span.endLine > span.line ? `–${span.endLine}` : ''} of ${file}` : file}
                     build={() => buildHunkChip({ session, place, hunk: rawOf(r) })} />
@@ -98,9 +98,9 @@ export function Hunks({ file, hunks, editor, threads = NO_THREADS, commentable =
                   <Fragment key={r.key}>
                     {h.kind === 'text' ? <HunkHeader row={r} extra={extra} />
                       : (
-                        <div className="flex items-center gap-2 px-3 py-1 font-sans text-muted-foreground">
-                          <p className="min-w-0 flex-1">{h.fileStatus} file · no lines to show (binary, too large, or a mode or name change)</p>
-                          {extra}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 font-sans text-muted-foreground">
+                          <p className="min-w-0 flex-1 basis-48 wrap-anywhere">{h.fileStatus} file · no lines to show (binary, too large, or a mode or name change)</p>
+                          {extra && <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1">{extra}</div>}
                         </div>
                       )}
                     {isWhitespaceOnly(h) && <p className="px-3 py-1 font-sans text-xs text-muted-foreground">Only whitespace changed here</p>}

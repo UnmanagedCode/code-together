@@ -740,6 +740,21 @@ try {
       };
     });
     const CHIP_SIZES = [['desktop', 1280, 800], ['phone', 390, 844], ['narrow', 320, 568]];
+    // The hunk header's own row (the div holding the `@@` paragraph): its text box must not overlap any control, nor overflow
+    // its own box, and the Add to prompt control must sit inside the viewport.
+    const headerFit = (btn) => {
+      const row = btn.closest('div:has(> p)');
+      const pr = row.querySelector(':scope > p').getBoundingClientRect();
+      const t = btn.getBoundingClientRect();
+      const hit = (c) => c.left < pr.right - 0.5 && c.right > pr.left + 0.5 && c.top < pr.bottom - 0.5 && c.bottom > pr.top + 0.5;
+      return {
+        overlaps: [...row.querySelectorAll('button, a')].filter((c) => hit(c.getBoundingClientRect())).length,
+        textOverflow: row.querySelector(':scope > p').scrollWidth - row.querySelector(':scope > p').clientWidth,
+        rowOverflow: row.scrollWidth - row.clientWidth,
+        targetInView: t.left >= 0 && t.right <= document.documentElement.clientWidth && t.top >= 0 && t.bottom <= innerHeight,
+      };
+    };
+    const inViewport = (el) => { const t = el.getBoundingClientRect(); return t.left >= 0 && t.right <= document.documentElement.clientWidth && t.top >= 0 && t.bottom <= innerHeight; };
     const rowFit = (el) => { const r = el.getBoundingClientRect(); return { right: r.right, vw: document.documentElement.clientWidth, over: document.documentElement.scrollWidth - document.documentElement.clientWidth, kids: [...el.querySelectorAll('button, a')].filter((b) => { const c = b.getBoundingClientRect(); return c.right > r.right + 0.5 || c.left < r.left - 0.5; }).length }; };
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme });
@@ -761,11 +776,13 @@ try {
           const header = portCard.getByRole('button', { name: /^Add .* to prompt$/ });
           await header.waitFor();
           await header.scrollIntoViewIfNeeded();
-          const hunkHead = header.locator('xpath=ancestor::*[@role="rowgroup"][1]');
+          const hunkHead = header.locator('xpath=ancestor::div[./p][1]');
+          const hf = await header.evaluate(headerFit);
+          if (hf.overlaps || hf.textOverflow > 0 || hf.rowOverflow > 0 || !hf.targetInView) errors.push(`layout chip hunk header ${scheme} ${vp}: ${JSON.stringify(hf)}`);
           await check('hunk header', hunkHead);
           await check('card', portCard);
           if (mode === 'ok') {
-            await chipShot('hunk', portCard);
+            await chipShot('hunk', hunkHead);
             await first.focus();
             await page.keyboard.press('Enter');
             const bar = page.getByRole('toolbar', { name: 'Selection' });
@@ -774,6 +791,7 @@ try {
             const names = await bar.getByRole('button').allTextContents();
             if (names.join('|') !== 'Comment|Add to prompt|Clear') errors.push(`chip toolbar ${scheme} ${vp}: buttons ${names.join('|')}`);
             await bar.scrollIntoViewIfNeeded();
+            if (!(await bar.getByRole('button', { name: 'Add to prompt' }).evaluate(inViewport))) errors.push(`layout chip toolbar target ${scheme} ${vp}: Add to prompt outside the viewport`);
             await chipShot('toolbar', bar);
             await bar.getByRole('button', { name: 'Clear' }).click();
             const box = await first.boundingBox();
@@ -784,6 +802,7 @@ try {
             await form.waitFor();
             await check('composer', form);
             await form.scrollIntoViewIfNeeded();
+            if (!(await form.getByRole('button', { name: 'Add to prompt' }).evaluate(inViewport))) errors.push(`layout chip composer target ${scheme} ${vp}: Add to prompt outside the viewport`);
             await chipShot('composer', form);
             await form.getByRole('button', { name: 'Add to prompt' }).click();
           } else {

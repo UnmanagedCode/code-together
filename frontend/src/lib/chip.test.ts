@@ -85,11 +85,11 @@ describe('buildSelectionChip', () => {
   });
 
   test('a single overlong first line is cut inside it', () => {
-    // Invariant: the cap holds even when the first line alone exceeds it.
+    // Invariant: the cap holds even when the first line alone exceeds it, and the marker says the line itself was cut (not that the chip is complete).
     const c = buildSelectionChip({ session, place: { path: 'a.js' }, sel: sel(1, 1), lines: [{ n: 1, text: 'y'.repeat(MAX_CHIP_CODE_CHARS + 50) }] });
     expect(c.data).toContain('y'.repeat(MAX_CHIP_CODE_CHARS) + '\n```');
     expect(c.data).not.toContain('y'.repeat(MAX_CHIP_CODE_CHARS + 1));
-    expect(c.data).toContain('[truncated: first 1 of 1 lines shown]');
+    expect(c.data).toContain(`[truncated: line 1 cut at ${MAX_CHIP_CODE_CHARS} of ${MAX_CHIP_CODE_CHARS + 50} characters; 0 more lines not shown]`);
   });
 });
 
@@ -111,6 +111,14 @@ describe('buildHunkChip', () => {
     const c = buildHunkChip({ session, place: { path: 'a.js' }, hunk: hunk([ctx(4), del(5, 'gone'), ctx(5)]) });
     expect(c.title).toBe('a.js:4-5');
     expect(linkParams(c.data).get('endLine')).toBe('5');
+  });
+
+  test('a hunk past the cap is cut at a line boundary and says so', () => {
+    // Invariant: a long hunk never exceeds MAX_CHIP_CODE_CHARS and the truncation marker is present, like a selection's.
+    const body = Array.from({ length: 50 }, (_, i): DiffLine => add(i + 1, 'z'.repeat(MAX_CHIP_CODE_CHARS / 10)));
+    const c = buildHunkChip({ session, place: { path: 'a.js' }, hunk: hunk(body) });
+    expect(c.data.split('\n').at(-1)).toMatch(/^\[truncated: first \d+ of 51 lines shown\]$/);
+    expect(c.data.length).toBeLessThan(MAX_CHIP_CODE_CHARS + 1000);
   });
 
   test('a file-level hunk links the file with no line and says there are no lines to show', () => {

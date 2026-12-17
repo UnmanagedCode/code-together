@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { SET_CHIP_TIMEOUT_MS, type CcBridge } from '@/core/lib/bridge';
 import { installBridge } from '@/core/test/fakeBridge';
 import { resetResources } from '@/core/state/resource';
-import { backend, detail, hunk, openSession, proposal, viewport } from '@/test/session';
+import { backend, detail, hunk, ID, openSession, proposal, viewport } from '@/test/session';
 
 const toasts = { success: vi.spyOn(toast, 'success'), error: vi.spyOn(toast, 'error'), warning: vi.spyOn(toast, 'warning') };
 beforeEach(() => { Object.values(toasts).forEach((t) => t.mockClear()); viewport(true); });
@@ -30,17 +30,28 @@ async function mouseSelect() {
 }
 const ADD = { name: 'Add to prompt' };
 
+/** Where Add to prompt could show on a proposal: the hunk header, the keyboard toolbar and the mouse composer. */
+async function placements() {
+  const hunkHeader = screen.queryByRole('button', { name: /^Add .* to prompt$/ });
+  const bar = await keyboardSelect();
+  const inToolbar = within(bar).queryByRole('button', ADD);
+  await userEvent.setup().click(within(bar).getByRole('button', { name: 'Clear' }));
+  const inComposer = within(await mouseSelect()).queryByRole('button', ADD);
+  return { hunkHeader, inToolbar, inComposer };
+}
+
 test('outside cc, and in a cc whose bridge has no setChip, there is no Add to prompt anywhere', async () => {
-  // Invariant: the control is offered only where cc can take the chip; otherwise toolbar, composer and hunk header are unchanged.
+  // Invariant: the control is offered only where cc can take the chip; otherwise toolbar, mouse composer and hunk header are unchanged.
   review();
   openSession();
-  expect(within(await keyboardSelect()).queryByRole('button', ADD)).toBeNull();
-  expect(screen.queryByRole('button', { name: /^Add .* to prompt$/ })).toBeNull();
+  await grid();
+  expect(await placements()).toEqual({ hunkHeader: null, inToolbar: null, inComposer: null });
   cleanup();
+  resetResources();
   window.ccBridge = { session: undefined } as unknown as CcBridge;
   openSession();
-  expect(within(await keyboardSelect()).queryByRole('button', ADD)).toBeNull();
-  expect(screen.queryByRole('button', { name: /^Add .* to prompt$/ })).toBeNull();
+  await grid();
+  expect(await placements()).toEqual({ hunkHeader: null, inToolbar: null, inComposer: null });
 });
 
 test('inside cc the toolbar, the mouse composer and the hunk header each add their code to the worker\'s prompt as a chip', async () => {
@@ -60,6 +71,7 @@ test('inside cc the toolbar, the mouse composer and the hunk header each add the
   await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("Added to the worker's prompt"));
 
   cleanup();
+  resetResources();
   openSession();
   const form = await mouseSelect();
   await user.click(within(form).getByRole('button', ADD));
@@ -67,6 +79,7 @@ test('inside cc the toolbar, the mouse composer and the hunk header each add the
   expect(bridge.setChip.mock.calls[1][1].title).toBe('a.js:10');
 
   cleanup();
+  resetResources();
   openSession();
   const card = await screen.findByRole('article', { name: /Title p1/ });
   await user.click(within(card).getByRole('button', { name: 'Add L10 of a.js to prompt' }));
@@ -124,6 +137,7 @@ test('a call cc never answers warns after the deadline that the chip may or may 
   fireEvent.click(within(bar).getByRole('button', ADD));
   await act(async () => { await vi.advanceTimersByTimeAsync(SET_CHIP_TIMEOUT_MS); });
   expect(toasts.warning).toHaveBeenCalledWith(expect.stringContaining('may or may not have been added'));
+  expect(within(bar).getByRole('button', ADD).getAttribute('aria-disabled')).toBeNull();
 });
 
 test('a double click sends one chip', async () => {
@@ -140,4 +154,46 @@ test('a double click sends one chip', async () => {
   expect(bridge.setChip).toHaveBeenCalledTimes(1);
   await act(async () => finish());
   await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+});
+
+test('one call is in flight across every button: a second Add elsewhere waits until the first settles', async () => {
+  // Invariant: cc holds one chip per session, so while any Add to prompt call runs every button reads busy and none starts another.
+  const bridge = installBridge();
+  let finish!: () => void;
+  bridge.setChip.mockImplementationOnce(() => new Promise((r) => { finish = () => r({ ok: true }); }));
+  review();
+  openSession();
+  const card = await screen.findByRole('article', { name: /Title p1/ });
+  const mine = await screen.findByRole('region', { name: 'Your changes outside any proposal' });
+  const first = within(card).getByRole('button', { name: 'Add L10 of a.js to prompt' });
+  const second = within(mine).getByRole('button', { name: 'Add L20 of c.js to prompt' });
+  fireEvent.click(first);
+  await waitFor(() => expect(second.getAttribute('aria-disabled')).toBe('true'));
+  fireEvent.click(second);
+  expect(bridge.setChip).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  await waitFor(() => expect(second.getAttribute('aria-disabled')).toBeNull());
+  fireEvent.click(second);
+  await waitFor(() => expect(bridge.setChip).toHaveBeenCalledTimes(2));
+  expect(bridge.setChip.mock.calls[1][1].title).toBe('c.js:20');
+});
+
+test('a Whole worktree file outside a commit offers Add to prompt for its selected lines, naming the session only', async () => {
+  // Invariant: the working-tree file view carries the chip (no round or proposal in its place line).
+  const bridge = installBridge();
+  const entry = { path: 'a.js', oldPath: null, status: 'modified' as const, binary: false, tooLarge: false, additions: 3, deletions: 0, hunkIds: ['h1'], sig: 's' };
+  const file = { ...entry, lineCount: { old: 0, new: 3 }, hunks: [{ id: 'h1', kind: 'text' as const, header: '@@ -0,0 +1,3 @@', oldStart: 0, oldLines: 0, newStart: 1, newLines: 3, lines: ['one', 'two', 'three'].map((text, i) => ({ t: 'add' as const, old: null, new: i + 1, text })) }] };
+  const diff = (view: string) => (u: URL) => ({ ok: true, view: u.searchParams.get('view') ?? view, commit: null, readOnly: view === 'staged', files: [file] });
+  backend(() => detail({ views: { round: { files: [], hunks: 0 }, staged: { files: [entry], hunks: 1 }, whole: { files: [entry], hunks: 1, commits: [] } }, proposals: [] }),
+    [[new RegExp(`^GET api/sessions/${ID}/diff\\?`), (u: URL) => diff(u.searchParams.get('view')!)(u)]]);
+  openSession('view=whole&file=a.js');
+  const g = await screen.findByRole('grid', { name: 'Changes in a.js' });
+  cell(g, 2).focus();
+  await userEvent.setup().keyboard('{Enter}');
+  await userEvent.setup().click(within(await screen.findByRole('toolbar', { name: 'Selection' })).getByRole('button', ADD));
+  await waitFor(() => expect(bridge.setChip).toHaveBeenCalledTimes(1));
+  const [, chip] = bridge.setChip.mock.calls[0];
+  expect(chip.title).toBe('a.js:2');
+  expect(chip.data.split('\n')[1]).toBe(`Code Together ${ID}`);
+  expect(chip.data).toContain('two');
 });
