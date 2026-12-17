@@ -84,12 +84,22 @@ describe('buildSelectionChip', () => {
     expect(c.data).not.toContain('x'.repeat(MAX_CHIP_CODE_CHARS / 10 + 1));
   });
 
+  test('a cut first line is named without a file line number, and counts the lines left out with the right grammar', () => {
+    // Invariant: the marker never labels the cut line by an index that could clash with the file numbering (the chip is titled by file lines), and singularises its count.
+    const big = 'y'.repeat(MAX_CHIP_CODE_CHARS + 1);
+    const tail = (n: number) => buildSelectionChip({ session, place: { path: 'a.js' }, sel: sel(42, 41 + n), lines: [{ n: 42, text: big }, ...lines(43, 41 + n)] }).data.split('\n').at(-1);
+    const cut = `the first line is cut at ${MAX_CHIP_CODE_CHARS} of ${MAX_CHIP_CODE_CHARS + 1} characters`;
+    expect(tail(1)).toBe(`[truncated: ${cut}]`);
+    expect(tail(2)).toBe(`[truncated: ${cut}; 1 more line not shown]`);
+    expect(tail(4)).toBe(`[truncated: ${cut}; 3 more lines not shown]`);
+  });
+
   test('a single overlong first line is cut inside it', () => {
     // Invariant: the cap holds even when the first line alone exceeds it, and the marker says the line itself was cut (not that the chip is complete).
     const c = buildSelectionChip({ session, place: { path: 'a.js' }, sel: sel(1, 1), lines: [{ n: 1, text: 'y'.repeat(MAX_CHIP_CODE_CHARS + 50) }] });
     expect(c.data).toContain('y'.repeat(MAX_CHIP_CODE_CHARS) + '\n```');
     expect(c.data).not.toContain('y'.repeat(MAX_CHIP_CODE_CHARS + 1));
-    expect(c.data).toContain(`[truncated: line 1 cut at ${MAX_CHIP_CODE_CHARS} of ${MAX_CHIP_CODE_CHARS + 50} characters; 0 more lines not shown]`);
+    expect(c.data).toContain(`[truncated: the first line is cut at ${MAX_CHIP_CODE_CHARS} of ${MAX_CHIP_CODE_CHARS + 50} characters]`);
   });
 });
 
@@ -117,7 +127,7 @@ describe('buildHunkChip', () => {
     // Invariant: a long hunk never exceeds MAX_CHIP_CODE_CHARS and the truncation marker is present, like a selection's.
     const body = Array.from({ length: 50 }, (_, i): DiffLine => add(i + 1, 'z'.repeat(MAX_CHIP_CODE_CHARS / 10)));
     const c = buildHunkChip({ session, place: { path: 'a.js' }, hunk: hunk(body) });
-    expect(c.data.split('\n').at(-1)).toMatch(/^\[truncated: first \d+ of 51 lines shown\]$/);
+    expect(c.data.split('\n').at(-1)).toBe('[truncated: first 10 of 51 lines shown]');
     expect(c.data.length).toBeLessThan(MAX_CHIP_CODE_CHARS + 1000);
   });
 

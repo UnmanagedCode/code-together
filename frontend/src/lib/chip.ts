@@ -99,7 +99,9 @@ function fit(groups: string[][], max: number): { kept: string[][]; shown: number
 const fenced = (lang: string, text: string) => { const f = fenceFor(text); return [`${f}${lang}`, text, f]; };
 const marker = ({ shown, total, cut, inLine }: ReturnType<typeof fit>) => {
   if (!cut) return [];
-  return [inLine ? `[truncated: line 1 cut at ${inLine.chars} of ${inLine.of} characters; ${total - 1} more lines not shown]` : `[truncated: first ${shown} of ${total} lines shown]`];
+  if (!inLine) return [`[truncated: first ${shown} of ${total} lines shown]`];
+  const rest = total - 1;
+  return [`[truncated: the first line is cut at ${inLine.chars} of ${inLine.of} characters${rest ? `; ${rest} more ${rest === 1 ? 'line' : 'lines'} not shown` : ''}]`];
 };
 
 /** The new-side lines of `rows` inside `sel`, in row order, once each. */
